@@ -27,9 +27,11 @@ void materializeTransferableBlobCells(List<Map<String, Object?>> rows) {
 /// Created once per query and reused by every [Row]. Contains the column
 /// names and a precomputed name-to-index map for O(1) lookups.
 final class RowSchema {
-  RowSchema(this.names) : _indexByName = HashMap<String, int>() {
-    for (var i = 0; i < names.length; i++) {
-      _indexByName[names[i]] = i;
+  RowSchema(List<String> names)
+    : names = List<String>.of(names, growable: false),
+      _indexByName = HashMap<String, int>() {
+    for (var i = 0; i < this.names.length; i++) {
+      _indexByName[this.names[i]] = i;
     }
   }
 
@@ -42,10 +44,20 @@ final class RowSchema {
 
   /// Returns the column index for [name], or -1 if not found.
   int indexOf(String name) {
-    if (names.length <= _identityLookupMaxColumns) {
-      for (var i = 0; i < names.length; i++) {
+    final len = names.length;
+    if (len <= _identityLookupMaxColumns) {
+      for (var i = 0; i < len; i++) {
         if (identical(names[i], name)) return i;
       }
+      final idx = _indexByName[name];
+      if (idx != null) {
+        // Self-intern the caller's lookup key (typically a compile-time string
+        // literal) into `names` so rows 1..N hit the `identical()` fast path
+        // instead of re-hashing every row after native UTF-8 column decoding.
+        names[idx] = name;
+        return idx;
+      }
+      return -1;
     }
     return _indexByName[name] ?? -1;
   }

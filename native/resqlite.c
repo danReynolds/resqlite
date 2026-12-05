@@ -102,6 +102,10 @@ typedef struct {
     // at build time. The cached prepared stmt's column count never changes
     // across re-executions, so this also serves as a "tokens ready" flag.
     int json_name_tokens_col_count;
+    // Monotonic per-reader prepare sequence assigned on cache insert. Lets
+    // callers skip re-marshaling cached table/column dependencies across FFI
+    // and isolate boundaries when the same prepared statement is reused.
+    uint64_t prepare_seq;
 } resqlite_cached_stmt;
 
 typedef struct {
@@ -292,6 +296,7 @@ typedef struct {
     // directly from this entry's `read_tables` / `dep_columns` arrays,
     // so the read hot path pays no per-call strdup-into-scratch cost.
     resqlite_cached_stmt* last_entry;
+    uint64_t next_prepare_seq;
     resqlite_authz_ctx authz_ctx;
     resqlite_buf json_buf;  // persistent buffer for resqlite_query_bytes
     // Pre-prepared BEGIN DEFERRED / ROLLBACK statements for read-only
@@ -1564,9 +1569,19 @@ static resqlite_cached_stmt* get_or_prepare_reader(
     }
     stmt_cache_entry_set_read_tables(entry, &reader->read_tables);
     stmt_cache_entry_set_dep_columns(entry, &reader->read_columns);
+    entry->prepare_seq = ++reader->next_prepare_seq;
     reader->last_entry = entry;
     *out_rc = SQLITE_OK;
     return entry;
+}
+
+long long resqlite_reader_last_stmt_seq(resqlite_db* db, int reader_id) {
+    if (!db || atomic_load_explicit(&db->closed, memory_order_acquire)) {
+        return 0;
+    }
+    if (reader_id < 0 || reader_id >= db->reader_count) return 0;
+    resqlite_cached_stmt* entry = db->readers[reader_id].last_entry;
+    return entry ? (long long)entry->prepare_seq : 0;
 }
 
 // ---------------------------------------------------------------------------

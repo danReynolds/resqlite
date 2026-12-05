@@ -382,7 +382,8 @@ final class Database implements QueryHost {
       );
     } finally {
       reader.close();
-      await lease.release();
+      final releaseFuture = lease.release();
+      if (releaseFuture != null) await releaseFuture;
     }
   }
 

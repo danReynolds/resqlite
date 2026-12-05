@@ -457,6 +457,28 @@ class _WorkerSlot {
   /// multi-statement read snapshot.
   bool _leased = false;
 
+  /// Whether a fire-and-forget `EndReadTransactionRequest` was sent on this
+  /// slot since the last completed round-trip reply. Cleared once any normal
+  /// reply arrives (FIFO proves the rollback completed before that request) or
+  /// fenced on [close] before freeing the native database handle.
+  bool _hasPendingRollback = false;
+
+  /// Cached read dependencies per SQL string for this reader connection, keyed
+  /// alongside the C cached statement's monotonic `prepare_seq`. Avoids
+  /// re-marshaling unchanged view/table/column dependencies across FFI and
+  /// `SendPort` on every `db.query().stream()` re-run.
+  static const int _depsCacheMax = 128;
+  final Map<String, ({int seq, TableDependencies deps})> _depsCache =
+      LinkedHashMap<String, ({int seq, TableDependencies deps})>();
+
+  void cacheDeps(String sql, int seq, TableDependencies deps) {
+    if (seq == 0) return;
+    _depsCache[sql] = (seq: seq, deps: deps);
+    if (_depsCache.length > _depsCacheMax) {
+      _depsCache.remove(_depsCache.keys.first);
+    }
+  }
+
   /// A worker is available if it has a command port, no in-flight request,
   /// and is not leased to a read snapshot.
   bool get isAvailable =>
@@ -514,6 +536,7 @@ class _WorkerSlot {
 
       final pending = _pendingCompleter;
       _pendingCompleter = null;
+      _hasPendingRollback = false;
       if (pending == null) {
         // Late event for a worker lifecycle we've already resolved.
         return;
@@ -591,6 +614,17 @@ class _WorkerSlot {
     return completer.future;
   }
 
+  /// Sends a fire-and-forget rollback onto the worker's FIFO port.
+  ///
+  /// Any subsequent request on this slot is guaranteed by `SendPort` FIFO
+  /// ordering to execute only after the rollback completes.
+  void sendRollbackFireAndForget() {
+    final port = _sendPort;
+    if (port == null || _closed) return;
+    _hasPendingRollback = true;
+    port.send(EndReadTransactionRequest());
+  }
+
   /// Drain-then-shutdown. If a query is in flight, we wait for it to
   /// complete before signalling the worker to exit — otherwise the
   /// worker could still be stepping over the shared SQLite handle when
@@ -605,9 +639,18 @@ class _WorkerSlot {
         // We only need the completion signal; the caller handles errors.
       }
     }
+    if (_hasPendingRollback && _sendPort != null) {
+      try {
+        await request(EndReadTransactionRequest(expectReply: true));
+      } catch (_) {
+        // Best-effort fence if worker exited.
+      }
+    }
     _sendPort?.send(null);
     _sendPort = null;
     _leased = false;
+    _hasPendingRollback = false;
+    _depsCache.clear();
     _workerPort?.close();
     _workerPort = null;
   }
@@ -685,18 +728,25 @@ final class ReaderLease {
     int? traceCorrelationId,
   ]) => _serialized(() async {
     final memory = _pool._rowHints[sql];
+    final cachedDeps = _slot._depsCache[sql];
     final result = await _send(
       SelectRowsWithDepsRequest(
         sql,
         parameters,
+        knownDepsSeq: cachedDeps?.seq ?? 0,
         traceCorrelationId: traceCorrelationId,
       ),
       memory,
     );
-    final typed = result as (List<Map<String, Object?>>, TableDependencies);
-    _pool._record(sql, memory, typed.$1.length);
-    blobTransfer.materializeCells(typed.$1);
-    return typed;
+    final (rows, stmtSeq, freshDeps) =
+        result as (List<Map<String, Object?>>, int, TableDependencies?);
+    _pool._record(sql, memory, rows.length);
+    blobTransfer.materializeCells(rows);
+    final deps = freshDeps ?? cachedDeps!.deps;
+    if (freshDeps != null) {
+      _slot.cacheDeps(sql, stmtSeq, freshDeps);
+    }
+    return (rows, deps);
   });
 
   Future<({Uint8List bytes, int rowCount})> selectBytes(
@@ -721,31 +771,51 @@ final class ReaderLease {
     List<Object?> parameters = const [],
     int? traceCorrelationId,
   ]) => _serialized(() async {
+    final cachedDeps = _slot._depsCache[sql];
     final result = await _send(
       SelectBytesWithDepsRequest(
         sql,
         parameters,
+        knownDepsSeq: cachedDeps?.seq ?? 0,
         traceCorrelationId: traceCorrelationId,
       ),
       null,
     );
-    return result as (({Uint8List bytes, int rowCount}), TableDependencies);
+    final (bytesResult, stmtSeq, freshDeps) =
+        result as (({Uint8List bytes, int rowCount}), int, TableDependencies?);
+    final deps = freshDeps ?? cachedDeps!.deps;
+    if (freshDeps != null) {
+      _slot.cacheDeps(sql, stmtSeq, freshDeps);
+    }
+    return (bytesResult, deps);
   });
 
-  Future<void> release() async {
-    if (_released) return;
+  /// Releases this lease back to the pool.
+  ///
+  /// When no in-flight read remains (the normal case), enqueues a
+  /// fire-and-forget `ROLLBACK` on the worker's FIFO port and frees the slot
+  /// synchronously, returning `null` so callers skip an extra isolate round
+  /// trip and microtask hop.
+  Future<void>? release() {
+    if (_released) return null;
     _released = true;
-    try {
-      final pending = _serial;
-      if (pending != null) {
-        await pending;
+    final pending = _serial;
+    if (pending == null) {
+      if (_txStarted && !_pool._closed) {
+        _slot.sendRollbackFireAndForget();
       }
-      if (_txStarted && !_pool._closed && _slot._sendPort != null) {
-        try {
-          await _slot.request(EndReadTransactionRequest());
-        } catch (_) {
-          // Best-effort rollback if the database closed or worker crashed.
-        }
+      _slot._leased = false;
+      _pool._notifyAvailable();
+      return null;
+    }
+    return _releaseAfterPending(pending);
+  }
+
+  Future<void> _releaseAfterPending(Future<void> pending) async {
+    try {
+      await pending;
+      if (_txStarted && !_pool._closed) {
+        _slot.sendRollbackFireAndForget();
       }
     } finally {
       _slot._leased = false;

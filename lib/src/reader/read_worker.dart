@@ -81,8 +81,15 @@ final class SelectRowsWithDepsRequest extends ReadRequest {
   SelectRowsWithDepsRequest(
     super.sql,
     super.parameters, {
+    this.knownDepsSeq = 0,
     super.traceCorrelationId,
   });
+
+  /// Last prepare sequence whose [TableDependencies] the caller cached for
+  /// this SQL on this worker slot. When it matches the worker's cached
+  /// statement sequence, the worker skips FFI dependency marshaling and
+  /// replies with `null` for the dependency payload.
+  final int knownDepsSeq;
 }
 
 /// JSON bytes query — serialized entirely in C, no Dart objects for result data.
@@ -95,14 +102,27 @@ final class SelectBytesWithDepsRequest extends ReadRequest {
   SelectBytesWithDepsRequest(
     super.sql,
     super.parameters, {
+    this.knownDepsSeq = 0,
     super.traceCorrelationId,
   });
+
+  final int knownDepsSeq;
 }
 
 /// Ends an active read-only snapshot transaction (`ROLLBACK`) on the worker.
+///
+/// By default [expectReply] is `false`: the worker rolls back immediately on
+/// its FIFO command port without sending a reply message, letting
+/// `ReaderLease.release()` return without waiting for a cross-isolate round
+/// trip. `ReaderPool.close()` passes `expectReply: true` to fence shutdown
+/// before freeing the native database handle.
 final class EndReadTransactionRequest extends ReadRequest {
-  EndReadTransactionRequest({super.traceCorrelationId})
-    : super('ROLLBACK', const []);
+  EndReadTransactionRequest({
+    this.expectReply = false,
+    super.traceCorrelationId,
+  }) : super('ROLLBACK', const []);
+
+  final bool expectReply;
 }
 
 /// Stream re-query with worker-side hash comparison.
@@ -242,17 +262,22 @@ void readerEntrypoint(List<Object> args) {
           sacrifice = !inReadTransaction && _shouldSacrifice(raw);
           result = (_toRows(raw), dependencies, initialHash, initialRowCount);
 
-        case SelectRowsWithDepsRequest(:final sql, :final parameters):
-          final (raw, dependencies) = executeQueryRowsWithDeps(
+        case SelectRowsWithDepsRequest(
+          :final sql,
+          :final parameters,
+          :final knownDepsSeq,
+        ):
+          final (raw, stmtSeq, dependencies) = executeQueryRowsWithDeps(
             dbHandleAddr,
             readerId,
             sql,
             parameters,
+            knownDepsSeq,
             request.rowHint,
             request.initialRowHint,
           );
           sacrifice = !inReadTransaction && _shouldSacrifice(raw);
-          result = (_toRows(raw), dependencies);
+          result = (_toRows(raw), stmtSeq, dependencies);
 
         case SelectBytesRequest(:final sql, :final parameters):
           // Unlike select() (rows), selectBytes never sacrifices: the result
@@ -263,21 +288,31 @@ void readerEntrypoint(List<Object> args) {
           result = executeQueryBytes(dbHandleAddr, readerId, sql, parameters);
           sacrifice = false;
 
-        case SelectBytesWithDepsRequest(:final sql, :final parameters):
+        case SelectBytesWithDepsRequest(
+          :final sql,
+          :final parameters,
+          :final knownDepsSeq,
+        ):
           final bytesResult = executeQueryBytes(
             dbHandleAddr,
             readerId,
             sql,
             parameters,
           );
-          final deps = getReadTableDependencies(dbHandle, readerId);
-          result = (bytesResult, deps);
+          final stmtSeq = resqliteReaderLastStmtSeq(dbHandle, readerId);
+          final deps = (knownDepsSeq != 0 && stmtSeq == knownDepsSeq)
+              ? null
+              : getReadTableDependencies(dbHandle, readerId);
+          result = (bytesResult, stmtSeq, deps);
           sacrifice = false;
 
-        case EndReadTransactionRequest():
+        case EndReadTransactionRequest(:final expectReply):
           if (inReadTransaction) {
             inReadTransaction = false;
             resqliteReaderTxRollback(dbHandle, readerId);
+          }
+          if (!expectReply) {
+            return;
           }
           result = null;
           sacrifice = false;
@@ -340,7 +375,8 @@ void readerEntrypoint(List<Object> args) {
           result.bytes.length,
         );
       } else if (request is SelectBytesWithDepsRequest &&
-          result is (({Uint8List bytes, int rowCount}), TableDependencies)) {
+          result
+              is (({Uint8List bytes, int rowCount}), int, TableDependencies?)) {
         resqliteReaderMaybeShrinkJsonBuf(
           dbHandle,
           readerId,
@@ -348,6 +384,9 @@ void readerEntrypoint(List<Object> args) {
         );
       }
     } catch (e) {
+      if (request is EndReadTransactionRequest && !request.expectReply) {
+        return;
+      }
       // Same-group isolates (Isolate.spawn) can send arbitrary objects
       // via SendPort — the VM deep-copies them. Wrap non-resqlite errors
       // with the request's SQL context so callers always get a typed
@@ -484,12 +523,14 @@ RawQueryResult executeQuery(
 }
 
 /// Execute a query and capture read table/column dependencies without computing
-/// a per-row C result hash.
-(RawQueryResult, TableDependencies) executeQueryRowsWithDeps(
+/// a per-row C result hash. Skips FFI dependency marshaling when [knownDepsSeq]
+/// matches the cached statement's prepare sequence.
+(RawQueryResult, int, TableDependencies?) executeQueryRowsWithDeps(
   int handleAddr,
   int readerId,
   String sql,
   List<Object?> parameters, [
+  int knownDepsSeq = 0,
   int rowHint = 0,
   int initialRowHint = 0,
 ]) => _withAcquiredStmt(handleAddr, readerId, sql, parameters, (
@@ -502,7 +543,11 @@ RawQueryResult executeQuery(
     rowHint: rowHint,
     initialRowHint: initialRowHint,
   );
-  return (raw, getReadTableDependencies(dbHandle, readerId));
+  final stmtSeq = resqliteReaderLastStmtSeq(dbHandle, readerId);
+  if (knownDepsSeq != 0 && stmtSeq == knownDepsSeq) {
+    return (raw, stmtSeq, null);
+  }
+  return (raw, stmtSeq, getReadTableDependencies(dbHandle, readerId));
 });
 
 /// Execute a stream's initial query.

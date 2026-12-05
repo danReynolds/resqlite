@@ -602,5 +602,93 @@ void main() {
       expect(q1, isNot(equals(qUnkeyed1)));
       expect(qUnkeyed1, isNot(equals(qUnkeyed2)));
     });
+
+    test('RowSchema self-interns literal lookup keys even when constructed from const list', () {
+      // Simulate freshly decoded non-identical column names and a const list.
+      final decodedId = String.fromCharCodes('id'.codeUnits);
+      final decodedName = String.fromCharCodes('name'.codeUnits);
+      expect(identical(decodedId, 'id'), isFalse);
+
+      final schema = RowSchema([decodedId, decodedName]);
+      expect(schema.indexOf('id'), 0);
+      expect(identical(schema.names[0], 'id'), isTrue);
+      expect(schema.indexOf('name'), 1);
+      expect(identical(schema.names[1], 'name'), isTrue);
+      expect(schema.indexOf('missing'), -1);
+
+      // Const input list must not throw UnsupportedError on self-interning.
+      final constSchema = RowSchema(const ['a', 'b']);
+      final dynamicA = String.fromCharCodes('a'.codeUnits);
+      expect(constSchema.indexOf(dynamicA), 0);
+      expect(identical(constSchema.names[0], dynamicA), isTrue);
+    });
+
+    test('immediate close after db.query().get() fences fire-and-forget rollback cleanly', () async {
+      final path = '${tempDir.path}/close_fence.db';
+      for (var i = 0; i < 10; i++) {
+        final local = await Database.open(path);
+        if (i == 0) {
+          await local.execute('CREATE TABLE t (id INTEGER PRIMARY KEY, v INT)');
+          await local.execute('INSERT INTO t VALUES (1, 42)');
+        }
+        final v = await local.query((r) async {
+          final a = await r.select('SELECT v FROM t WHERE id = 1');
+          final b = await r.select('SELECT COUNT(*) AS c FROM t');
+          return (a.first['v'] as int) + (b.first['c'] as int);
+        }).get();
+        expect(v, 43);
+        // Close immediately while the fire-and-forget ROLLBACK is in flight.
+        await local.close();
+      }
+    });
+
+    test('db.query().stream() preserves reactivity across warm cached deps for rows and bytes', () async {
+      await db.execute('DELETE FROM items');
+      await db.execute(
+        'CREATE VIEW item_totals AS SELECT COUNT(*) AS c, COALESCE(SUM(amount), 0) AS total FROM items',
+      );
+      await db.execute("INSERT INTO items VALUES (1, 'a', 10, 'n1')");
+
+      final emissions = <(int, int)>[];
+      final completers = <Completer<void>>[
+        Completer<void>(),
+        Completer<void>(),
+        Completer<void>(),
+      ];
+      var idx = 0;
+
+      final sub = db.query((r) async {
+        final rows = await r.select('SELECT c, total FROM item_totals');
+        final bytes = await r.selectBytes('SELECT id, amount FROM items ORDER BY id');
+        final decoded = jsonDecode(utf8.decode(bytes.bytes)) as List<Object?>;
+        return (rows.first['total'] as int, decoded.length);
+      }).stream().listen((value) {
+        emissions.add(value);
+        if (idx < completers.length && !completers[idx].isCompleted) {
+          completers[idx].complete();
+        }
+        idx++;
+      });
+
+      await completers[0].future;
+      expect(emissions.last, (10, 1));
+
+      // First warm re-run (populates cached deps seq on worker slot).
+      await db.execute("INSERT INTO items VALUES (2, 'b', 25, 'n2')");
+      await completers[1].future;
+      expect(emissions.last, (35, 2));
+
+      // Unrelated column write on `items.note` should still be elided by cached column deps!
+      await db.execute("UPDATE items SET note = 'changed' WHERE id = 1");
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(emissions.length, 2);
+
+      // Subsequent tracked column write must still fire on cached deps.
+      await db.execute('UPDATE items SET amount = 100 WHERE id = 2');
+      await completers[2].future;
+      expect(emissions.last, (110, 2));
+
+      await sub.cancel();
+    });
   });
 }

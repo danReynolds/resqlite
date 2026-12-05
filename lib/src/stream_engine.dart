@@ -489,8 +489,9 @@ final class StreamEngine {
       final deps = reader.collectedDependencies;
       reader.close();
       reader = null;
-      await lease.release();
+      final releaseFuture = lease.release();
       lease = null;
+      if (releaseFuture != null) await releaseFuture;
 
       if (entry.subscribers.isEmpty) {
         return;
@@ -525,7 +526,8 @@ final class StreamEngine {
     } finally {
       reader?.close();
       if (lease != null) {
-        await lease.release();
+        final releaseFuture = lease.release();
+        if (releaseFuture != null) await releaseFuture;
       }
       entry.inFlight = false;
       _flushQueue();

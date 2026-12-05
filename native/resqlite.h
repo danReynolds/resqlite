@@ -206,6 +206,12 @@ int resqlite_get_read_tables(
     int max_tables
 );
 
+// Monotonic per-reader sequence number assigned when the most recently
+// acquired cached statement was prepared (0 if none). Two executions returning
+// the same non-zero sequence number share the exact same cached statement and
+// therefore identical authorizer-captured table/column dependencies.
+long long resqlite_reader_last_stmt_seq(resqlite_db* db, int reader_id);
+
 // ---------------------------------------------------------------------------
 // Column dependency tracking
 // ([EXP-106](../experiments/106-column-level-deps.md))

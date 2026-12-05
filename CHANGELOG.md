@@ -44,12 +44,22 @@ multi-query read blocks on the reader pool.
 
 ### Performance
 
+- `RowSchema.indexOf` self-interns the caller's lookup key on first HashMap hit
+  for schemas up to 32 columns, enabling the `identical()` fast path on rows
+  `1..N` for native-decoded result sets (**−67.9% / 3.1× faster** column
+  lookup, **−19.2%** end-to-end 5k-row consume).
 - Pre-prepared `BEGIN DEFERRED` and `ROLLBACK` statements on every native
   reader connection (`native/resqlite.c`), with `beginReadTx` piggybacked onto
-  the first read request to save a cross-isolate round trip.
-- New `SelectRowsWithDeps` / `SelectBytesWithDeps` worker requests capture
-  authorizer dependencies for `db.query(...).stream()` without computing a
-  throwaway C row hash.
+  the first read request and fire-and-forget FIFO `ROLLBACK` on
+  `ReaderLease.release()` (with a synchronous shutdown fence in
+  `ReaderPool.close()`) eliminating both snapshot boundary round trips
+  (**−15.4%** on 2-select `db.query().get()`, **−16.9%** across 4× parallel
+  snapshots).
+- Monotonic per-reader statement `prepare_seq` caching of `TableDependencies`
+  across `SelectRowsWithDeps` / `SelectBytesWithDeps` plus identity-deduped
+  dependency merging in `SnapshotReader` (**−16.7%** on view-heavy
+  `db.query().stream()` re-runs; **−15.3%** on mixed multi-query reactive
+  projections).
 - Non-`async` warm fast paths on `Database` keep single-statement `select().get()`,
   `select().bytes()`, and `select().stream()` at parity or faster than 0.7.0
   (zero regressions across the benchmark suite).

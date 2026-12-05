@@ -377,6 +377,12 @@ external int resqliteGetReadTables(
   int maxTables,
 );
 
+@ffi.Native<ffi.Int64 Function(ffi.Pointer<ffi.Void>, ffi.Int)>(
+  symbol: 'resqlite_reader_last_stmt_seq',
+  isLeaf: true,
+)
+external int resqliteReaderLastStmtSeq(ffi.Pointer<ffi.Void> db, int readerId);
+
 // [EXP-106](../../../experiments/106-column-level-deps.md): column-level
 // dependency tracking. The C layer captures structured table/column pairs
 // alongside table dependencies; these bindings fetch them on the same cadence

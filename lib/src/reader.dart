@@ -71,6 +71,8 @@ final class SnapshotReader implements Reader {
 
   bool _active = true;
   bool _unknownDependencies = false;
+  TableDependencies? _firstDep;
+  Set<TableDependencies>? _seenDeps;
   final Map<String, TableDependency> _dependencies = {};
 
   void _ensureActive() {
@@ -85,6 +87,15 @@ final class SnapshotReader implements Reader {
 
   void _mergeDependencies(TableDependencies deps) {
     if (_unknownDependencies) return;
+    if (_firstDep == null) {
+      _firstDep = deps;
+    } else if (identical(_firstDep, deps)) {
+      return;
+    } else {
+      final seen = _seenDeps ??= Set<TableDependencies>.identity()
+        ..add(_firstDep!);
+      if (!seen.add(deps)) return;
+    }
     switch (deps) {
       case UnknownTableDependencies():
         _unknownDependencies = true;
