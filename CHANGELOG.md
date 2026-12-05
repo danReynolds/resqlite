@@ -60,10 +60,12 @@ multi-query read blocks on the reader pool.
   snapshot boundary round trips (**−15.4%** on 2-select `db.query().get()`,
   **−16.9%** across 4× parallel snapshots).
 - Monotonic per-reader statement `prepare_seq` caching of `TableDependencies`
-  across `SelectRowsWithDeps` / `SelectBytesWithDeps` plus identity-deduped
-  dependency merging in `SnapshotReader` (**−16.7%** on view-heavy
-  `db.query().stream()` re-runs; **−15.3%** on mixed multi-query reactive
-  projections).
+  across `SelectRowsWithDeps` / `SelectBytesWithDeps`, identity-deduped
+  dependency merging in `SnapshotReader`, and O(1) unchanged-dependency fast
+  matching that skips `_tableIndex` rebuilds when a `db.query().stream()`
+  re-run observes the same dependency sequence (**−16.7%** on view-heavy
+  `db.query().stream()` re-runs, another **−4.1%** on 8-table multi-query
+  streams, and **−15.3%** on mixed multi-query reactive projections).
 - Non-`async` warm fast paths on `Database` keep single-statement `select().get()`,
   `select().bytes()`, and `select().stream()` at parity or faster than 0.7.0
   (zero regressions across the benchmark suite).

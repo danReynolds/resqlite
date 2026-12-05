@@ -62,18 +62,25 @@ final class SnapshotReader implements Reader {
   SnapshotReader(
     this._lease, {
     this.trackDependencies = false,
+    List<TableDependencies>? expectedDependencies,
     int? traceCorrelationId,
-  }) : _traceCorrelationId = traceCorrelationId;
+  }) : _expectedDeps = expectedDependencies,
+       _depsMatched = expectedDependencies != null,
+       _traceCorrelationId = traceCorrelationId;
 
   final ReaderLease _lease;
   final bool trackDependencies;
+  final List<TableDependencies>? _expectedDeps;
   final int? _traceCorrelationId;
 
   bool _active = true;
+  bool _depsMatched;
+  int _matchIndex = 0;
   bool _unknownDependencies = false;
   TableDependencies? _firstDep;
   Set<TableDependencies>? _seenDeps;
-  final Map<String, TableDependency> _dependencies = {};
+  List<TableDependencies>? _observedDeps;
+  Map<String, TableDependency>? _dependencies;
 
   void _ensureActive() {
     if (!_active) {
@@ -86,6 +93,27 @@ final class SnapshotReader implements Reader {
   }
 
   void _mergeDependencies(TableDependencies deps) {
+    if (_depsMatched) {
+      final expected = _expectedDeps!;
+      if (_matchIndex < expected.length &&
+          identical(expected[_matchIndex], deps)) {
+        _matchIndex++;
+        return;
+      }
+      if (_matchIndex > 0 && identical(expected[_matchIndex - 1], deps)) {
+        return;
+      }
+      // Dependency sequence diverged (dynamic branch or different worker slot):
+      // replay the matched prefix and fall back to full dependency collection.
+      _depsMatched = false;
+      for (var i = 0; i < _matchIndex; i++) {
+        _collectDep(expected[i]);
+      }
+    }
+    _collectDep(deps);
+  }
+
+  void _collectDep(TableDependencies deps) {
     if (_unknownDependencies) return;
     if (_firstDep == null) {
       _firstDep = deps;
@@ -96,35 +124,49 @@ final class SnapshotReader implements Reader {
         ..add(_firstDep!);
       if (!seen.add(deps)) return;
     }
+    (_observedDeps ??= <TableDependencies>[]).add(deps);
     switch (deps) {
       case UnknownTableDependencies():
         _unknownDependencies = true;
-        _dependencies.clear();
+        _dependencies?.clear();
       case FixedTableDependencies(:final tables):
+        final map = _dependencies ??= {};
         for (final dep in tables) {
-          final existing = _dependencies[dep.table];
+          final existing = map[dep.table];
           if (existing == null) {
-            _dependencies[dep.table] = dep;
+            map[dep.table] = dep;
           } else if (existing is TableColumnDependency &&
               dep is TableColumnDependency) {
-            _dependencies[dep.table] = TableColumnDependency(dep.table, {
+            map[dep.table] = TableColumnDependency(dep.table, {
               ...existing.columns,
               ...dep.columns,
             });
           } else {
             // Either side lacks column precision → conservative table-level dep.
-            _dependencies[dep.table] = TableDependency(dep.table);
+            map[dep.table] = TableDependency(dep.table);
           }
         }
     }
   }
 
+  /// True when every query executed on this reader produced the exact same
+  /// cached [TableDependencies] sequence as `expectedDependencies`, allowing
+  /// `StreamEngine` to skip both dependency merging and `_tableIndex` rebuild.
+  bool get dependenciesUnchanged =>
+      _depsMatched && _matchIndex == _expectedDeps!.length;
+
+  /// Distinct [TableDependencies] objects observed in order during full
+  /// collection (`null` if native tracking fell back to unknown).
+  List<TableDependencies>? get observedDependencies =>
+      _unknownDependencies ? null : (_observedDeps ?? const []);
+
   /// The union of all table and column dependencies observed across every
   /// [select] and [selectBytes] executed on this reader.
   TableDependencies get collectedDependencies {
     if (_unknownDependencies) return TableDependencies.unknown;
-    if (_dependencies.isEmpty) return TableDependencies.none;
-    return TableDependencies.fixed(_dependencies.values.toList());
+    final map = _dependencies;
+    if (map == null || map.isEmpty) return TableDependencies.none;
+    return TableDependencies.fixed(map.values.toList());
   }
 
   @override

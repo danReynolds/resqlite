@@ -309,10 +309,38 @@ final class StreamEngine {
     _requeryQueue.clear();
   }
 
+  bool _sameDependencies(
+    Map<String, TableDependency> existing,
+    List<TableDependency> next,
+  ) {
+    if (existing.length != next.length) return false;
+    for (var i = 0; i < next.length; i++) {
+      final dep = next[i];
+      final prev = existing[dep.table];
+      if (prev == null) return false;
+      if (identical(prev, dep)) continue;
+      if (prev is TableColumnDependency && dep is TableColumnDependency) {
+        if (prev.columns.length != dep.columns.length ||
+            !prev.columns.containsAll(dep.columns)) {
+          return false;
+        }
+      } else if (prev is TableColumnDependency || dep is TableColumnDependency) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   void _updateDependencies(
     _BaseStreamEntry entry,
     TableDependencies dependencies,
   ) {
+    if (dependencies case FixedTableDependencies(:final tables)
+        when !_unknownDepsEntries.contains(entry) &&
+            _sameDependencies(entry.dependencies, tables)) {
+      return;
+    }
+
     // Clear previous registrations before applying the new dependency set so
     // dynamic query branches neither leak stale table watches nor miss new ones.
     for (final table in entry.dependencies.keys) {
@@ -477,6 +505,7 @@ final class StreamEngine {
       reader = SnapshotReader(
         lease,
         trackDependencies: true,
+        expectedDependencies: entry.lastDepsSequence,
         traceCorrelationId: traceCorrelationId,
       );
       final nextValue = await runZoned(
@@ -486,7 +515,9 @@ final class StreamEngine {
           Transaction.currentZoneKey: null,
         },
       );
-      final deps = reader.collectedDependencies;
+      final depsUnchanged = reader.dependenciesUnchanged;
+      final deps = depsUnchanged ? null : reader.collectedDependencies;
+      final observedDeps = depsUnchanged ? null : reader.observedDependencies;
       reader.close();
       reader = null;
       final releaseFuture = lease.release();
@@ -497,7 +528,10 @@ final class StreamEngine {
         return;
       }
 
-      _updateDependencies(entry, deps);
+      if (!depsUnchanged) {
+        _updateDependencies(entry, deps!);
+        entry.lastDepsSequence = observedDeps;
+      }
 
       if (entry.dirty) {
         if (entry.pendingTraceCorrelationId == null) {
@@ -692,6 +726,7 @@ final class _QueryStreamEntry<T> extends _BaseStreamEntry {
   final List<StreamController<T>> subscribers = [];
   T? lastValue;
   bool hasValue = false;
+  List<TableDependencies>? lastDepsSequence;
 
   bool isEqual(T a, T b) {
     final eq = equals;
