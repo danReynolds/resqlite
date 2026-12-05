@@ -45,9 +45,11 @@ multi-query read blocks on the reader pool.
 ### Performance
 
 - `RowSchema.indexOf` self-interns the caller's lookup key on first HashMap hit
-  for schemas up to 32 columns, enabling the `identical()` fast path on rows
-  `1..N` for native-decoded result sets (**−67.9% / 3.1× faster** column
-  lookup, **−19.2%** end-to-end 5k-row consume).
+  for schemas up to 32 columns, paired with a per-worker `schemaId` `RowSchema`
+  mirror on the main isolate (`WireResultSet`) that skips `RowSchema` /
+  `HashMap` `SendPort` deep-copies on warm queries and persists literal
+  self-interning across queries (**−67.9% / 3.1× faster** column lookup,
+  **−19.2%** end-to-end 5k-row consume, **−9% to −13%** on 15-col 1-row reads).
 - Pre-prepared `BEGIN DEFERRED` and `ROLLBACK` statements on every native
   reader connection (`native/resqlite.c`), with `beginReadTx` piggybacked onto
   the first read request and fire-and-forget FIFO `ROLLBACK` on

@@ -257,9 +257,24 @@ int initialRowsFor(int rowCount) {
 /// Per-worker schema cache entry: the column names for a SQL string, plus what
 /// that SQL's results have measured on this isolate.
 final class CachedSchema {
-  CachedSchema(this.schema);
+  CachedSchema(this.schemaId, this.columnNames);
 
-  final RowSchema schema;
+  /// Monotonic per-isolate schema identifier mirrored by `_WorkerSlot` on the
+  /// main isolate so warm reads skip re-sending column names and `RowSchema`.
+  final int schemaId;
+
+  /// Column names in query order. Stored without a `HashMap` on reader workers;
+  /// [schema] builds a [RowSchema] lazily for callers that materialize rows
+  /// directly (e.g. the writer isolate).
+  final List<String> columnNames;
+
+  RowSchema? _schema;
+  RowSchema get schema => _schema ??= RowSchema.owned(columnNames);
+
+  /// Whether [columnNames] has been sent to the main isolate for [schemaId].
+  /// Flipped only when building a non-sacrificing wire reply after decode
+  /// succeeds, so a query error during step never desynchronizes the mirror.
+  bool sentToMain = false;
 
   /// Fallback size hint for callers that bring none of their own. The reader
   /// pool supplies a hint that survives worker sacrifice; the writer isolate,
@@ -334,6 +349,30 @@ int nextRowHint(int rowCount) => rowCount + (rowCount >> 2);
 const int _schemaCacheMax = 128;
 final Map<String, CachedSchema> schemaCache =
     LinkedHashMap<String, CachedSchema>();
+int _nextSchemaId = 0;
+int _pendingEvictedSchemaId = 0;
+List<int>? _extraEvictedSchemaIds;
+
+void _recordSchemaEviction(int schemaId) {
+  if (_pendingEvictedSchemaId == 0) {
+    _pendingEvictedSchemaId = schemaId;
+  } else {
+    (_extraEvictedSchemaIds ??= <int>[_pendingEvictedSchemaId]).add(schemaId);
+  }
+}
+
+Object? _drainPendingSchemaEvictions() {
+  final extra = _extraEvictedSchemaIds;
+  if (extra != null) {
+    _extraEvictedSchemaIds = null;
+    _pendingEvictedSchemaId = 0;
+    return extra;
+  }
+  final single = _pendingEvictedSchemaId;
+  if (single == 0) return null;
+  _pendingEvictedSchemaId = 0;
+  return single;
+}
 
 CachedSchema _schemaFor(ffi.Pointer<ffi.Void> stmt, String sql, int colCount) {
   var entry = schemaCache.remove(sql);
@@ -344,17 +383,19 @@ CachedSchema _schemaFor(ffi.Pointer<ffi.Void> stmt, String sql, int colCount) {
   }
 
   entry = CachedSchema(
-    RowSchema(
-      List<String>.generate(colCount, (i) {
-        final namePtr = sqlite3ColumnName(stmt, i);
-        final nameLen = cStrlen(namePtr.cast());
-        return fastDecodeText(namePtr.cast<ffi.Uint8>(), nameLen);
-      }, growable: false),
-    ),
+    ++_nextSchemaId,
+    List<String>.generate(colCount, (i) {
+      final namePtr = sqlite3ColumnName(stmt, i);
+      final nameLen = cStrlen(namePtr.cast());
+      return fastDecodeText(namePtr.cast<ffi.Uint8>(), nameLen);
+    }, growable: false),
   );
   schemaCache[sql] = entry;
   if (schemaCache.length > _schemaCacheMax) {
-    schemaCache.remove(schemaCache.keys.first);
+    final evicted = schemaCache.remove(schemaCache.keys.first);
+    if (evicted != null && evicted.sentToMain) {
+      _recordSchemaEviction(evicted.schemaId);
+    }
   }
   return entry;
 }
@@ -392,25 +433,69 @@ String fastDecodeText(ffi.Pointer<ffi.Uint8> ptr, int len) {
 final class RawQueryResult {
   RawQueryResult(
     this.values,
-    this.schema,
+    this.cachedSchema,
     this.rowCount, {
     required this.hasWrappedCells,
   });
   final List<Object?> values;
-  final RowSchema schema;
+  final CachedSchema cachedSchema;
   final int rowCount;
 
   /// Whether any cell was wrapped in [TransferableTypedData]. Lets the receive
   /// boundary skip its scan entirely when nothing needs materializing.
   final bool hasWrappedCells;
 
+  RowSchema get schema => cachedSchema.schema;
+
   /// The one conversion from decoded result to caller-facing [ResultSet].
   ///
   /// Threads [hasWrappedCells] across the isolate hop so the main-isolate
   /// receive boundary knows whether [materializeTransferableBlobCells] has any
   /// work; build decode-derived [ResultSet]s through this, not by hand.
-  ResultSet toResultSet() =>
-      ResultSet(values, schema, rowCount, hasWrappedCells: hasWrappedCells);
+  ResultSet toResultSet() => ResultSet(
+    values,
+    cachedSchema.schema,
+    rowCount,
+    hasWrappedCells: hasWrappedCells,
+  );
+
+  /// Compact wire representation for reader-to-main transfer.
+  ///
+  /// When [sacrifice] is true, the isolate is exiting immediately via
+  /// `Isolate.exit`, so column names are sent inline with `schemaId = 0` and
+  /// the main-isolate cache is cleared on receipt.
+  WireResultSet toWireResultSet({required bool sacrifice}) {
+    if (sacrifice) {
+      return WireResultSet(
+        values,
+        rowCount,
+        hasWrappedCells,
+        0,
+        cachedSchema.columnNames,
+        null,
+      );
+    }
+    final evicted = _drainPendingSchemaEvictions();
+    if (!cachedSchema.sentToMain) {
+      cachedSchema.sentToMain = true;
+      return WireResultSet(
+        values,
+        rowCount,
+        hasWrappedCells,
+        cachedSchema.schemaId,
+        cachedSchema.columnNames,
+        evicted,
+      );
+    }
+    return WireResultSet(
+      values,
+      rowCount,
+      hasWrappedCells,
+      cachedSchema.schemaId,
+      null,
+      evicted,
+    );
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -430,7 +515,6 @@ RawQueryResult decodeQuery(
 }) {
   final colCount = sqlite3ColumnCount(stmt);
   final entry = _schemaFor(stmt, sql, colCount);
-  final schema = entry.schema;
 
   final buf = ensureCellBuffer(colCount);
 
@@ -512,7 +596,7 @@ RawQueryResult decodeQuery(
   values.length = writeIdx;
   return RawQueryResult(
     values,
-    schema,
+    entry,
     rowCount,
     hasWrappedCells: hasWrappedCells,
   );
@@ -530,7 +614,6 @@ RawQueryResult decodeQuery(
 }) {
   final colCount = sqlite3ColumnCount(stmt);
   final entry = _schemaFor(stmt, sql, colCount);
-  final schema = entry.schema;
 
   final buf = ensureCellBuffer(colCount);
 
@@ -613,7 +696,7 @@ RawQueryResult decodeQuery(
   values.length = writeIdx;
   final raw = RawQueryResult(
     values,
-    schema,
+    entry,
     rowCount,
     hasWrappedCells: hasWrappedCells,
   );

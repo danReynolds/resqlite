@@ -690,5 +690,35 @@ void main() {
 
       await sub.cancel();
     });
+
+    test('main-isolate RowSchema cache persists literal interning across queries and survives sacrifice', () async {
+      await db.execute('DELETE FROM items');
+      await db.execute("INSERT INTO items VALUES (1, 'alpha', 10, 'n1')");
+
+      // Call #1 interns literal keys into the cached main-isolate RowSchema.
+      final first = await db.select('SELECT id, name, amount FROM items WHERE id = ?', [1]).get();
+      expect(first.first['id'], 1);
+      expect(first.first['name'], 'alpha');
+      expect(first.first['amount'], 10);
+
+      // Call #2 on the same sticky worker reuses the already-interned RowSchema.
+      final second = await db.select('SELECT id, name, amount FROM items WHERE id = ?', [1]).get();
+      expect(identical(second.first.keys.first, 'id'), isTrue);
+      expect(identical(second.first.keys.elementAt(1), 'name'), isTrue);
+      expect(identical(second.first.keys.elementAt(2), 'amount'), isTrue);
+
+      // Trigger a worker sacrifice (>32,768 slots: 9,000 rows * 4 cols = 36,000 slots),
+      // then verify subsequent queries re-populate the new worker's schema mirror cleanly.
+      await db.executeBatch(
+        'INSERT INTO items VALUES (?, ?, ?, ?)',
+        [for (var i = 2; i <= 9000; i++) [i, 'item_$i', i, 'n']],
+      );
+      final large = await db.select('SELECT id, name, amount, note FROM items').get();
+      expect(large.length, 9000);
+      expect(large.last['name'], 'item_9000');
+
+      final afterSacrifice = await db.select('SELECT id, name, amount FROM items WHERE id = ?', [1]).get();
+      expect(afterSacrifice.first['name'], 'alpha');
+    });
   });
 }

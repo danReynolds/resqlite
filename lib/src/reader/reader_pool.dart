@@ -15,6 +15,7 @@ import '../profile_counters.dart';
 import '../profile_mode.dart';
 import '../query_decoder.dart' show RowSizeMemory, initialResultRows;
 import '../reader.dart' show BytesResult;
+import '../row.dart' show ResultSet, RowSchema, WireResultSet;
 import '../blob_transfer.dart' show blobTransfer;
 import '../tracelite_profile.dart';
 import 'read_worker.dart';
@@ -479,6 +480,66 @@ class _WorkerSlot {
     }
   }
 
+  /// Main-isolate mirror of this worker's `schemaCache`, keyed by per-worker
+  /// monotonic `schemaId`. Avoids deep-copying `RowSchema` + `HashMap` across
+  /// `SendPort` on every warm query and persists `RowSchema` literal
+  /// self-interning across executions.
+  final Map<int, RowSchema> _schemas = {};
+
+  ResultSet _resolveWireRows(WireResultSet wire) {
+    final evicted = wire.evictedSchemaIds;
+    if (evicted != null) {
+      if (evicted is int) {
+        _schemas.remove(evicted);
+      } else if (evicted is List<int>) {
+        for (var i = 0; i < evicted.length; i++) {
+          _schemas.remove(evicted[i]);
+        }
+      }
+    }
+    final names = wire.columnNames;
+    final RowSchema schema;
+    if (names != null) {
+      schema = RowSchema.owned(names);
+      if (wire.schemaId != 0) _schemas[wire.schemaId] = schema;
+    } else {
+      schema = _schemas[wire.schemaId]!;
+    }
+    return ResultSet(
+      wire.values,
+      schema,
+      wire.rowCount,
+      hasWrappedCells: wire.hasWrappedCells,
+    );
+  }
+
+  Object? _materializeReply(Object? result) {
+    if (result is WireResultSet) {
+      return _resolveWireRows(result);
+    }
+    return switch (result) {
+      (
+        final WireResultSet wire,
+        final TableDependencies deps,
+        final int hash,
+        final int count,
+      ) =>
+        (_resolveWireRows(wire), deps, hash, count),
+      (
+        final WireResultSet wire,
+        final int seq,
+        final TableDependencies? deps,
+      ) =>
+        (_resolveWireRows(wire), seq, deps),
+      (final WireResultSet wire, final int hash, final int count) => (
+        _resolveWireRows(wire),
+        hash,
+        count,
+      ),
+      _ => result,
+    };
+  }
+
   /// A worker is available if it has a command port, no in-flight request,
   /// and is not leased to a read snapshot.
   bool get isAvailable =>
@@ -525,6 +586,7 @@ class _WorkerSlot {
           _pendingCompleter = null;
           _sendPort = null;
           _leased = false;
+          _schemas.clear();
           completer.completeError(
             StateError('Worker isolate crashed during query execution'),
           );
@@ -550,14 +612,16 @@ class _WorkerSlot {
       // inside this handler. Profile-mode only.
       final completionSw = kProfileMode ? (Stopwatch()..start()) : null;
 
-      final (result, sacrificed, error) =
+      final (rawResult, sacrificed, error) =
           msg as (Object?, bool, ResqliteException?);
+      final result = error == null ? _materializeReply(rawResult) : null;
 
       // If the isolate has sacrified itself in order to return a large response,
       // then the pending request is resolved with the response and the worker
       // spawns a new isolate to replace it.
       if (sacrificed) {
         _sendPort = null;
+        _schemas.clear();
         _workerPort?.close();
         _workerPort = null;
 
@@ -651,6 +715,7 @@ class _WorkerSlot {
     _leased = false;
     _hasPendingRollback = false;
     _depsCache.clear();
+    _schemas.clear();
     _workerPort?.close();
     _workerPort = null;
   }

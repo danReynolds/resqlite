@@ -236,7 +236,7 @@ void readerEntrypoint(List<Object> args) {
             request.initialRowHint,
           );
           sacrifice = !inReadTransaction && _shouldSacrifice(raw);
-          result = _toRows(raw);
+          result = raw.toWireResultSet(sacrifice: sacrifice);
 
         case SelectWithDepsRequest(:final sql, :final parameters):
           // Initial stream query produces hash + row-count baselines
@@ -260,7 +260,12 @@ void readerEntrypoint(List<Object> args) {
             request.initialRowHint,
           );
           sacrifice = !inReadTransaction && _shouldSacrifice(raw);
-          result = (_toRows(raw), dependencies, initialHash, initialRowCount);
+          result = (
+            raw.toWireResultSet(sacrifice: sacrifice),
+            dependencies,
+            initialHash,
+            initialRowCount,
+          );
 
         case SelectRowsWithDepsRequest(
           :final sql,
@@ -277,7 +282,11 @@ void readerEntrypoint(List<Object> args) {
             request.initialRowHint,
           );
           sacrifice = !inReadTransaction && _shouldSacrifice(raw);
-          result = (_toRows(raw), stmtSeq, dependencies);
+          result = (
+            raw.toWireResultSet(sacrifice: sacrifice),
+            stmtSeq,
+            dependencies,
+          );
 
         case SelectBytesRequest(:final sql, :final parameters):
           // Unlike select() (rows), selectBytes never sacrifices: the result
@@ -339,7 +348,11 @@ void readerEntrypoint(List<Object> args) {
           );
           sacrifice =
               !inReadTransaction && raw != null && _shouldSacrifice(raw);
-          result = (raw == null ? null : _toRows(raw), newHash, newRowCount);
+          result = (
+            raw?.toWireResultSet(sacrifice: sacrifice),
+            newHash,
+            newRowCount,
+          );
       }
 
       if (sacrifice) {
@@ -441,12 +454,6 @@ external ffi.Pointer<ffi.Void> _resqliteStmtAcquireOn(
 // ---------------------------------------------------------------------------
 // Query execution
 // ---------------------------------------------------------------------------
-
-/// Wrap a decoded result in a lazy `ResultSet` view and up-cast to the
-/// `List<Map<String, Object?>>` shape the pool / stream engine consumes.
-/// The cast is a type-system formality — `ResultSet implements List<Row>`
-/// and `Row implements Map<String, Object?>`, so it's always safe.
-List<Map<String, Object?>> _toRows(RawQueryResult raw) => raw.toResultSet();
 
 /// Acquire the stmt on the dedicated reader, run `body`, and release
 /// native params + SQL buffer. All `executeQuery*` helpers below share

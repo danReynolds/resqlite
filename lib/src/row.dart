@@ -28,10 +28,14 @@ void materializeTransferableBlobCells(List<Map<String, Object?>> rows) {
 /// names and a precomputed name-to-index map for O(1) lookups.
 final class RowSchema {
   RowSchema(List<String> names)
-    : names = List<String>.of(names, growable: false),
-      _indexByName = HashMap<String, int>() {
-    for (var i = 0; i < this.names.length; i++) {
-      _indexByName[this.names[i]] = i;
+    : this.owned(List<String>.of(names, growable: false));
+
+  /// Internal constructor when the caller already owns a fresh fixed-length
+  /// mutable [names] list (e.g. freshly copied across `SendPort`), avoiding a
+  /// redundant list allocation.
+  RowSchema.owned(this.names) : _indexByName = HashMap<String, int>() {
+    for (var i = 0; i < names.length; i++) {
+      _indexByName[names[i]] = i;
     }
   }
 
@@ -122,6 +126,34 @@ final class ResultSet with ListMixin<Row> {
   @override
   void operator []=(int index, Row value) =>
       throw UnsupportedError('Unmodifiable list');
+}
+
+/// Compact wire envelope sent from a reader worker to the main isolate.
+///
+/// On warm executions of a SQL string on the same worker, [columnNames] is
+/// `null` and the main isolate resolves [schemaId] from its per-worker
+/// `RowSchema` cache — skipping the `SendPort` deep-copy of `RowSchema`, its
+/// `HashMap`, and column-name strings, while preserving literal self-interning
+/// across queries.
+final class WireResultSet {
+  const WireResultSet(
+    this.values,
+    this.rowCount,
+    this.hasWrappedCells,
+    this.schemaId,
+    this.columnNames,
+    this.evictedSchemaIds,
+  );
+
+  final List<Object?> values;
+  final int rowCount;
+  final bool hasWrappedCells;
+  final int schemaId;
+  final List<String>? columnNames;
+
+  /// `null` when nothing was evicted, an `int` when one schema was evicted,
+  /// or a `List<int>` if multiple evictions queued before a successful reply.
+  final Object? evictedSchemaIds;
 }
 
 /// A single query result row.
