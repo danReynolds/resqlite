@@ -52,11 +52,13 @@ multi-query read blocks on the reader pool.
   **−19.2%** end-to-end 5k-row consume, **−9% to −13%** on 15-col 1-row reads).
 - Pre-prepared `BEGIN DEFERRED` and `ROLLBACK` statements on every native
   reader connection (`native/resqlite.c`), with `beginReadTx` piggybacked onto
-  the first read request and fire-and-forget FIFO `ROLLBACK` on
-  `ReaderLease.release()` (with a synchronous shutdown fence in
-  `ReaderPool.close()`) eliminating both snapshot boundary round trips
-  (**−15.4%** on 2-select `db.query().get()`, **−16.9%** across 4× parallel
-  snapshots).
+  the first read request, FIFO pipelining on `ReaderLease` for concurrent
+  `Future.wait` / `(r.select(...), ...).wait` reads (**−13.2% to −20.1%** on
+  concurrent multi-select snapshots and streams, **−3.4%** even on sequential
+  `db.query`), and fire-and-forget FIFO `ROLLBACK` on `ReaderLease.release()`
+  (with a synchronous shutdown fence in `ReaderPool.close()`) eliminating both
+  snapshot boundary round trips (**−15.4%** on 2-select `db.query().get()`,
+  **−16.9%** across 4× parallel snapshots).
 - Monotonic per-reader statement `prepare_seq` caching of `TableDependencies`
   across `SelectRowsWithDeps` / `SelectBytesWithDeps` plus identity-deduped
   dependency merging in `SnapshotReader` (**−16.7%** on view-heavy

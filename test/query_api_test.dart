@@ -720,5 +720,50 @@ void main() {
       final afterSacrifice = await db.select('SELECT id, name, amount FROM items WHERE id = ?', [1]).get();
       expect(afterSacrifice.first['name'], 'alpha');
     });
+
+    test('ReaderLease FIFO pipelining isolates errors and drains unawaited siblings before release', () async {
+      await db.execute('DELETE FROM items');
+      await db.execute("INSERT INTO items VALUES (1, 'one', 10, ''), (2, 'two', 20, '')");
+
+      // Concurrent .wait where middle query fails must isolate the error:
+      // siblings 1 and 3 still succeed while sibling 2 throws ResqliteException.
+      try {
+        await db.query((r) async {
+          await (
+            r.select('SELECT id FROM items WHERE id = 1'),
+            r.select('SELECT * FROM nonexistent_table_xyz'),
+            r.select('SELECT id FROM items WHERE id = 2'),
+          ).wait;
+        }).get();
+        fail('Expected ParallelWaitError');
+      } on ParallelWaitError catch (e) {
+        final values =
+            e.values as (List<Map<String, Object?>>?, List<Map<String, Object?>>?, List<Map<String, Object?>>?);
+        final errors = e.errors as (AsyncError?, AsyncError?, AsyncError?);
+        expect(values.$1?.first['id'], 1);
+        expect(errors.$2?.error, isA<ResqliteQueryException>());
+        expect(values.$3?.first['id'], 2);
+      }
+
+      // Early throw with an unawaited pipelined select still in flight drains cleanly before ROLLBACK.
+      await expectLater(
+        db.query((r) async {
+          final inFlight = r.select('SELECT id, amount FROM items ORDER BY id');
+          unawaited(inFlight.catchError((_) => const <Map<String, Object?>>[]));
+          throw StateError('early abort');
+        }).get(),
+        throwsStateError,
+      );
+
+      // Subsequent query on the same pool succeeds cleanly with a fresh snapshot.
+      final sum = await db.query((r) async {
+        final (a, b) = await (
+          r.select('SELECT amount FROM items WHERE id = 1'),
+          r.select('SELECT amount FROM items WHERE id = 2'),
+        ).wait;
+        return (a.first['amount'] as int) + (b.first['amount'] as int);
+      }).get();
+      expect(sum, 30);
+    });
   });
 }

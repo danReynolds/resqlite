@@ -454,6 +454,12 @@ class _WorkerSlot {
   /// not send another request to this worker.
   Completer<Object?>? _pendingCompleter;
 
+  /// Additional FIFO completers for pipelined concurrent reads on a leased
+  /// worker (e.g. `await (r.select(a), r.select(b)).wait` inside `db.query`).
+  /// Lazily allocated only when a second pipelined request arrives while
+  /// [_pendingCompleter] is still in flight.
+  Queue<Completer<Object?>>? _pipelinedCompleters;
+
   /// Whether this slot is currently checked out by a [ReaderLease] for a
   /// multi-statement read snapshot.
   bool _leased = false;
@@ -582,14 +588,22 @@ class _WorkerSlot {
         }
 
         // An exit with a pending completer indicates a crash during query execution.
-        if (_pendingCompleter case Completer completer) {
+        if (_pendingCompleter case Completer first) {
           _pendingCompleter = null;
+          final queued = _pipelinedCompleters;
+          _pipelinedCompleters = null;
           _sendPort = null;
           _leased = false;
           _schemas.clear();
-          completer.completeError(
-            StateError('Worker isolate crashed during query execution'),
+          final err = StateError(
+            'Worker isolate crashed during query execution',
           );
+          first.completeError(err);
+          if (queued != null) {
+            while (queued.isNotEmpty) {
+              queued.removeFirst().completeError(err);
+            }
+          }
           if (!_closed) unawaited(spawn(dbHandleAddr));
           _notifyPool();
         }
@@ -597,7 +611,10 @@ class _WorkerSlot {
       }
 
       final pending = _pendingCompleter;
-      _pendingCompleter = null;
+      final queued = _pipelinedCompleters;
+      _pendingCompleter = (queued != null && queued.isNotEmpty)
+          ? queued.removeFirst()
+          : null;
       _hasPendingRollback = false;
       if (pending == null) {
         // Late event for a worker lifecycle we've already resolved.
@@ -678,6 +695,23 @@ class _WorkerSlot {
     return completer.future;
   }
 
+  /// Sends a read request onto a leased worker, pipelining onto its FIFO
+  /// `SendPort` when another read is already in flight so concurrent calls
+  /// (e.g. `(r.select(a), r.select(b)).wait`) share a single isolate wakeup.
+  Future<Object?> requestPipelined(ReadRequest request) {
+    final port = _sendPort;
+    if (port == null) throw StateError('Worker not alive');
+
+    final completer = Completer<Object?>.sync();
+    if (_pendingCompleter == null) {
+      _pendingCompleter = completer;
+    } else {
+      (_pipelinedCompleters ??= ListQueue<Completer<Object?>>()).add(completer);
+    }
+    port.send(request);
+    return completer.future;
+  }
+
   /// Sends a fire-and-forget rollback onto the worker's FIFO port.
   ///
   /// Any subsequent request on this slot is guaranteed by `SendPort` FIFO
@@ -695,10 +729,9 @@ class _WorkerSlot {
   /// `Database.close()` frees it a few lines later.
   Future<void> close() async {
     _closed = true;
-    final pending = _pendingCompleter;
-    if (pending != null) {
+    while (_pendingCompleter != null) {
       try {
-        await pending.future;
+        await _pendingCompleter!.future;
       } catch (_) {
         // We only need the completion signal; the caller handles errors.
       }
@@ -714,6 +747,7 @@ class _WorkerSlot {
     _sendPort = null;
     _leased = false;
     _hasPendingRollback = false;
+    _pipelinedCompleters = null;
     _depsCache.clear();
     _schemas.clear();
     _workerPort?.close();
@@ -730,33 +764,8 @@ final class ReaderLease {
   final _WorkerSlot _slot;
   bool _txStarted = false;
   bool _released = false;
-  Future<void>? _serial;
-
-  Future<T> _serialized<T>(Future<T> Function() action) {
-    final prev = _serial;
-    if (prev == null) {
-      final done = Completer<void>.sync();
-      _serial = done.future;
-      return _runStep(action, done);
-    }
-    final done = Completer<void>.sync();
-    _serial = done.future;
-    return prev.then((_) => _runStep(action, done));
-  }
-
-  Future<T> _runStep<T>(
-    Future<T> Function() action,
-    Completer<void> done,
-  ) async {
-    try {
-      return await action();
-    } finally {
-      if (identical(_serial, done.future)) {
-        _serial = null;
-      }
-      done.complete();
-    }
-  }
+  int _inFlight = 0;
+  Completer<void>? _idleCompleter;
 
   Future<Object?> _send(ReadRequest request, RowSizeMemory? memory) {
     if (_released || _pool._closed) {
@@ -768,33 +777,49 @@ final class ReaderLease {
       request.beginReadTx = true;
       _txStarted = true;
     }
-    return _slot.request(request);
+    final future = _slot.requestPipelined(request);
+    _inFlight++;
+    return future;
+  }
+
+  void _finishInFlight() {
+    if (--_inFlight == 0) {
+      final idle = _idleCompleter;
+      if (idle != null) {
+        _idleCompleter = null;
+        idle.complete();
+      }
+    }
   }
 
   Future<List<Map<String, Object?>>> select(
     String sql, [
     List<Object?> parameters = const [],
     int? traceCorrelationId,
-  ]) => _serialized(() async {
+  ]) async {
     final memory = _pool._rowHints[sql];
-    final result = await _send(
+    final future = _send(
       SelectRequest(sql, parameters, traceCorrelationId: traceCorrelationId),
       memory,
     );
-    final rows = result as List<Map<String, Object?>>;
-    _pool._record(sql, memory, rows.length);
-    blobTransfer.materializeCells(rows);
-    return rows;
-  });
+    try {
+      final rows = (await future) as List<Map<String, Object?>>;
+      _pool._record(sql, memory, rows.length);
+      blobTransfer.materializeCells(rows);
+      return rows;
+    } finally {
+      _finishInFlight();
+    }
+  }
 
   Future<(List<Map<String, Object?>>, TableDependencies)> selectWithDeps(
     String sql, [
     List<Object?> parameters = const [],
     int? traceCorrelationId,
-  ]) => _serialized(() async {
+  ]) async {
     final memory = _pool._rowHints[sql];
     final cachedDeps = _slot._depsCache[sql];
-    final result = await _send(
+    final future = _send(
       SelectRowsWithDepsRequest(
         sql,
         parameters,
@@ -803,23 +828,28 @@ final class ReaderLease {
       ),
       memory,
     );
-    final (rows, stmtSeq, freshDeps) =
-        result as (List<Map<String, Object?>>, int, TableDependencies?);
-    _pool._record(sql, memory, rows.length);
-    blobTransfer.materializeCells(rows);
-    final deps = freshDeps ?? cachedDeps!.deps;
-    if (freshDeps != null) {
-      _slot.cacheDeps(sql, stmtSeq, freshDeps);
+    try {
+      final (rows, stmtSeq, freshDeps) =
+          (await future)
+              as (List<Map<String, Object?>>, int, TableDependencies?);
+      _pool._record(sql, memory, rows.length);
+      blobTransfer.materializeCells(rows);
+      final deps = freshDeps ?? cachedDeps!.deps;
+      if (freshDeps != null) {
+        _slot.cacheDeps(sql, stmtSeq, freshDeps);
+      }
+      return (rows, deps);
+    } finally {
+      _finishInFlight();
     }
-    return (rows, deps);
-  });
+  }
 
   Future<({Uint8List bytes, int rowCount})> selectBytes(
     String sql, [
     List<Object?> parameters = const [],
     int? traceCorrelationId,
-  ]) => _serialized(() async {
-    final result = await _send(
+  ]) async {
+    final future = _send(
       SelectBytesRequest(
         sql,
         parameters,
@@ -827,17 +857,21 @@ final class ReaderLease {
       ),
       null,
     );
-    return result as ({Uint8List bytes, int rowCount});
-  });
+    try {
+      return (await future) as ({Uint8List bytes, int rowCount});
+    } finally {
+      _finishInFlight();
+    }
+  }
 
   Future<(({Uint8List bytes, int rowCount}), TableDependencies)>
   selectBytesWithDeps(
     String sql, [
     List<Object?> parameters = const [],
     int? traceCorrelationId,
-  ]) => _serialized(() async {
+  ]) async {
     final cachedDeps = _slot._depsCache[sql];
-    final result = await _send(
+    final future = _send(
       SelectBytesWithDepsRequest(
         sql,
         parameters,
@@ -846,14 +880,19 @@ final class ReaderLease {
       ),
       null,
     );
-    final (bytesResult, stmtSeq, freshDeps) =
-        result as (({Uint8List bytes, int rowCount}), int, TableDependencies?);
-    final deps = freshDeps ?? cachedDeps!.deps;
-    if (freshDeps != null) {
-      _slot.cacheDeps(sql, stmtSeq, freshDeps);
+    try {
+      final (bytesResult, stmtSeq, freshDeps) =
+          (await future)
+              as (({Uint8List bytes, int rowCount}), int, TableDependencies?);
+      final deps = freshDeps ?? cachedDeps!.deps;
+      if (freshDeps != null) {
+        _slot.cacheDeps(sql, stmtSeq, freshDeps);
+      }
+      return (bytesResult, deps);
+    } finally {
+      _finishInFlight();
     }
-    return (bytesResult, deps);
-  });
+  }
 
   /// Releases this lease back to the pool.
   ///
@@ -864,8 +903,7 @@ final class ReaderLease {
   Future<void>? release() {
     if (_released) return null;
     _released = true;
-    final pending = _serial;
-    if (pending == null) {
+    if (_inFlight == 0) {
       if (_txStarted && !_pool._closed) {
         _slot.sendRollbackFireAndForget();
       }
@@ -873,7 +911,9 @@ final class ReaderLease {
       _pool._notifyAvailable();
       return null;
     }
-    return _releaseAfterPending(pending);
+    return _releaseAfterPending(
+      (_idleCompleter ??= Completer<void>.sync()).future,
+    );
   }
 
   Future<void> _releaseAfterPending(Future<void> pending) async {
