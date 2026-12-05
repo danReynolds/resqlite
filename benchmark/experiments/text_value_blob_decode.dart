@@ -172,9 +172,9 @@ Future<void> main() async {
       const sql = 'SELECT * FROM items';
       for (var i = 0; i < _warmup; i++) {
         if (c.bytesPath) {
-          await db.selectBytes(sql);
+          await db.select(sql).bytes();
         } else {
-          await db.select(sql);
+          await db.select(sql).get();
         }
       }
 
@@ -182,9 +182,9 @@ Future<void> main() async {
       for (var i = 0; i < _iterations; i++) {
         final sw = Stopwatch()..start();
         if (c.bytesPath) {
-          await db.selectBytes(sql);
+          await db.select(sql).bytes();
         } else {
-          await db.select(sql);
+          await db.select(sql).get();
         }
         sw.stop();
         samples.add(sw.elapsedMicroseconds / 1000.0);

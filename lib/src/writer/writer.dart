@@ -349,7 +349,10 @@ final class Writer {
       try {
         result = await runZoned(
           () => body(tx),
-          zoneValues: {Transaction.currentZoneKey: tx},
+          zoneValues: {
+            Transaction.currentZoneKey: tx,
+            Reader.currentZoneKey: tx,
+          },
         );
       } finally {
         tx.close();

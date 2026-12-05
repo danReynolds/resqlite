@@ -141,7 +141,7 @@ Future<_SustainedRun> _runSustainedBurst({
         final writeNumber = i + 1;
         if (writeNumber % readEvery == 0) {
           final readStopwatch = Stopwatch()..start();
-          final rows = await db.select(_foregroundReadSql, [writeNumber - 100]);
+          final rows = await db.select(_foregroundReadSql, [writeNumber - 100]).get();
           readStopwatch.stop();
           readUs.add(readStopwatch.elapsedMicroseconds);
 
@@ -176,7 +176,7 @@ Future<_SustainedRun> _runSustainedBurst({
 }
 
 Future<_WalState> _readWalState(Database db) async {
-  final rows = await db.select('PRAGMA wal_checkpoint(NOOP)');
+  final rows = await db.select('PRAGMA wal_checkpoint(NOOP)').get();
   if (rows.length != 1) {
     throw StateError('Expected one WAL state row, got ${rows.length}.');
   }

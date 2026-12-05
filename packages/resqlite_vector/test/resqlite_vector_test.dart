@@ -20,7 +20,7 @@ void main() {
     addTearDown(plain.close);
 
     await expectLater(
-      plain.select('SELECT vector_version() AS version'),
+      plain.select('SELECT vector_version() AS version').get(),
       throwsA(isA<ResqliteQueryException>()),
     );
 
@@ -47,7 +47,7 @@ void main() {
     );
     addTearDown(db.close);
 
-    final version = await db.select('SELECT vector_version() AS version');
+    final version = await db.select('SELECT vector_version() AS version').get();
     expect(version.single['version'], isA<String>());
 
     await db.execute('INSERT INTO items(embedding) VALUES (vector_as_f32(?))', [
@@ -56,7 +56,7 @@ void main() {
 
     final stored = await db.select(
       'SELECT typeof(embedding) AS type FROM items',
-    );
+    ).get();
     expect(stored.single['type'], 'blob');
 
     final matches = await db.select(
@@ -71,7 +71,7 @@ void main() {
       ) AS v ON i.rowid = v.rowid
       ''',
       ['[1.0, 2.0, 3.0, 4.0]'],
-    );
+    ).get();
     expect(matches.single['id'], 1);
     expect(matches.single['distance'], isA<num>());
   });

@@ -19,7 +19,7 @@ Future<int> _medianUs(Database db, String sql, int iters, int rounds) async {
   for (var r = 0; r < rounds; r++) {
     final sw = Stopwatch()..start();
     for (var i = 0; i < iters; i++) {
-      final b = await db.selectBytes(sql);
+      final b = await db.select(sql).bytes();
       if (b.bytes.isEmpty) throw StateError('empty result');
     }
     sw.stop();
@@ -44,10 +44,10 @@ Future<void> _lane({
       for (var i = 0; i < rows; i++) [i, '$body-$i'],
     ]);
     const sql = 'SELECT id, body FROM t ORDER BY id';
-    final probe = await db.selectBytes(sql);
+    final probe = await db.select(sql).bytes();
     // warm up
     for (var i = 0; i < (iters ~/ 4) + 1; i++) {
-      await db.selectBytes(sql);
+      await db.select(sql).bytes();
     }
     final medUs = await _medianUs(db, sql, iters, 6);
     stdout.writeln(

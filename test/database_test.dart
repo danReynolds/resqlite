@@ -49,7 +49,7 @@ void main() {
           await openCloseDb.close();
 
           expect(
-            () => openCloseDb.select('SELECT 1'),
+            () => openCloseDb.select('SELECT 1').get(),
             throwsA(isA<ResqliteConnectionException>()),
             reason: 'iteration $i',
           );
@@ -108,7 +108,7 @@ void main() {
       final result = await db.execute('DELETE FROM t WHERE id <= ?', [2]);
       expect(result.affectedRows, 2);
 
-      final rows = await db.select('SELECT * FROM t');
+      final rows = await db.select('SELECT * FROM t').get();
       expect(rows, hasLength(1));
       expect(rows[0]['name'], 'charlie');
     });
@@ -127,7 +127,7 @@ void main() {
       await db.execute('INSERT INTO t(name) VALUES (?)', ['alice']);
 
       // select() uses reader pool — should see the committed write.
-      final rows = await db.select('SELECT * FROM t');
+      final rows = await db.select('SELECT * FROM t').get();
       expect(rows, hasLength(1));
       expect(rows[0]['name'], 'alice');
     });
@@ -157,7 +157,7 @@ void main() {
         ),
       );
 
-      final rows = await db.select('SELECT id, name FROM t ORDER BY id');
+      final rows = await db.select('SELECT id, name FROM t ORDER BY id').get();
       expect(rows, hasLength(1));
       expect(rows[0]['name'], 'first');
     });
@@ -171,7 +171,7 @@ void main() {
       await db.execute('INSERT INTO t(name) VALUES (?)', ['hello']);
       await db.execute('INSERT INTO t(name) VALUES (?)', ['world']);
 
-      final rows = await db.select('SELECT * FROM t ORDER BY id');
+      final rows = await db.select('SELECT * FROM t ORDER BY id').get();
       expect(rows, hasLength(2));
       expect(rows[0]['name'], 'hello');
       expect(rows[1]['name'], 'world');
@@ -194,7 +194,7 @@ void main() {
         [42, 3.14, 'hello', Uint8List.fromList([1, 2, 3]), null],
       );
 
-      final rows = await db.select('SELECT * FROM types');
+      final rows = await db.select('SELECT * FROM types').get();
       expect(rows, hasLength(1));
       final row = rows[0];
       expect(row['id'], 1);
@@ -207,7 +207,7 @@ void main() {
 
     test('select empty result', () async {
       await db.execute('CREATE TABLE t(id INTEGER PRIMARY KEY)');
-      final rows = await db.select('SELECT * FROM t');
+      final rows = await db.select('SELECT * FROM t').get();
       expect(rows, isEmpty);
     });
 
@@ -217,7 +217,7 @@ void main() {
       await db.execute('INSERT INTO t(name) VALUES (?)', ['emoji 🎉']);
       await db.execute('INSERT INTO t(name) VALUES (?)', ['مرحبا']);
 
-      final rows = await db.select('SELECT name FROM t ORDER BY id');
+      final rows = await db.select('SELECT name FROM t ORDER BY id').get();
       expect(rows[0]['name'], '日本語');
       expect(rows[1]['name'], 'emoji 🎉');
       expect(rows[2]['name'], 'مرحبا');
@@ -243,7 +243,7 @@ void main() {
         await db.execute('INSERT INTO t(body) VALUES (?)', [body]);
       }
 
-      final rows = await db.select('SELECT body FROM t ORDER BY id');
+      final rows = await db.select('SELECT body FROM t ORDER BY id').get();
       expect(rows.length, bodies.length);
       for (var i = 0; i < bodies.length; i++) {
         expect(rows[i]['body'], bodies[i], reason: 'row $i');
@@ -256,7 +256,7 @@ void main() {
 
       await db.execute('INSERT INTO t(body) VALUES (?)', [body]);
 
-      final rows = await db.select('SELECT body FROM t');
+      final rows = await db.select('SELECT body FROM t').get();
       expect(rows.single['body'], body);
     });
 
@@ -280,7 +280,7 @@ void main() {
       final rows = await db.select(
         'SELECT name FROM t WHERE active = ? ORDER BY name',
         [1],
-      );
+      ).get();
       expect(rows, hasLength(2));
       expect(rows[0]['name'], 'alice');
       expect(rows[1]['name'], 'charlie');
@@ -289,12 +289,12 @@ void main() {
     test('select rejects too few parameters on cached statements', () async {
       const sql = 'SELECT ? AS value';
 
-      final first = await db.select(sql, ['first']);
+      final first = await db.select(sql, ['first']).get();
       expect(first, hasLength(1));
       expect(first[0]['value'], 'first');
 
       await expectLater(
-        () => db.select(sql),
+        () => db.select(sql).get(),
         throwsA(isA<ResqliteQueryException>()),
       );
     });
@@ -316,7 +316,7 @@ void main() {
 
       const sql = 'SELECT tag FROM t WHERE tag = ? AND payload = ?';
       for (var i = 0; i < 10; i++) {
-        final rows = await db.select(sql, ['target', blob]);
+        final rows = await db.select(sql, ['target', blob]).get();
         expect(rows, hasLength(1), reason: 'iteration $i');
         expect(rows[0]['tag'], 'target');
       }
@@ -331,7 +331,7 @@ void main() {
         List.generate(400 * 1024, (i) => (i * 31 + 7) & 0xFF),
       );
       await db.execute('INSERT INTO t(a, b) VALUES (?, ?)', [blob, blob]);
-      final rows = await db.select('SELECT a, b FROM t');
+      final rows = await db.select('SELECT a, b FROM t').get();
       expect(rows.single['a'], equals(blob));
       expect(rows.single['b'], equals(blob));
     });
@@ -348,7 +348,7 @@ void main() {
         for (var i = 0; i < 6; i++)
           db.execute('INSERT INTO t(payload) VALUES (?)', [blob]),
       ]);
-      final rows = await db.select('SELECT payload FROM t');
+      final rows = await db.select('SELECT payload FROM t').get();
       expect(rows, hasLength(6));
       for (final r in rows) {
         expect(r['payload'], equals(blob));
@@ -377,7 +377,7 @@ void main() {
       await db.execute('INSERT INTO t(id, payload) VALUES (3, ?)', [big]);
 
       for (var pass = 0; pass < 3; pass++) {
-        final rows = await db.select('SELECT id, payload FROM t ORDER BY id');
+        final rows = await db.select('SELECT id, payload FROM t ORDER BY id').get();
         expect(rows[0]['payload'], equals(justUnder), reason: 'pass $pass');
         expect(rows[1]['payload'], equals(atThreshold), reason: 'pass $pass');
         expect(rows[2]['payload'], equals(big), reason: 'pass $pass');
@@ -406,7 +406,7 @@ void main() {
       // Repeat: each sacrifice kills its reader, so a second pass also proves
       // the replacement worker decodes and transfers the wrapped cell.
       for (var pass = 0; pass < 2; pass++) {
-        final rows = await db.select('SELECT id, payload FROM t ORDER BY id');
+        final rows = await db.select('SELECT id, payload FROM t ORDER BY id').get();
         expect(rows, hasLength(20000), reason: 'pass $pass');
         expect(rows[0]['payload'], isA<Uint8List>(), reason: 'pass $pass');
         expect(rows[0]['payload'], equals(big), reason: 'pass $pass');
@@ -445,11 +445,11 @@ void main() {
         'INSERT INTO t(id, body, payload) VALUES (1, ?, ?)',
         [bigText, blob],
       );
-      final rows = await db.select('SELECT body, payload FROM t');
+      final rows = await db.select('SELECT body, payload FROM t').get();
       expect((rows.single['body']! as String).length, bigText.length);
       expect(rows.single['payload'], equals(blob));
       // Pool must have respawned a healthy worker; a follow-up read works.
-      final again = await db.select('SELECT payload FROM t');
+      final again = await db.select('SELECT payload FROM t').get();
       expect(again.single['payload'], equals(blob));
     });
 
@@ -479,7 +479,7 @@ void main() {
       );
       await db.execute('INSERT INTO t(id, payload) VALUES (3, ?)', [big]);
 
-      final rows = await db.select('SELECT id, payload FROM t ORDER BY id');
+      final rows = await db.select('SELECT id, payload FROM t ORDER BY id').get();
       expect(rows[0]['payload'], equals(justUnder));
       expect(rows[1]['payload'], equals(atThreshold));
       expect(rows[2]['payload'], equals(big));
@@ -522,7 +522,7 @@ void main() {
 
       // Writer isolate must still be alive and consistent.
       await db.execute('INSERT INTO t(payload) VALUES (?)', [big]);
-      final rows = await db.select('SELECT payload FROM t');
+      final rows = await db.select('SELECT payload FROM t').get();
       expect(rows.single['payload'], equals(big));
     });
 
@@ -547,7 +547,7 @@ void main() {
           ),
       ]);
 
-      final rows = await db.select('SELECT id, payload FROM t ORDER BY id');
+      final rows = await db.select('SELECT id, payload FROM t ORDER BY id').get();
       expect(rows, hasLength(blobs.length));
       for (var n = 0; n < blobs.length; n++) {
         expect(rows[n]['payload'], equals(blobs[n]), reason: 'row ${n + 1}');
@@ -558,7 +558,7 @@ void main() {
       await db.execute('CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT)');
       await db.execute('INSERT INTO t(name) VALUES (?)', ['test']);
 
-      final rows = await db.select('SELECT * FROM t');
+      final rows = await db.select('SELECT * FROM t').get();
       final row = rows[0];
 
       expect(row.containsKey('id'), isTrue);
@@ -599,7 +599,7 @@ void main() {
         ['beta', 2.5],
       );
 
-      final result = await db.selectBytes('SELECT * FROM t ORDER BY id');
+      final result = await db.select('SELECT * FROM t ORDER BY id').bytes();
       final decoded = jsonDecode(utf8.decode(result.bytes)) as List<dynamic>;
       expect(decoded, hasLength(2));
       expect(result.rowCount, 2);
@@ -609,7 +609,7 @@ void main() {
 
     test('selectBytes empty result', () async {
       await db.execute('CREATE TABLE t(id INTEGER PRIMARY KEY)');
-      final result = await db.selectBytes('SELECT * FROM t');
+      final result = await db.select('SELECT * FROM t').bytes();
       expect(utf8.decode(result.bytes), '[]');
       expect(result.rowCount, 0);
     });
@@ -620,7 +620,7 @@ void main() {
         'quote"slash\\newline\ntab\t',
       ]);
 
-      final bytes = (await db.selectBytes('SELECT val FROM t')).bytes;
+      final bytes = (await db.select('SELECT val FROM t').bytes()).bytes;
       final decoded = jsonDecode(utf8.decode(bytes)) as List<dynamic>;
       expect(
         (decoded[0] as Map)['val'],
@@ -637,11 +637,11 @@ void main() {
 
       final rows = await db.select(
         'SELECT body, hex(CAST(body AS BLOB)) AS body_hex FROM t',
-      );
+      ).get();
       expect(rows.single['body'], body);
       expect(rows.single['body_hex'], _hexUtf8(body));
 
-      final bytes = (await db.selectBytes('SELECT body FROM t')).bytes;
+      final bytes = (await db.select('SELECT body FROM t').bytes()).bytes;
       final decoded = jsonDecode(utf8.decode(bytes)) as List<dynamic>;
       expect((decoded.single as Map)['body'], body);
     });
@@ -662,10 +662,10 @@ void main() {
         );
       }
 
-      final rows = await db.select('SELECT * FROM items ORDER BY id');
+      final rows = await db.select('SELECT * FROM items ORDER BY id').get();
       final bytesFromSelect = utf8.encode(jsonEncode(rows));
 
-      final result = await db.selectBytes('SELECT * FROM items ORDER BY id');
+      final result = await db.select('SELECT * FROM items ORDER BY id').bytes();
 
       final fromSelect = jsonDecode(utf8.decode(bytesFromSelect));
       final fromBytes = jsonDecode(utf8.decode(result.bytes));
@@ -685,7 +685,7 @@ void main() {
 
       const sql = 'SELECT tag FROM t WHERE tag = ? AND payload = ?';
       for (var i = 0; i < 10; i++) {
-        final bytes = (await db.selectBytes(sql, ['target', blob])).bytes;
+        final bytes = (await db.select(sql, ['target', blob]).bytes()).bytes;
         final decoded = jsonDecode(utf8.decode(bytes)) as List<dynamic>;
         expect(decoded, hasLength(1), reason: 'iteration $i');
         expect((decoded[0] as Map)['tag'], 'target');
@@ -722,7 +722,7 @@ void main() {
           [i + 1, values[i]],
         );
       }
-      final bytes = (await db.selectBytes('SELECT v FROM t ORDER BY id')).bytes;
+      final bytes = (await db.select('SELECT v FROM t ORDER BY id').bytes()).bytes;
       final decoded = jsonDecode(utf8.decode(bytes)) as List<dynamic>;
       expect(decoded.length, values.length);
       for (var i = 0; i < values.length; i++) {
@@ -751,7 +751,7 @@ void main() {
         );
       }
 
-      final bytes = (await db.selectBytes('SELECT v FROM t ORDER BY id')).bytes;
+      final bytes = (await db.select('SELECT v FROM t ORDER BY id').bytes()).bytes;
       final json = utf8.decode(bytes);
       final decoded = jsonDecode(json) as List<dynamic>;
       expect(decoded.length, values.length);
@@ -786,7 +786,7 @@ void main() {
         await db.execute('DELETE FROM t');
         await db.execute('INSERT INTO t(data) VALUES (?)', [blob]);
 
-        final bytes = (await db.selectBytes('SELECT data FROM t')).bytes;
+        final bytes = (await db.select('SELECT data FROM t').bytes()).bytes;
         final decoded = jsonDecode(utf8.decode(bytes)) as List<dynamic>;
         final value = (decoded[0] as Map)['data'] as String;
         expect(value, expectedB64, reason: label);
@@ -822,7 +822,7 @@ void main() {
         [['alice'], ['bob'], ['charlie']],
       );
 
-      final rows = await db.select('SELECT name FROM t ORDER BY id');
+      final rows = await db.select('SELECT name FROM t ORDER BY id').get();
       expect(rows, hasLength(3));
       expect(rows[0]['name'], 'alice');
       expect(rows[1]['name'], 'bob');
@@ -836,7 +836,7 @@ void main() {
 
       await db.executeBatch('INSERT INTO t(name) VALUES (?)', []);
 
-      final rows = await db.select('SELECT * FROM t');
+      final rows = await db.select('SELECT * FROM t').get();
       expect(rows, isEmpty);
     });
 
@@ -850,7 +850,7 @@ void main() {
         [for (var i = 0; i < 1000; i++) [i]],
       );
 
-      final rows = await db.select('SELECT COUNT(*) as cnt FROM t');
+      final rows = await db.select('SELECT COUNT(*) as cnt FROM t').get();
       expect(rows[0]['cnt'], 1000);
     });
 
@@ -868,7 +868,7 @@ void main() {
         ],
       );
 
-      final rows = await db.select('SELECT * FROM t ORDER BY id');
+      final rows = await db.select('SELECT * FROM t ORDER BY id').get();
       expect(rows, hasLength(3));
       expect(rows[1]['name'], 'bob');
       expect(rows[1]['value'], closeTo(2.5, 0.001));
@@ -890,7 +890,7 @@ void main() {
         ],
       );
 
-      final rows = await db.select('SELECT name, payload FROM t ORDER BY id');
+      final rows = await db.select('SELECT name, payload FROM t ORDER BY id').get();
       expect(rows, hasLength(2));
       expect(rows[0]['name'], '日本語テスト');
       expect(rows[0]['payload'], payloadA);
@@ -945,13 +945,13 @@ void main() {
         ],
       );
 
-      final count = await db.select('SELECT COUNT(*) AS cnt FROM t');
+      final count = await db.select('SELECT COUNT(*) AS cnt FROM t').get();
       expect(count.single['cnt'], 200);
 
       final rows = await db.select(
         'SELECT name, value, payload, category, score, created_at '
         'FROM t WHERE id IN (1, 100, 200) ORDER BY id',
-      );
+      ).get();
       expect(rows, hasLength(3));
       expect(rows[0]['name'], 'ascii_0');
       expect(rows[0]['value'], 0);
@@ -1014,7 +1014,7 @@ void main() {
       final rows = await db.select(
         'SELECT id, c0, c1, c5 FROM t '
         'WHERE id IN (1, 51, 199, 200) ORDER BY id',
-      );
+      ).get();
       expect(rows, hasLength(4));
       expect(rows[0]['c0'], 0);
       expect(rows[1]['c5'], isNull);
@@ -1047,12 +1047,12 @@ void main() {
         paramSets,
       );
 
-      final count = await db.select('SELECT COUNT(*) AS cnt FROM t');
+      final count = await db.select('SELECT COUNT(*) AS cnt FROM t').get();
       expect(count.single['cnt'], 1024);
 
       final rows = await db.select(
         'SELECT * FROM t WHERE id IN (1, 512, 1024) ORDER BY id',
-      );
+      ).get();
       expect(rows, hasLength(3));
       expect(rows[0]['c0'], 'ascii_0');
       expect(rows[0]['c3'], payloadA);
@@ -1097,7 +1097,7 @@ void main() {
 
       final rows = await db.select(
         'SELECT * FROM t WHERE id IN (1, 2, 1024) ORDER BY id',
-      );
+      ).get();
       expect(rows, hasLength(3));
       expect(rows[0]['c0'], isNull);
       expect(rows[0]['c4'], isNull);
@@ -1135,12 +1135,12 @@ void main() {
         paramSets,
       );
 
-      final count = await db.select('SELECT COUNT(*) AS cnt FROM t');
+      final count = await db.select('SELECT COUNT(*) AS cnt FROM t').get();
       expect(count.single['cnt'], 1024);
 
       final rows = await db.select(
         'SELECT * FROM t WHERE id IN (1, 1024) ORDER BY id',
-      );
+      ).get();
       expect(rows, hasLength(2));
       expect(rows[0]['c0'], 'ascii_0');
       expect(rows[0]['c3'], payloadA);
@@ -1177,7 +1177,7 @@ void main() {
       final rows = await db.select(
         'SELECT c0, c4, hex(CAST(c0 AS BLOB)) AS c0_hex '
         'FROM t WHERE id IN (1, 1024) ORDER BY id',
-      );
+      ).get();
       expect(rows, hasLength(2));
       expect(rows[0]['c0'], '項目_0_東京');
       expect(rows[0]['c4'], 'emoji_0_🎉🚀');
@@ -1198,7 +1198,7 @@ void main() {
         throwsA(isA<ResqliteQueryException>()),
       );
 
-      final rows = await db.select('SELECT * FROM t');
+      final rows = await db.select('SELECT * FROM t').get();
       expect(rows, isEmpty);
     });
 
@@ -1214,7 +1214,7 @@ void main() {
         await tx.execute('INSERT INTO t(name) VALUES (?)', ['bob']);
       });
 
-      final rows = await db.select('SELECT name FROM t ORDER BY id');
+      final rows = await db.select('SELECT name FROM t ORDER BY id').get();
       expect(rows, hasLength(2));
       expect(rows[0]['name'], 'alice');
       expect(rows[1]['name'], 'bob');
@@ -1233,7 +1233,7 @@ void main() {
         throwsA(isA<StateError>()),
       );
 
-      final rows = await db.select('SELECT * FROM t');
+      final rows = await db.select('SELECT * FROM t').get();
       expect(rows, isEmpty);
     });
 
@@ -1278,7 +1278,7 @@ void main() {
       });
 
       // DB should be in clean state.
-      final rows = await db.select('SELECT * FROM t');
+      final rows = await db.select('SELECT * FROM t').get();
       expect(rows, isEmpty);
     });
 
@@ -1295,7 +1295,7 @@ void main() {
         await tx.execute('INSERT INTO t(name) VALUES (?)', ['second']);
       });
 
-      final rows = await db.select('SELECT name FROM t ORDER BY id');
+      final rows = await db.select('SELECT name FROM t ORDER BY id').get();
       expect(rows, hasLength(2));
       expect(rows[0]['name'], 'first');
       expect(rows[1]['name'], 'second');
@@ -1316,8 +1316,8 @@ void main() {
         );
       });
 
-      final users = await db.select('SELECT * FROM users');
-      final posts = await db.select('SELECT * FROM posts');
+      final users = await db.select('SELECT * FROM users').get();
+      final posts = await db.select('SELECT * FROM posts').get();
       expect(users, hasLength(1));
       expect(posts, hasLength(1));
       expect(posts[0]['user_id'], users[0]['id']);
@@ -1339,7 +1339,7 @@ void main() {
       );
 
       // All three inserts should be rolled back.
-      final rows = await db.select('SELECT * FROM t');
+      final rows = await db.select('SELECT * FROM t').get();
       expect(rows, isEmpty);
     });
 
@@ -1430,7 +1430,7 @@ void main() {
         await db.execute('INSERT INTO t(name) VALUES (?)', ['row_$i']);
       }
 
-      final rows = await db.select('SELECT COUNT(*) as cnt FROM t');
+      final rows = await db.select('SELECT COUNT(*) as cnt FROM t').get();
       expect(rows[0]['cnt'], 11);
     });
 
@@ -1445,11 +1445,11 @@ void main() {
 
       // Fire reads and writes concurrently.
       final results = await Future.wait([
-        db.select('SELECT COUNT(*) as cnt FROM t'),
+        db.select('SELECT COUNT(*) as cnt FROM t').get(),
         db.execute('INSERT INTO t(value) VALUES (?)', [999]),
-        db.select('SELECT COUNT(*) as cnt FROM t'),
+        db.select('SELECT COUNT(*) as cnt FROM t').get(),
         db.execute('INSERT INTO t(value) VALUES (?)', [998]),
-        db.select('SELECT COUNT(*) as cnt FROM t'),
+        db.select('SELECT COUNT(*) as cnt FROM t').get(),
       ]);
 
       // Reads should return valid results (exact count depends on timing).
@@ -1472,7 +1472,7 @@ void main() {
       expect(writerRows.first['foreign_keys'], 1);
 
       // Reader connection — bare db.select() routes through the reader pool.
-      final readerRows = await db.select('PRAGMA foreign_keys');
+      final readerRows = await db.select('PRAGMA foreign_keys').get();
       expect(readerRows.first['foreign_keys'], 1);
     });
 
@@ -1502,11 +1502,11 @@ void main() {
       await closedDb.close();
 
       expect(
-        () => closedDb.select('SELECT 1'),
+        () => closedDb.select('SELECT 1').get(),
         throwsA(isA<ResqliteConnectionException>()),
       );
       expect(
-        () => closedDb.selectBytes('SELECT 1'),
+        () => closedDb.select('SELECT 1').bytes(),
         throwsA(isA<ResqliteConnectionException>()),
       );
       expect(
@@ -1514,7 +1514,7 @@ void main() {
         throwsA(isA<ResqliteConnectionException>()),
       );
       expect(
-        () => closedDb.stream('SELECT 1'),
+        () => closedDb.select('SELECT 1').stream(),
         throwsA(isA<ResqliteConnectionException>()),
       );
 

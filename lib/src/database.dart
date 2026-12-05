@@ -15,28 +15,14 @@ import 'extensions/extension.dart';
 import 'native/resqlite_bindings.dart';
 import 'profile_counters.dart';
 import 'profile_mode.dart';
+import 'query.dart';
+import 'reader.dart';
 import 'reader/reader_pool.dart';
 import 'stream_engine.dart';
 import 'tracelite_profile.dart';
 
 part 'extensions/registration.dart';
 part 'native/open_database.dart';
-
-/// The result of [Database.selectBytes]: the JSON-encoded result [bytes] and
-/// the [rowCount] of rows serialized into them.
-///
-/// [rowCount] is counted in C during the same serialization pass that produces
-/// [bytes], so reading it is free — there is no second `COUNT(*)` query and no
-/// need to parse the bytes to learn how many rows came back.
-final class BytesResult {
-  const BytesResult(this.bytes, this.rowCount);
-
-  /// The query result as a single UTF-8 JSON array, serialized natively in C.
-  final Uint8List bytes;
-
-  /// The number of rows serialized into [bytes].
-  final int rowCount;
-}
 
 /// A high-performance SQLite database with reactive queries.
 ///
@@ -46,21 +32,31 @@ final class BytesResult {
 /// ```dart
 /// final db = await Database.open('app.db');
 ///
-/// final rows = await db.select('SELECT * FROM users WHERE active = ?', [1]);
+/// final rows = await db.select('SELECT * FROM users WHERE active = ?', [1]).get();
 /// await db.execute('INSERT INTO users(name) VALUES (?)', ['Ada']);
 ///
-/// db.stream('SELECT * FROM users').listen((users) {
+/// db.select('SELECT * FROM users').stream().listen((users) {
 ///   print('${users.length} users');
 /// });
+///
+/// final summary = db.query((r) async {
+///   final users = await r.select('SELECT * FROM users');
+///   final count = await r.select('SELECT COUNT(*) AS c FROM posts');
+///   return (users: users, postCount: count.first['c'] as int);
+/// });
+/// final initial = await summary.get();
+/// summary.stream().listen(print);
 ///
 /// await db.close();
 /// ```
 ///
 /// See also:
 ///
+/// - [Query] and [SqlQuery], for reusable one-shot and reactive reads
+/// - [Reader], for consistent read-only snapshots on the reader pool
 /// - [Transaction], for multi-statement atomic writes with read visibility
 /// - [StreamEngine], for the reactive query lifecycle internals
-final class Database {
+final class Database implements QueryHost {
   Database._(this._handle, this._path, int readerCount) {
     _runtime = Future.sync(() async {
       // Spawn the reader pool.
@@ -72,17 +68,20 @@ final class Database {
       // Spawn the single writer isolate.
       final writer = await Writer.spawn(streamEngine, _handle);
 
-      return (
+      final runtime = (
         readerPool: readerPool,
         streamEngine: streamEngine,
         writer: writer,
       );
+      _resolvedRuntime = runtime;
+      return runtime;
     });
   }
 
   final ffi.Pointer<ffi.Void> _handle;
 
   late final Future<_DatabaseRuntime> _runtime;
+  _DatabaseRuntime? _resolvedRuntime;
 
   /// The filesystem path the database was opened with. Retained so
   /// [diagnostics] can read the `-wal` sidecar size. `:memory:` or
@@ -180,7 +179,8 @@ final class Database {
 
     try {
       final _DatabaseRuntime(:readerPool, :streamEngine, :writer) =
-          await _runtime;
+          _resolvedRuntime ?? await _runtime;
+      _resolvedRuntime = null;
 
       streamEngine.close();
       await readerPool.close();
@@ -196,55 +196,89 @@ final class Database {
   }
 
   // -------------------------------------------------------------------------
-  // Read operations
+  // Read & reactive queries
   // -------------------------------------------------------------------------
 
-  /// Runs a query and returns all matching rows.
+  /// Builds a reusable single-statement SQL [SqlQuery].
+  ///
+  /// Call [SqlQuery.get] to run once, [SqlQuery.stream] to observe reactively,
+  /// [SqlQuery.bytes] for zero-copy C-serialized JSON bytes, or [SqlQuery.map]
+  /// to derive a transformed [Query].
   ///
   /// ```dart
-  /// final users = await db.select(
+  /// final activeUsers = db.select(
   ///   'SELECT id, name FROM users WHERE active = ?',
   ///   [1],
   /// );
-  /// for (final user in users) {
-  ///   print('${user['id']}: ${user['name']}');
-  /// }
+  /// final rows = await activeUsers.get();
+  /// final stream = activeUsers.stream();
+  /// final json = await activeUsers.bytes();
   /// ```
+  SqlQuery select(String sql, [List<Object?> parameters = const []]) =>
+      SqlQuery(this, sql, parameters);
+
+  /// Builds a reusable multi-statement read-snapshot [Query].
   ///
-  /// The [parameters] list is bound positionally to `?` placeholders in
-  /// [sql]. Returns an empty list if no rows match.
+  /// [body] runs against an isolated WAL read snapshot (`BEGIN DEFERRED` …
+  /// `ROLLBACK`) on a worker from the reader pool without taking the write
+  /// lock. Call [Query.get] to execute once or [Query.stream] to observe
+  /// reactively with automatic table and column dependency tracking across
+  /// every `r.select`, `r.selectBytes`, `db.select(...).get()`, and nested
+  /// `db.query(...).get()` inside [body].
   ///
-  /// The returned rows are lightweight [Row] views over a shared result
-  /// buffer — accessing `row['column']` is a hash lookup, not a map copy.
-  /// Use `Map<String, Object?>.from(row)` if you need a mutable copy.
+  /// Keep [body] to SQLite reads and fast in-memory derivation — avoid slow
+  /// external I/O (HTTP, filesystem, timers) inside [body], since it holds a
+  /// leased reader worker and WAL read mark until it returns.
   ///
-  /// Runs on a background worker isolate. The main isolate only receives
-  /// the finished result.
+  /// When [key] is non-null (for example a Dart record like
+  /// `('budgets', spaceId, month)`), concurrent `.stream()` subscribers sharing
+  /// the same [key] share one underlying stream entry, and [Query] instances
+  /// with the same [key] and type compare equal via `==`.
   ///
-  /// Throws a [ResqliteQueryException] if the SQL is malformed.
-  ///
-  /// See also:
-  ///
-  /// - [selectBytes], for JSON-encoded results without Dart object allocation
-  /// - [stream], for reactive queries that re-emit on writes
-  Future<List<Map<String, Object?>>> select(
-    String sql, [
-    List<Object?> parameters = const [],
-  ]) async {
+  /// When [equals] is provided, consecutive equal values are suppressed on
+  /// `.stream()` (defaults to `==`). For `Map`/`List` return types — whose
+  /// default `==` in Dart is reference identity — pass a structural comparator
+  /// if you want duplicate emissions suppressed across re-queries.
+  Query<T> query<T>(
+    Future<T> Function(Reader r) body, {
+    Object? key,
+    bool Function(T previous, T next)? equals,
+  }) => SnapshotQuery<T>(this, body, key: key, equals: equals);
+
+  @override
+  Future<List<Map<String, Object?>>> executeSelect(
+    String sql,
+    List<Object?> parameters,
+  ) {
     final transaction = Transaction.current;
     if (transaction != null) {
       return transaction.select(sql, parameters);
     }
+    final activeReader = Reader.current;
+    if (activeReader != null) {
+      return activeReader.select(sql, parameters);
+    }
 
     _ensureOpen();
 
+    final runtime = _resolvedRuntime;
+    if (runtime != null && !(kProfileMode && kTraceliteProfileMode)) {
+      return runtime.readerPool.select(sql, parameters);
+    }
+    return _executeSelectAsync(sql, parameters);
+  }
+
+  Future<List<Map<String, Object?>>> _executeSelectAsync(
+    String sql,
+    List<Object?> parameters,
+  ) async {
     // No post-await _ensureOpen re-check: if close() has run while we
     // were parked, the pool itself now rejects dispatch with
     // ResqliteConnectionException (see ReaderPool._dispatch). That lets
     // *in-flight* reads that had already dispatched to a worker finish
     // via the pool's drain semantics, while reads still parked on the
     // pool future bail out cleanly.
-    final _DatabaseRuntime(:readerPool) = await _runtime;
+    final _DatabaseRuntime(:readerPool) = _resolvedRuntime ?? await _runtime;
     final int? correlationId = kProfileMode && kTraceliteProfileMode
         ? TraceliteProfile.nextCorrelationId()
         : null;
@@ -261,109 +295,111 @@ final class Database {
     );
   }
 
-  /// Executes a query and returns the result as JSON-encoded bytes plus the
-  /// number of rows serialized into them (see [BytesResult]).
-  ///
-  /// ```dart
-  /// final result = await db.selectBytes(
-  ///   'SELECT id, name FROM users WHERE active = ?',
-  ///   [1],
-  /// );
-  /// // result.bytes is a Uint8List containing a JSON array, e.g.:
-  /// // [{"id":1,"name":"Ada"},{"id":2,"name":"Grace"}]
-  /// // result.rowCount is 2.
-  /// ```
-  ///
-  /// JSON serialization happens entirely in C — no Dart [Map] or [String]
-  /// objects are created for the result data. The bytes cross to Dart as a
-  /// single [Uint8List]. [BytesResult.rowCount] is counted during that same
-  /// C pass, so it costs nothing to read and saves callers a `COUNT(*)` or a
-  /// parse when they need the row count (e.g. to build a paging envelope).
-  ///
-  /// This is ideal for HTTP responses, file export, or any path where the
-  /// end consumer wants JSON bytes rather than Dart objects.
-  ///
-  /// **Note:** This method always reads from the reader pool, even inside
-  /// a [transaction]. Use [select] if you need to see uncommitted writes.
-  ///
-  /// Throws a [ResqliteQueryException] if the SQL is malformed.
-  /// Throws [StateError] if called inside a [transaction] body.
-  Future<BytesResult> selectBytes(
-    String sql, [
-    List<Object?> parameters = const [],
-  ]) async {
+  @override
+  Future<BytesResult> executeSelectBytes(
+    String sql,
+    List<Object?> parameters,
+  ) {
     if (Transaction.current != null) {
       throw StateError(
         'selectBytes() cannot be used inside a transaction. '
         'Use select() instead, which sees uncommitted writes.',
       );
     }
+    final activeReader = Reader.current;
+    if (activeReader != null) {
+      return activeReader.selectBytes(sql, parameters);
+    }
 
     _ensureOpen();
 
-    final _DatabaseRuntime(:readerPool) = await _runtime;
+    final runtime = _resolvedRuntime;
+    if (runtime != null && !(kProfileMode && kTraceliteProfileMode)) {
+      return runtime.readerPool.selectBytes(sql, parameters);
+    }
+    return _executeSelectBytesAsync(sql, parameters);
+  }
+
+  Future<BytesResult> _executeSelectBytesAsync(
+    String sql,
+    List<Object?> parameters,
+  ) async {
+    final _DatabaseRuntime(:readerPool) = _resolvedRuntime ?? await _runtime;
     final int? correlationId = kProfileMode && kTraceliteProfileMode
         ? TraceliteProfile.nextCorrelationId()
         : null;
-    final ({Uint8List bytes, int rowCount}) result;
     if (correlationId == null) {
-      result = await readerPool.selectBytes(sql, parameters);
-    } else {
-      final sqlId = TraceliteProfile.internString(sql);
-      result = await TraceliteProfile.traceAsync(
-        TraceliteResqliteSpans.databaseSelectBytes,
-        () => readerPool.selectBytes(sql, parameters, correlationId),
-        correlationId: correlationId,
-        beginArgs: [sqlId, parameters.length],
-        endArgs: (r) => [r.bytes.length, r.rowCount],
-      );
+      return readerPool.selectBytes(sql, parameters);
     }
-    return BytesResult(result.bytes, result.rowCount);
+    final sqlId = TraceliteProfile.internString(sql);
+    return TraceliteProfile.traceAsync(
+      TraceliteResqliteSpans.databaseSelectBytes,
+      () => readerPool.selectBytes(sql, parameters, correlationId),
+      correlationId: correlationId,
+      beginArgs: [sqlId, parameters.length],
+      endArgs: (r) => [r.bytes.length, r.rowCount],
+    );
   }
 
-  // -------------------------------------------------------------------------
-  // Reactive queries
-  // -------------------------------------------------------------------------
-
-  /// Creates a reactive query that re-emits results when underlying tables
-  /// change.
-  ///
-  /// ```dart
-  /// db.stream('SELECT * FROM tasks WHERE done = ?', [0]).listen((tasks) {
-  ///   print('${tasks.length} open tasks');
-  /// });
-  /// ```
-  ///
-  /// The first emission contains the current results. Subsequent emissions
-  /// occur after any write that modifies tables this query depends on.
-  ///
-  /// Table dependencies are detected automatically via SQLite's authorizer
-  /// hook — works with table-backed JOINs, subqueries, views, and CTEs without
-  /// requiring a manual table list.
-  ///
-  /// Direct virtual-table / FTS streams are a known limitation. SQLite's
-  /// preupdate hook does not report virtual-table writes, so queries that only
-  /// depend on a virtual table may not re-emit automatically. For
-  /// external-content FTS, join the real content table in the streamed query so
-  /// normal table invalidation can apply.
-  ///
-  /// Streams are deduplicated: multiple calls with the same [sql] and
-  /// [parameters] share a single underlying query. New listeners on an
-  /// existing stream receive the cached result immediately.
-  ///
-  /// Unchanged results are suppressed — if a write touches a watched table
-  /// but doesn't change this query's output, no emission occurs.
-  ///
-  /// Create streams once and reuse them (e.g., as `late final` fields in
-  /// a `State` class), rather than creating new streams on every build.
-  Stream<List<Map<String, Object?>>> stream(
-    String sql, [
-    List<Object?> parameters = const [],
-  ]) {
+  @override
+  Stream<List<Map<String, Object?>>> executeStreamSql(
+    String sql,
+    List<Object?> parameters,
+  ) {
     _ensureOpen();
+    final runtime = _resolvedRuntime;
+    if (runtime != null) {
+      return runtime.streamEngine.stream(sql, parameters);
+    }
     return Stream.fromFuture(
       _runtime,
-    ).asyncExpand((runtime) => runtime.streamEngine.stream(sql, parameters));
+    ).asyncExpand((r) => r.streamEngine.stream(sql, parameters));
+  }
+
+  @override
+  Future<T> executeQueryOnce<T>(Future<T> Function(Reader r) body) async {
+    final transaction = Transaction.current;
+    if (transaction != null) {
+      return body(transaction);
+    }
+    final activeReader = Reader.current;
+    if (activeReader != null) {
+      return body(activeReader);
+    }
+
+    _ensureOpen();
+
+    final runtime = _resolvedRuntime ?? await _runtime;
+    final lease = await runtime.readerPool.acquireLease();
+    final reader = SnapshotReader(lease);
+    try {
+      return await runZoned(
+        () => body(reader),
+        zoneValues: {
+          Reader.currentZoneKey: reader,
+          Transaction.currentZoneKey: null,
+        },
+      );
+    } finally {
+      reader.close();
+      await lease.release();
+    }
+  }
+
+  @override
+  Stream<T> executeStreamQuery<T>(
+    Future<T> Function(Reader r) body, {
+    Object? key,
+    bool Function(T previous, T next)? equals,
+  }) {
+    _ensureOpen();
+    final runtime = _resolvedRuntime;
+    if (runtime != null) {
+      return runtime.streamEngine.streamQuery(body, key: key, equals: equals);
+    }
+    return Stream.fromFuture(_runtime).asyncExpand(
+      (r) => r.streamEngine.streamQuery(body, key: key, equals: equals),
+    );
   }
 
   // -------------------------------------------------------------------------
@@ -388,7 +424,7 @@ final class Database {
   /// Suitable for INSERT, UPDATE, DELETE, and DDL statements. For queries
   /// that return rows, use [select] instead.
   ///
-  /// Any active [stream] queries watching the affected tables are
+  /// Any active reactive [Query.stream] watching the affected tables is
   /// automatically re-queried after this write commits.
   ///
   /// Throws a [ResqliteQueryException] if the SQL is malformed or
@@ -404,7 +440,8 @@ final class Database {
 
     _ensureOpen();
 
-    final _DatabaseRuntime(:streamEngine, :writer) = await _runtime;
+    final _DatabaseRuntime(:streamEngine, :writer) =
+        _resolvedRuntime ?? await _runtime;
     final int? correlationId = kProfileMode && kTraceliteProfileMode
         ? TraceliteProfile.nextCorrelationId()
         : null;
@@ -462,7 +499,8 @@ final class Database {
 
     _ensureOpen();
 
-    final _DatabaseRuntime(:streamEngine, :writer) = await _runtime;
+    final _DatabaseRuntime(:streamEngine, :writer) =
+        _resolvedRuntime ?? await _runtime;
 
     final int? correlationId = kProfileMode && kTraceliteProfileMode
         ? TraceliteProfile.nextCorrelationId()
@@ -524,7 +562,7 @@ final class Database {
 
     _ensureOpen();
 
-    final runtime = await _runtime;
+    final runtime = _resolvedRuntime ?? await _runtime;
     final writer = runtime.writer;
     final int? correlationId = kProfileMode && kTraceliteProfileMode
         ? TraceliteProfile.nextCorrelationId()

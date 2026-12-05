@@ -39,7 +39,7 @@ void main() {
       );
       await db.execute('INSERT INTO t(name) VALUES (?)', ['secret_data']);
 
-      final rows = await db.select('SELECT name FROM t');
+      final rows = await db.select('SELECT name FROM t').get();
       expect(rows, hasLength(1));
       expect(rows[0]['name'], 'secret_data');
 
@@ -57,7 +57,7 @@ void main() {
 
       // Reopen with same key — data should be there.
       final db2 = await Database.open(path, encryptionKey: _testKey);
-      final rows = await db2.select('SELECT val FROM t');
+      final rows = await db2.select('SELECT val FROM t').get();
       expect(rows, hasLength(1));
       expect(rows[0]['val'], 'persistent');
       await db2.close();
@@ -129,11 +129,11 @@ void main() {
       );
 
       // Select.
-      final rows = await db.select('SELECT * FROM items ORDER BY id');
+      final rows = await db.select('SELECT * FROM items ORDER BY id').get();
       expect(rows, hasLength(3));
 
       // SelectBytes.
-      final selected = await db.selectBytes('SELECT * FROM items ORDER BY id');
+      final selected = await db.select('SELECT * FROM items ORDER BY id').bytes();
       expect(selected.bytes.isNotEmpty, isTrue);
       expect(selected.rowCount, 3);
 
@@ -146,7 +146,7 @@ void main() {
       expect(count, 4);
 
       // Stream.
-      final stream = db.stream('SELECT COUNT(*) as cnt FROM items');
+      final stream = db.select('SELECT COUNT(*) as cnt FROM items').stream();
       final first = await stream.first;
       expect(first[0]['cnt'], 4);
 

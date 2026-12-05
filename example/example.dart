@@ -28,7 +28,7 @@ Future<void> main() async {
   );
 
   // Read rows — runs on a worker isolate, returns instantly to the main thread.
-  final users = await db.select('SELECT * FROM users ORDER BY name');
+  final users = await db.select('SELECT * FROM users ORDER BY name').get();
   for (final row in users) {
     print('${row['name']} <${row['email']}>');
   }
@@ -45,7 +45,7 @@ Future<void> main() async {
   print('Total users after transaction: $count');
 
   // Reactive stream — re-emits whenever the users table changes.
-  final stream = db.stream('SELECT COUNT(*) as c FROM users');
+  final stream = db.select('SELECT COUNT(*) as c FROM users').stream();
   final sub = stream.listen((rows) {
     print('Live count: ${rows.first['c']}');
   });

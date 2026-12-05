@@ -15,17 +15,29 @@ Write plain SQL. Stream anything. No main isolate jank. No ORM. No codegen.
 ```dart
 final db = await Database.open('app.db');
 
-// Reads and writes stay off your UI thread.
-final users = await db.select('SELECT * FROM users WHERE active = ?', [1]);
+// Reusable single-statement queries — off your UI thread.
+final activeUsers = db.select('SELECT * FROM users WHERE active = ?', [1]);
+final users = await activeUsers.get();
 await db.execute('INSERT INTO users(name) VALUES (?)', ['Ada']);
 
 // Reactive queries — automatic dependency detection using SQLite's
 // authorizer hook and the pre-update hook for column-aware invalidation.
-db.stream('SELECT * FROM users WHERE active = ?', [1]).listen((users) {
+activeUsers.stream().listen((users) {
   setState(() => this.users = users);
 });
 
-// Transactions — reads inside see uncommitted writes.
+// Multi-statement read snapshots — isolated WAL reads on the reader pool,
+// never blocking behind writes, with one-shot .get() or reactive .stream().
+final dashboard = db.query((r) async {
+  final users = await r.select('SELECT COUNT(*) AS c FROM users');
+  final tasks = await r.select('SELECT COUNT(*) AS c FROM tasks WHERE done = 0');
+  return (users: users.first['c'] as int, openTasks: tasks.first['c'] as int);
+}, key: 'dashboard');
+
+final snap = await dashboard.get();
+dashboard.stream().listen((d) => print('${d.users} users, ${d.openTasks} open'));
+
+// Transactions — atomic writes; reads inside see uncommitted writes.
 await db.transaction((tx) async {
   await tx.execute('INSERT INTO users(name) VALUES (?)', ['Sonja']);
   final rows = await tx.select('SELECT COUNT(*) as c FROM users');
@@ -38,16 +50,16 @@ Visit the [project site](https://danreynolds.github.io/resqlite/) to browse inte
 ## Features
 
 - **Zero main-isolate jank.** Reads, writes, and reactive re-queries all run on persistent worker isolates. A 5,000-row query uses sub-millisecond main-isolate time.
-- **Reactive SQL.** [`db.stream(sql)`](./lib/src/database.dart) turns table-backed queries into live streams. Dependencies are detected automatically — works with JOINs, subqueries, views, CTEs. No table lists to maintain.
+- **Reactive SQL & read snapshots.** [`db.select(sql).stream()`](./lib/src/database.dart) and [`db.query((r) => ...).stream()`](./lib/src/database.dart) turn single statements or multi-query snapshots into live streams. Dependencies are detected automatically — works with JOINs, subqueries, views, CTEs, and conditional branches. No table lists to maintain.
 - **Column-aware invalidation.** Writes to unrelated columns do not wake streams that cannot change. Identical queries are deduplicated, unchanged results are suppressed, and uncertain metadata falls back safely to table-level invalidation.
-- **Just SQL.** [`select`](./lib/src/database.dart), [`execute`](./lib/src/database.dart), [`executeBatch`](./lib/src/database.dart), [`transaction`](./lib/src/database.dart), [`stream`](./lib/src/database.dart). No ORM, no query builder, no code generation.
+- **Just SQL.** [`select`](./lib/src/database.dart), [`query`](./lib/src/database.dart), [`execute`](./lib/src/database.dart), [`executeBatch`](./lib/src/database.dart), [`transaction`](./lib/src/database.dart). No ORM, no query builder, no code generation.
 - **Encryption.** Optional AES-256 encryption via SQLite3 Multiple Ciphers. Same API — just pass a key.
 
 ## Getting Started
 
 ```yaml
 dependencies:
-  resqlite: ^0.7.0
+  resqlite: ^1.0.0
 ```
 
 Or via the CLI:
@@ -80,7 +92,7 @@ Pre-publish profiling now uses the trace-backed [`benchmark/run_tracelite.dart`]
 ## Reactive Queries
 
 ```dart
-db.stream('SELECT * FROM users WHERE active = ?', [1]).listen((users) {
+db.select('SELECT * FROM users WHERE active = ?', [1]).stream().listen((users) {
   setState(() => this.users = users);
 });
 ```
@@ -93,17 +105,27 @@ That's the entire reactive API. Under the hood:
 - **Unchanged suppression** — writes that don't change your query's results are silently filtered
 - **Immediate** — re-queries fire on write commit, not on a timer
 
-**Virtual table limitation:** SQLite's [preupdate hook](https://www.sqlite.org/c3ref/preupdate_blobwrite.html) does not fire for virtual-table writes (FTS5, R-Tree, etc.), so streams over virtual tables do not auto-invalidate. For external-content FTS, join the real content table in the streamed query so normal table invalidation applies. For other cases, use [`select`](./lib/src/database.dart) instead of [`stream`](./lib/src/database.dart).
+**Virtual table limitation:** SQLite's [preupdate hook](https://www.sqlite.org/c3ref/preupdate_blobwrite.html) does not fire for virtual-table writes (FTS5, R-Tree, etc.), so streams over virtual tables do not auto-invalidate. For external-content FTS, join the real content table in the streamed query so normal table invalidation applies. For other cases, use [`select(...).get()`](./lib/src/database.dart) instead of `.stream()`.
 
 ## API
 
 ```dart
 final db = await Database.open('app.db');
 
-// Reads
-final rows = await db.select('SELECT * FROM users WHERE id = ?', [42]);
-final bytes = await db.selectBytes('SELECT * FROM users'); // JSON serialized in C — no Dart object allocation
+// Reusable single-statement queries
+final userQuery = db.select('SELECT * FROM users WHERE id = ?', [42]);
+final rows = await userQuery.get();
+final bytes = await db.select('SELECT * FROM users').bytes(); // JSON serialized in C — no Dart object allocation
 // bytes.bytes is the JSON Uint8List; bytes.rowCount is the row count (counted in C).
+
+// Multi-statement read snapshots (isolated WAL reads on the reader pool)
+final summaryQuery = db.query((r) async {
+  final u = await r.select('SELECT COUNT(*) AS c FROM users');
+  final p = await r.select('SELECT COUNT(*) AS c FROM posts');
+  return (users: u.first['c'] as int, posts: p.first['c'] as int);
+}, key: 'summary');
+final summary = await summaryQuery.get();
+summaryQuery.stream().listen((s) { ... });
 
 // Writes
 final result = await db.execute('INSERT INTO users(name) VALUES (?)', ['Ada']);
@@ -117,7 +139,7 @@ await db.transaction((tx) async {
 });
 
 // Reactive streams
-db.stream('SELECT * FROM users ORDER BY id').listen((rows) { ... });
+db.select('SELECT * FROM users ORDER BY id').stream().listen((rows) { ... });
 
 // Encryption
 final db = await Database.open('secure.db', encryptionKey: '0123...abcdef');
@@ -132,9 +154,9 @@ await db.close();
 Your UI renders at 60fps — 16ms per frame. A 5,000-row [`select`](./lib/src/database.dart) takes 2.5ms total, but only **0.65ms on the main isolate:**
 
 ```dart
-final items = await db.select(
-  'SELECT id, name, price FROM products ORDER BY name',
-);
+final items = await db
+    .select('SELECT id, name, price FROM products ORDER BY name')
+    .get();
 
 // Row objects are created lazily — only the rows you access get materialized.
 for (final item in items) {
@@ -153,13 +175,12 @@ class TaskDashboard extends StatefulWidget { ... }
 
 class _TaskDashboardState extends State<TaskDashboard> {
   // Create streams once — not on every build.
-  late final _pendingCount = db.stream(
-    'SELECT COUNT(*) as c FROM tasks WHERE done = 0',
-  );
-  late final _myTasks = db.stream(
-    'SELECT * FROM tasks WHERE assigned_to = ? ORDER BY due',
-    [userId],
-  );
+  late final _pendingCount = db
+      .select('SELECT COUNT(*) as c FROM tasks WHERE done = 0')
+      .stream();
+  late final _myTasks = db
+      .select('SELECT * FROM tasks WHERE assigned_to = ? ORDER BY due', [userId])
+      .stream();
 
   @override
   Widget build(BuildContext context) => Column(children: [
@@ -185,14 +206,13 @@ When a write hits the `tasks` table:
 
 ### JSON bytes for HTTP responses
 
-[`selectBytes`](./lib/src/database.dart) produces JSON directly in C — no Dart object allocation for the result data:
+[`select(...).bytes()`](./lib/src/database.dart) produces JSON directly in C — no Dart object allocation for the result data:
 
 ```dart
 Future<Response> handleProducts(Request request) async {
-  final result = await db.selectBytes(
-    'SELECT id, name, price FROM products WHERE active = ?',
-    [1],
-  );
+  final result = await db
+      .select('SELECT id, name, price FROM products WHERE active = ?', [1])
+      .bytes();
   // result.rowCount is counted in C during serialization — no second COUNT(*)
   // and no parse needed to build a paging envelope.
   return Response.ok(result.bytes, headers: {'content-type': 'application/json'});
@@ -223,7 +243,7 @@ each extension on the writer and reader connections in that database pool.
 
 ```yaml
 dependencies:
-  resqlite: ^0.7.0
+  resqlite: ^1.0.0
   resqlite_vector: ^0.1.0
   resqlite_js: ^0.1.0
 ```
@@ -249,8 +269,8 @@ final db = await Database.open(
   ],
 );
 
-final vectorVersion = await db.select('SELECT vector_version() AS version');
-final jsVersion = await db.select('SELECT js_version() AS version');
+final vectorVersion = await db.select('SELECT vector_version() AS version').get();
+final jsVersion = await db.select('SELECT js_version() AS version').get();
 ```
 
 Available extension-related capabilities:

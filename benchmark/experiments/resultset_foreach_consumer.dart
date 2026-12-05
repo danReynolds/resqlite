@@ -70,12 +70,12 @@ Future<void> main(List<String> args) async {
       for (final benchmarkCase in _Case.values) {
         final timing = BenchmarkTiming(benchmarkCase.label);
         for (var i = 0; i < config.warmup; i++) {
-          final rows = await db.select(standardSelectSql);
+          final rows = await db.select(standardSelectSql).get();
           _runCase(rows, benchmarkCase, config.passes);
         }
 
         for (var i = 0; i < config.iterations; i++) {
-          final rows = await db.select(standardSelectSql);
+          final rows = await db.select(standardSelectSql).get();
           final sw = Stopwatch()..start();
           _runCase(rows, benchmarkCase, config.passes);
           sw.stop();

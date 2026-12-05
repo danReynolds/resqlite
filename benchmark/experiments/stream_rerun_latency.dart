@@ -140,10 +140,10 @@ class _LatencyHarness {
     for (var owner = 1; owner <= 100; owner++) {
       final o = owner;
       final sub = _db
-          .stream(
+          .select(
             'SELECT id, value FROM items WHERE owner_id = ? ORDER BY id',
             [o],
-          )
+          ).stream()
           .listen((_) {
             drained[o] = true;
             final w = _emitWaiters[o];

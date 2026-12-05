@@ -294,6 +294,10 @@ typedef struct {
     resqlite_cached_stmt* last_entry;
     resqlite_authz_ctx authz_ctx;
     resqlite_buf json_buf;  // persistent buffer for resqlite_query_bytes
+    // Pre-prepared BEGIN DEFERRED / ROLLBACK statements for read-only
+    // snapshots on this dedicated reader connection.
+    sqlite3_stmt* tx_begin_stmt;
+    sqlite3_stmt* tx_rollback_stmt;
     int in_use;
     // Set by the reader's worker isolate around each request
     // (resqlite_reader_set_busy) so resqlite_db_status_total never reads
@@ -675,6 +679,13 @@ static resqlite_db* resqlite_open_impl(const char* path, int max_readers,
         sqlite3_set_authorizer(rdb, authorizer_callback,
                                &db->readers[idx].authz_ctx);
 
+        sqlite3_prepare_v3(rdb, "BEGIN DEFERRED", -1,
+                           SQLITE_PREPARE_PERSISTENT,
+                           &db->readers[idx].tx_begin_stmt, NULL);
+        sqlite3_prepare_v3(rdb, "ROLLBACK", -1,
+                           SQLITE_PREPARE_PERSISTENT,
+                           &db->readers[idx].tx_rollback_stmt, NULL);
+
         db->reader_count++;
     }
 
@@ -765,6 +776,12 @@ void resqlite_close(resqlite_db* db) {
     // Close all readers.
     for (int i = 0; i < db->reader_count; i++) {
         stmt_cache_clear(&db->readers[i].cache);
+        if (db->readers[i].tx_begin_stmt) {
+            sqlite3_finalize(db->readers[i].tx_begin_stmt);
+        }
+        if (db->readers[i].tx_rollback_stmt) {
+            sqlite3_finalize(db->readers[i].tx_rollback_stmt);
+        }
         resqlite_read_set_free(&db->readers[i].read_tables);
         resqlite_column_set_free(&db->readers[i].read_columns);
         if (db->readers[i].json_buf.data) free(db->readers[i].json_buf.data);
@@ -955,6 +972,26 @@ int resqlite_tx_rollback(resqlite_db* db) {
     int rc = run_cached_tx_stmt(db->tx_rollback_stmt);
     sqlite3_mutex_leave(db->writer_mutex);
     return rc;
+}
+
+int resqlite_reader_tx_begin(resqlite_db* db, int reader_id) {
+    if (!db || atomic_load_explicit(&db->closed, memory_order_acquire)) {
+        return SQLITE_MISUSE;
+    }
+    if (reader_id < 0 || reader_id >= db->reader_count) {
+        return SQLITE_MISUSE;
+    }
+    return run_cached_tx_stmt(db->readers[reader_id].tx_begin_stmt);
+}
+
+int resqlite_reader_tx_rollback(resqlite_db* db, int reader_id) {
+    if (!db || atomic_load_explicit(&db->closed, memory_order_acquire)) {
+        return SQLITE_MISUSE;
+    }
+    if (reader_id < 0 || reader_id >= db->reader_count) {
+        return SQLITE_MISUSE;
+    }
+    return run_cached_tx_stmt(db->readers[reader_id].tx_rollback_stmt);
 }
 
 // Returns the cached entry (which carries both the stmt pointer and

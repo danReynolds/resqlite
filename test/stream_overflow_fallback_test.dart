@@ -108,7 +108,7 @@ void main() {
         );
 
         final probe = _StreamProbe(
-          db.stream('SELECT * FROM wide WHERE id = 1'),
+          db.select('SELECT * FROM wide WHERE id = 1').stream(),
         );
         final initial = await probe.event(1);
         expect(initial, hasLength(1));
@@ -152,7 +152,7 @@ void main() {
         );
 
         final probe = _StreamProbe(
-          db.stream('SELECT id, $watchedColumn FROM wide WHERE id = 1'),
+          db.select('SELECT id, $watchedColumn FROM wide WHERE id = 1').stream(),
         );
         await probe.event(1);
 
@@ -190,7 +190,7 @@ void main() {
           (i) => 'SELECT id, value, $i AS src FROM t$i',
         );
         final sql = '${unionParts.join(' UNION ALL ')} ORDER BY src';
-        final probe = _StreamProbe(db.stream(sql));
+        final probe = _StreamProbe(db.select(sql).stream());
         final initial = await probe.event(1);
         expect(initial, hasLength(tableCount));
 
@@ -228,7 +228,7 @@ void main() {
         }
 
         // Watch d68 — past the dirty-set cap of 64.
-        final probe = _StreamProbe(db.stream('SELECT id FROM d68 ORDER BY id'));
+        final probe = _StreamProbe(db.select('SELECT id FROM d68 ORDER BY id').stream());
         await probe.event(1);
 
         await db.transaction((tx) async {
@@ -258,7 +258,7 @@ void main() {
           await db.execute('CREATE TABLE d$i(id INTEGER PRIMARY KEY)');
         }
 
-        final probe = _StreamProbe(db.stream('SELECT id FROM d0 ORDER BY id'));
+        final probe = _StreamProbe(db.select('SELECT id FROM d0 ORDER BY id').stream());
         await probe.event(1);
 
         expect((await db.diagnostics()).unknownDependencyFallbackCount, 0);

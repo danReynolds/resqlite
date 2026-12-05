@@ -117,7 +117,7 @@ void main() {
 
         // Stream watches a column on table_a only.
         final probe = _StreamProbe(
-          db.stream('SELECT id, col_x FROM table_a WHERE id = 1'),
+          db.select('SELECT id, col_x FROM table_a WHERE id = 1').stream(),
         );
         final initial = await probe.event(1);
         expect(initial[0]['col_x'], 100);
@@ -166,7 +166,7 @@ void main() {
         );
 
         final probe = _StreamProbe(
-          db.stream('SELECT watched FROM batch_target WHERE id = 1'),
+          db.select('SELECT watched FROM batch_target WHERE id = 1').stream(),
         );
         final initial = await probe.event(1);
         expect(initial.single['watched'], 0);
@@ -210,7 +210,7 @@ void main() {
           [1, 0, 0],
         );
         final probe = _StreamProbe(
-          db.stream('SELECT watched FROM batch_noop_mask WHERE id = 1'),
+          db.select('SELECT watched FROM batch_noop_mask WHERE id = 1').stream(),
         );
         expect((await probe.event(1)).single['watched'], 0);
 
@@ -254,7 +254,7 @@ void main() {
           ],
         );
         final probe = _StreamProbe(
-          db.stream('SELECT watched FROM batch_error_mask WHERE id = 1'),
+          db.select('SELECT watched FROM batch_error_mask WHERE id = 1').stream(),
         );
         expect((await probe.event(1)).single['watched'], 0);
 
@@ -286,7 +286,7 @@ void main() {
 
         final values = await db.select(
           'SELECT unrelated FROM batch_error_mask ORDER BY id',
-        );
+        ).get();
         expect(values.map((row) => row['unrelated']), [10, 20]);
         final after = await probe.event(2);
         expect(after.single['watched'], 1);
@@ -314,7 +314,7 @@ void main() {
 
         // Stream watches col_b only.
         final probe = _StreamProbe(
-          db.stream('SELECT id, col_b FROM table_t WHERE id = 1'),
+          db.select('SELECT id, col_b FROM table_t WHERE id = 1').stream(),
         );
         final initial = await probe.event(1);
         expect(initial[0]['col_b'], 20);
@@ -363,7 +363,7 @@ void main() {
 
         // Stream watches child only.
         final probe = _StreamProbe(
-          db.stream('SELECT id FROM child ORDER BY id'),
+          db.select('SELECT id FROM child ORDER BY id').stream(),
         );
         final initial = await probe.event(1);
         expect(initial.length, 2);

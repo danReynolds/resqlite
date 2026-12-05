@@ -121,13 +121,13 @@ Future<List<BenchmarkTiming>> _benchmarkAtSize(String dir, int rowCount) async {
     await seedResqlite(resqliteDb, rowCount);
     final t = BenchmarkTiming('resqlite selectBytes()');
     for (var i = 0; i < defaultWarmup; i++) {
-      await resqliteDb.selectBytes(standardSelectSql);
+      await resqliteDb.select(standardSelectSql).bytes();
     }
     for (var i = 0; i < defaultIterations; i++) {
       final swMain = Stopwatch();
       final swWall = Stopwatch()..start();
       swMain.start();
-      final future = resqliteDb.selectBytes(standardSelectSql);
+      final future = resqliteDb.select(standardSelectSql).bytes();
       swMain.stop();
       final bytes = await future;
       swMain.start();
@@ -172,7 +172,7 @@ Future<List<BenchmarkTiming>> _benchmarkLargeNativeSelectBytes(
       for (var i = 0; i < _largePayloadRows; i++) [i, '$body-$i'],
     ]);
 
-    final probe = (await db.selectBytes(_largePayloadSelectSql)).bytes;
+    final probe = (await db.select(_largePayloadSelectSql).bytes()).bytes;
     if (probe.length <= _largePayloadMinimumBytes) {
       throw StateError(
         'large selectBytes payload was ${probe.length} bytes; expected '
@@ -182,13 +182,13 @@ Future<List<BenchmarkTiming>> _benchmarkLargeNativeSelectBytes(
 
     final timing = BenchmarkTiming('resqlite selectBytes()');
     for (var i = 0; i < defaultWarmup; i++) {
-      await db.selectBytes(_largePayloadSelectSql);
+      await db.select(_largePayloadSelectSql).bytes();
     }
     for (var i = 0; i < defaultIterations; i++) {
       final swMain = Stopwatch();
       final swWall = Stopwatch()..start();
       swMain.start();
-      final future = db.selectBytes(_largePayloadSelectSql);
+      final future = db.select(_largePayloadSelectSql).bytes();
       swMain.stop();
       final bytes = await future;
       swMain.start();

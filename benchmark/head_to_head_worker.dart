@@ -224,7 +224,7 @@ Future<Map<String, Object?>> _runColdOpenCase() async {
       final sw = Stopwatch()..start();
       final db = await Database.open('${tempDir.path}/bench.db');
       await db.execute(_todoSchemaSql);
-      await db.select('SELECT COUNT(*) AS count FROM todos');
+      await db.select('SELECT COUNT(*) AS count FROM todos').get();
       sw.stop();
       if (measure) {
         latencies.add(sw.elapsedMicroseconds / 1000.0);
@@ -340,7 +340,7 @@ Future<Map<String, Object?>> _runReadUnderWriteCase() async {
     final deadline = DateTime.now().add(_readUnderWriteDuration);
     while (DateTime.now().isBefore(deadline)) {
       final sw = Stopwatch()..start();
-      await db.select(_todoSelectSql);
+      await db.select(_todoSelectSql).get();
       sw.stop();
       latencies.add(sw.elapsedMicroseconds / 1000.0);
       await Future<void>.delayed(const Duration(milliseconds: 2));
@@ -379,7 +379,7 @@ Future<Map<String, Object?>> _runStreamInvalidationLatencyCase() async {
     await _insertTodo(db, 'seed', false);
 
     final pendingByTitle = <String, Completer<void>>{};
-    final sub = db.stream(_todoSelectSql).listen((rows) {
+    final sub = db.select(_todoSelectSql).stream().listen((rows) {
       for (final entry in pendingByTitle.entries.toList(growable: false)) {
         if (_findRowByTitle(rows, entry.key) != null &&
             !entry.value.isCompleted) {
@@ -432,7 +432,7 @@ Future<Map<String, Object?>> _runBurstCoalescingCase() async {
     var emissions = 0;
     var latestRowCount = 0;
     DateTime? lastEmissionAt;
-    final sub = db.stream(_todoSelectSql).listen((rows) {
+    final sub = db.select(_todoSelectSql).stream().listen((rows) {
       emissions += 1;
       latestRowCount = rows.length;
       lastEmissionAt = DateTime.now();
@@ -485,7 +485,7 @@ Future<Map<String, Object?>> _runBurstCoalescingCase() async {
 Future<Map<String, Object?>> _runReactiveFanoutSharedCase() {
   return _runReactiveFanoutCase(
     serializeWatcherAttach: true,
-    streamForWatcher: (Database db, int index) => db.stream(_todoSelectSql),
+    streamForWatcher: (Database db, int index) => db.select(_todoSelectSql).stream(),
     trigger: (Database db, int watcherCount) =>
         _insertTodo(db, 'fanout_probe', false),
     matchForWatcher: (rows, index) => _findRowByTitle(rows, 'fanout_probe'),
@@ -496,7 +496,7 @@ Future<Map<String, Object?>> _runReactiveFanoutUniqueCase() {
   return _runReactiveFanoutCase(
     serializeWatcherAttach: false,
     streamForWatcher: (Database db, int index) =>
-        db.stream(_todoByIdSql, <Object?>[index + 1]),
+        db.select(_todoByIdSql, <Object?>[index + 1]).stream(),
     trigger: (Database db, int watcherCount) =>
         _insertTodosBatch(db, watcherCount, titlePrefix: 'batch'),
     matchForWatcher: (rows, index) => rows.isEmpty ? null : rows.first,
@@ -603,7 +603,7 @@ Future<Map<String, Object?>> _runLargeResultReadCase({
     final latencies = <double>[];
     for (var i = 0; i < iterations; i++) {
       final sw = Stopwatch()..start();
-      await db.select(_todoSelectSql);
+      await db.select(_todoSelectSql).get();
       sw.stop();
       if (i > 0) {
         latencies.add(sw.elapsedMicroseconds / 1000.0);
@@ -639,14 +639,14 @@ Future<Map<String, Object?>> _runRepeatedPointQueryCase() async {
     final warmupCount = (_repeatedPointQueryIterations * 0.1).ceil();
     for (var i = 0; i < warmupCount; i++) {
       final id = rng.nextInt(_repeatedPointQuerySeedCount) + 1;
-      await db.select(_todoByIdSql, <Object?>[id]);
+      await db.select(_todoByIdSql, <Object?>[id]).get();
     }
 
     final latencies = <double>[];
     for (var i = 0; i < _repeatedPointQueryIterations; i++) {
       final id = rng.nextInt(_repeatedPointQuerySeedCount) + 1;
       final sw = Stopwatch()..start();
-      await db.select(_todoByIdSql, <Object?>[id]);
+      await db.select(_todoByIdSql, <Object?>[id]).get();
       sw.stop();
       latencies.add(sw.elapsedMicroseconds / 1000.0);
     }
@@ -717,7 +717,7 @@ Future<void> _deleteTodo(Database db, int id) {
 }
 
 Future<int> _countTodos(Database db) async {
-  final rows = await db.select('SELECT COUNT(*) AS count FROM todos');
+  final rows = await db.select('SELECT COUNT(*) AS count FROM todos').get();
   return (rows.first['count']! as num).toInt();
 }
 

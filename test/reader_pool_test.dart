@@ -61,7 +61,7 @@ void main() {
 
     test('select returns correct results for small queries', () async {
       await _seed(db, 50);
-      final rows = await db.select('SELECT * FROM items WHERE id <= 5');
+      final rows = await db.select('SELECT * FROM items WHERE id <= 5').get();
       expect(rows, hasLength(5));
       expect(rows[0]['name'], 'item_0');
       expect(rows[4]['name'], 'item_4');
@@ -69,7 +69,7 @@ void main() {
 
     test('selectBytes returns valid JSON for small queries', () async {
       await _seed(db, 50);
-      final result = await db.selectBytes('SELECT * FROM items WHERE id <= 5');
+      final result = await db.select('SELECT * FROM items WHERE id <= 5').bytes();
       final decoded = jsonDecode(String.fromCharCodes(result.bytes)) as List;
       expect(decoded, hasLength(5));
       expect(result.rowCount, 5);
@@ -78,8 +78,8 @@ void main() {
 
     test('selectBytes matches select for small queries', () async {
       await _seed(db, 50);
-      final rows = await db.select('SELECT * FROM items WHERE id <= 10');
-      final result = await db.selectBytes('SELECT * FROM items WHERE id <= 10');
+      final rows = await db.select('SELECT * FROM items WHERE id <= 10').get();
+      final result = await db.select('SELECT * FROM items WHERE id <= 10').bytes();
       final decoded = jsonDecode(String.fromCharCodes(result.bytes)) as List;
       expect(decoded, hasLength(rows.length));
       expect(result.rowCount, rows.length);
@@ -95,7 +95,7 @@ void main() {
 
     test('select handles large results (sacrifice path)', () async {
       await _seed(db, 5000);
-      final rows = await db.select('SELECT * FROM items');
+      final rows = await db.select('SELECT * FROM items').get();
       expect(rows, hasLength(5000));
       expect(rows.first['name'], 'item_0');
       expect(rows.last['name'], 'item_4999');
@@ -103,7 +103,7 @@ void main() {
 
     test('selectBytes handles large results (sacrifice path)', () async {
       await _seed(db, 5000);
-      final result = await db.selectBytes('SELECT * FROM items');
+      final result = await db.select('SELECT * FROM items').bytes();
       final decoded = jsonDecode(String.fromCharCodes(result.bytes)) as List;
       expect(decoded, hasLength(5000));
       expect(result.rowCount, 5000);
@@ -116,7 +116,7 @@ void main() {
       // Each call is ~321 KB (3000 × ~107 bytes), exceeding the 256 KB
       // sacrifice threshold. The pool must respawn for the next call.
       for (var i = 0; i < 10; i++) {
-        final rows = await db.select('SELECT * FROM items');
+        final rows = await db.select('SELECT * FROM items').get();
         expect(rows, hasLength(3000), reason: 'iteration $i');
       }
     });
@@ -124,7 +124,7 @@ void main() {
     test('repeated large selectBytes work (workers respawn)', () async {
       await _seed(db, 3000);
       for (var i = 0; i < 10; i++) {
-        final result = await db.selectBytes('SELECT * FROM items');
+        final result = await db.select('SELECT * FROM items').bytes();
         final decoded = jsonDecode(String.fromCharCodes(result.bytes)) as List;
         expect(decoded, hasLength(3000), reason: 'iteration $i');
         expect(result.rowCount, 3000, reason: 'iteration $i');
@@ -141,7 +141,7 @@ void main() {
       // Fire 20 queries simultaneously — far more than pool workers.
       final futures = List.generate(
         20,
-        (i) => db.select('SELECT * FROM items WHERE category = ?', ['cat_$i']),
+        (i) => db.select('SELECT * FROM items WHERE category = ?', ['cat_$i']).get(),
       );
       final results = await Future.wait(futures);
       for (var i = 0; i < 10; i++) {
@@ -157,9 +157,9 @@ void main() {
       await _seed(db, 100);
       final futures = List.generate(
         20,
-        (i) => db.selectBytes('SELECT * FROM items WHERE category = ?', [
+        (i) => db.select('SELECT * FROM items WHERE category = ?', [
           'cat_$i',
-        ]),
+        ]).bytes(),
       );
       final results = await Future.wait(futures);
       for (var i = 0; i < 10; i++) {
@@ -174,7 +174,7 @@ void main() {
       await _seed(db, 3000);
       // 8 concurrent queries, each ~321 KB — all trigger sacrifice.
       // Pool must respawn workers between queries.
-      final futures = List.generate(8, (_) => db.select('SELECT * FROM items'));
+      final futures = List.generate(8, (_) => db.select('SELECT * FROM items').get());
       final results = await Future.wait(futures);
       for (final rows in results) {
         expect(rows, hasLength(3000));
@@ -188,9 +188,9 @@ void main() {
       // Alternate between small (50 rows → SendPort) and large (3000 rows → sacrifice).
       for (var i = 0; i < 12; i++) {
         if (i.isEven) {
-          futures.add(db.select('SELECT * FROM items LIMIT 50'));
+          futures.add(db.select('SELECT * FROM items LIMIT 50').get());
         } else {
-          futures.add(db.select('SELECT * FROM items'));
+          futures.add(db.select('SELECT * FROM items').get());
         }
       }
 
@@ -212,11 +212,11 @@ void main() {
       await _seed(db, 500);
       final selectFutures = List.generate(
         10,
-        (_) => db.select('SELECT * FROM items'),
+        (_) => db.select('SELECT * FROM items').get(),
       );
       final bytesFutures = List.generate(
         10,
-        (_) => db.selectBytes('SELECT * FROM items'),
+        (_) => db.select('SELECT * FROM items').bytes(),
       );
       final selectResults = await Future.wait(selectFutures);
       final bytesResults = await Future.wait(bytesFutures);
@@ -259,16 +259,16 @@ void main() {
       await _seed(db, 100);
 
       // Stream setup uses selectWithDeps internally.
-      final stream = db.stream('SELECT * FROM items WHERE category = ?', [
+      final stream = db.select('SELECT * FROM items WHERE category = ?', [
         'cat_0',
-      ]);
+      ]).stream();
       final first = await stream.first;
       expect(first, hasLength(10));
 
       // Regular selects should still work after selectWithDeps exercised the pool.
       final rows = await db.select('SELECT * FROM items WHERE category = ?', [
         'cat_1',
-      ]);
+      ]).get();
       expect(rows, hasLength(10));
     });
 
@@ -282,7 +282,7 @@ void main() {
       // Fire reads and writes concurrently.
       final reads = List.generate(
         10,
-        (_) => db.select('SELECT count(*) as c FROM items'),
+        (_) => db.select('SELECT count(*) as c FROM items').get(),
       );
       // Concurrent write that adds 50 more rows.
       final write = db.executeBatch(
@@ -312,15 +312,15 @@ void main() {
 
     test('empty result set', () async {
       await _seed(db, 10);
-      final rows = await db.select('SELECT * FROM items WHERE id > 9999');
+      final rows = await db.select('SELECT * FROM items WHERE id > 9999').get();
       expect(rows, isEmpty);
     });
 
     test('empty result selectBytes', () async {
       await _seed(db, 10);
-      final result = await db.selectBytes(
+      final result = await db.select(
         'SELECT * FROM items WHERE id > 9999',
-      );
+      ).bytes();
       final decoded = jsonDecode(String.fromCharCodes(result.bytes)) as List;
       expect(decoded, isEmpty);
       expect(result.rowCount, 0);
@@ -328,7 +328,7 @@ void main() {
 
     test('single row result', () async {
       await _seed(db, 10);
-      final rows = await db.select('SELECT * FROM items WHERE id = 1');
+      final rows = await db.select('SELECT * FROM items WHERE id = 1').get();
       expect(rows, hasLength(1));
       expect(rows[0]['name'], 'item_0');
     });
@@ -336,7 +336,7 @@ void main() {
     test('result near threshold boundary works both paths', () async {
       // 2000 rows ≈ 214 KB — under 256 KB threshold, uses SendPort.
       await _seed(db, 2000);
-      final small = await db.select('SELECT * FROM items');
+      final small = await db.select('SELECT * FROM items').get();
       expect(small, hasLength(2000));
 
       // 3000 rows ≈ 321 KB — over 256 KB threshold, triggers sacrifice.
@@ -345,7 +345,7 @@ void main() {
         'VALUES (?, ?, ?, ?, ?)',
         List.generate(1000, (i) => ['extra_$i', 'cat_0', 0.0, 0, 'extra row']),
       );
-      final large = await db.select('SELECT * FROM items');
+      final large = await db.select('SELECT * FROM items').get();
       expect(large, hasLength(3000));
     });
 
@@ -355,7 +355,7 @@ void main() {
       for (var i = 0; i < 100; i++) {
         final rows = await db.select('SELECT * FROM items WHERE id = ?', [
           i % 50 + 1,
-        ]);
+        ]).get();
         expect(rows, hasLength(1), reason: 'query $i');
       }
     });
@@ -367,7 +367,7 @@ void main() {
         (i) => db.select(
           'SELECT * FROM items WHERE category = ? AND price > ?',
           ['cat_$i', i * 10.0],
-        ),
+        ).get(),
       );
       final results = await Future.wait(futures);
       for (var i = 0; i < 10; i++) {
@@ -391,21 +391,21 @@ void main() {
           case 0:
             // Small select (SendPort path)
             futures.add(
-              db.select('SELECT * FROM items LIMIT 10').then((rows) {
+              db.select('SELECT * FROM items LIMIT 10').get().then((rows) {
                 expect(rows, hasLength(10));
               }),
             );
           case 1:
             // Large select (sacrifice path, ~321 KB > 256 KB threshold)
             futures.add(
-              db.select('SELECT * FROM items').then((rows) {
+              db.select('SELECT * FROM items').get().then((rows) {
                 expect(rows, hasLength(3000));
               }),
             );
           case 2:
             // selectBytes (small, SendPort path)
             futures.add(
-              db.selectBytes('SELECT * FROM items LIMIT 100').then((r) {
+              db.select('SELECT * FROM items LIMIT 100').bytes().then((r) {
                 final decoded =
                     jsonDecode(String.fromCharCodes(r.bytes)) as List;
                 expect(decoded, hasLength(100));

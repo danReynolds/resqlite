@@ -1,6 +1,6 @@
 library;
 
-export 'src/database.dart' show BytesResult, Database;
+export 'src/database.dart' show Database;
 export 'src/diagnostics.dart' show Diagnostics;
 export 'src/extensions/extension.dart'
     show
@@ -10,6 +10,8 @@ export 'src/extensions/extension.dart'
         ResqliteExtensionInitNative,
         ResqliteExtensionRegister,
         ResqliteExtensionRegistrar;
+export 'src/query.dart' show Query, SqlQuery;
+export 'src/reader.dart' show BytesResult, Reader;
 export 'src/transaction.dart' show Transaction;
 export 'src/exceptions.dart'
     show

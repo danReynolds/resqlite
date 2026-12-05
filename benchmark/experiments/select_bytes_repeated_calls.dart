@@ -63,15 +63,15 @@ Future<void> main() async {
     final sql = _selectSql(shape);
     // Warm up: statement cache, page cache, json_buf capacity.
     for (var i = 0; i < 16; i++) {
-      await db.selectBytes(sql);
+      await db.select(sql).bytes();
     }
-    final probe = (await db.selectBytes(sql)).bytes;
+    final probe = (await db.select(sql).bytes()).bytes;
 
     final medians = <double>[];
     for (var s = 0; s < _samples; s++) {
       final sw = Stopwatch()..start();
       for (var i = 0; i < _callsPerSample; i++) {
-        await db.selectBytes(sql);
+        await db.select(sql).bytes();
       }
       sw.stop();
       medians.add(sw.elapsedMicroseconds / _callsPerSample);

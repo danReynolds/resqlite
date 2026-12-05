@@ -114,7 +114,7 @@ void main() {
         // First subscription: forces prepare → cache entry created with
         // overflow. Cancel before the second subscription so the cache
         // entry is the only handle to the prepared stmt.
-        final first = _StreamProbe(db.stream(sql));
+        final first = _StreamProbe(db.select(sql).stream());
         await first.event(1);
         await first.cancel();
 
@@ -123,7 +123,7 @@ void main() {
         await Future.delayed(const Duration(milliseconds: 50));
 
         // Second subscription: must see the SAME overflow fallback.
-        final second = _StreamProbe(db.stream(sql));
+        final second = _StreamProbe(db.select(sql).stream());
         await second.event(1);
 
         await db.execute('UPDATE wide SET c69 = ? WHERE id = ?', [9999, 1]);
@@ -156,12 +156,12 @@ void main() {
         );
         final sql = '${unionParts.join(' UNION ALL ')} ORDER BY src';
 
-        final first = _StreamProbe(db.stream(sql));
+        final first = _StreamProbe(db.select(sql).stream());
         await first.event(1);
         await first.cancel();
         await Future.delayed(const Duration(milliseconds: 50));
 
-        final second = _StreamProbe(db.stream(sql));
+        final second = _StreamProbe(db.select(sql).stream());
         await second.event(1);
 
         // Write to a table past the cap; cache hit must preserve the
@@ -205,7 +205,7 @@ void main() {
           [1, ...List.generate(colCount, (i) => 0)],
         );
         final overflow = _StreamProbe(
-          db.stream('SELECT * FROM wide2 WHERE id = 1'),
+          db.select('SELECT * FROM wide2 WHERE id = 1').stream(),
         );
         await overflow.event(1);
         await overflow.cancel();
@@ -217,7 +217,7 @@ void main() {
           'CREATE TABLE other(id INTEGER PRIMARY KEY, name TEXT)',
         );
         final probe = _StreamProbe(
-          db.stream('SELECT id, value FROM small WHERE id = 1'),
+          db.select('SELECT id, value FROM small WHERE id = 1').stream(),
         );
         await probe.event(1);
         // Unrelated table write — should NOT trigger a re-emit.

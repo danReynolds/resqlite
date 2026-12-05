@@ -41,8 +41,8 @@ Future<void> main() async {
 
     // Arm: two reads through the owner, so any per-SQL description has been
     // learned and any result has been stored.
-    final first = await owner.select(sql, [1]);
-    await owner.select(sql, [1]);
+    final first = await owner.select(sql, [1]).get();
+    await owner.select(sql, [1]).get();
     print('armed              v=${first.single['v']}');
 
     // A second connection to the same file commits a change the owner's
@@ -51,13 +51,13 @@ Future<void> main() async {
     await foreign.execute('UPDATE items SET v = ? WHERE id = ?', ['after', 1]);
     await foreign.close();
 
-    final observed = (await owner.select(sql, [1])).single['v'];
+    final observed = (await owner.select(sql, [1]).get()).single['v'];
     print('after foreign write v=$observed (expected: after)');
 
     // Read the file directly, so the probe reports the database's own answer
     // rather than trusting either connection.
     final verifier = await resqlite.Database.open(path);
-    final truth = (await verifier.select(sql, [1])).single['v'];
+    final truth = (await verifier.select(sql, [1]).get()).single['v'];
     await verifier.close();
     print('fresh connection    v=$truth');
 

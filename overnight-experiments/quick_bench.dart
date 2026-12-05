@@ -46,13 +46,13 @@ Future<Map<String, double>> runQuickBench() async {
 
     // --- select() 5000 rows ---
     for (var i = 0; i < _warmup; i++) {
-      await db.select(sql);
+      await db.select(sql).get();
     }
     final selectTimings = <int>[];
     final selectMainTimings = <int>[];
     for (var i = 0; i < _iterations; i++) {
       final swWall = Stopwatch()..start();
-      final rows = await db.select(sql);
+      final rows = await db.select(sql).get();
       final swMain = Stopwatch()..start();
       // Force materialization of all rows.
       for (final row in rows) {
@@ -72,12 +72,12 @@ Future<Map<String, double>> runQuickBench() async {
 
     // --- selectBytes() 5000 rows ---
     for (var i = 0; i < _warmup; i++) {
-      await db.selectBytes(sql);
+      await db.select(sql).bytes();
     }
     final bytesTimings = <int>[];
     for (var i = 0; i < _iterations; i++) {
       final sw = Stopwatch()..start();
-      await db.selectBytes(sql);
+      await db.select(sql).bytes();
       sw.stop();
       bytesTimings.add(sw.elapsedMicroseconds);
     }
@@ -92,14 +92,14 @@ Future<Map<String, double>> runQuickBench() async {
     );
     for (var i = 0; i < _warmup; i++) {
       await Future.wait([
-        for (var j = 0; j < 8; j++) db.select('SELECT * FROM small'),
+        for (var j = 0; j < 8; j++) db.select('SELECT * FROM small').get(),
       ]);
     }
     final concTimings = <int>[];
     for (var i = 0; i < _iterations; i++) {
       final sw = Stopwatch()..start();
       await Future.wait([
-        for (var j = 0; j < 8; j++) db.select('SELECT * FROM small'),
+        for (var j = 0; j < 8; j++) db.select('SELECT * FROM small').get(),
       ]);
       sw.stop();
       concTimings.add(sw.elapsedMicroseconds);
@@ -111,14 +111,14 @@ Future<Map<String, double>> runQuickBench() async {
     await db.execute('CREATE INDEX idx_cat ON items(category)');
     for (var i = 0; i < _warmup; i++) {
       for (var c = 0; c < 10; c++) {
-        await db.select('SELECT * FROM items WHERE category = ?', ['category_$c']);
+        await db.select('SELECT * FROM items WHERE category = ?', ['category_$c']).get();
       }
     }
     final paramTimings = <int>[];
     for (var i = 0; i < _iterations; i++) {
       final sw = Stopwatch()..start();
       for (var c = 0; c < 100; c++) {
-        await db.select('SELECT * FROM items WHERE category = ?', ['category_${c % 10}']);
+        await db.select('SELECT * FROM items WHERE category = ?', ['category_${c % 10}']).get();
       }
       sw.stop();
       paramTimings.add(sw.elapsedMicroseconds);

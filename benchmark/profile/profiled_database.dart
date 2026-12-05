@@ -170,7 +170,7 @@ class ProfiledDatabase {
     final sw = Stopwatch()..start();
     List<Map<String, Object?>>? rows;
     try {
-      rows = await _db.select(sql, parameters);
+      rows = await _db.select(sql, parameters).get();
     } finally {
       sw.stop();
       if (traceCorrelationId != null) {

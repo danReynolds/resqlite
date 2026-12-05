@@ -72,13 +72,13 @@ Future<_PolicyResult> _runPolicy(
       final readSw = Stopwatch()..start();
       await db.select('SELECT count(*) AS count FROM events WHERE id > ?', [
         i - 100,
-      ]);
+      ]).get();
       readSw.stop();
       readLatenciesUs.add(readSw.elapsedMicroseconds);
     }
   }
 
-  final walStats = await db.select('PRAGMA wal_checkpoint(NOOP)');
+  final walStats = await db.select('PRAGMA wal_checkpoint(NOOP)').get();
   await db.close();
 
   return _PolicyResult(

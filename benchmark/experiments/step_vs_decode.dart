@@ -212,14 +212,14 @@ Future<void> main() async {
   for (final e in shapes.entries) {
     final (sql, _) = e.value;
     for (var w = 0; w < 10; w++) {
-      await db.select(sql);
+      await db.select(sql).get();
     }
     final med = <double>[];
     for (var s = 0; s < 9; s++) {
       const iters = 15;
       final sw = Stopwatch()..start();
       for (var i = 0; i < iters; i++) {
-        _sink ^= (await db.select(sql)).length;
+        _sink ^= (await db.select(sql).get()).length;
       }
       sw.stop();
       med.add(sw.elapsedMicroseconds / iters);

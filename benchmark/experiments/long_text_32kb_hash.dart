@@ -78,10 +78,10 @@ Future<int> _roundUs(String dirPath, int round) async {
 
   for (var s = 0; s < _unchangedStreamCount; s++) {
     final sub = db
-        .stream(
+        .select(
           'SELECT id, body, $s as sid FROM long_items32 '
           'WHERE id < $_rowCount ORDER BY id',
-        )
+        ).stream()
         .listen((_) {
           unchangedEmissions[s]++;
           if (!unchangedReady[s].isCompleted) unchangedReady[s].complete();
@@ -95,7 +95,7 @@ Future<int> _roundUs(String dirPath, int round) async {
   final barrierReady = Completer<void>();
   Completer<void>? waitBarrier;
   final barrierSub = db
-      .stream('SELECT id, body FROM long_items32 ORDER BY id')
+      .select('SELECT id, body FROM long_items32 ORDER BY id').stream()
       .listen((_) {
         if (!barrierReady.isCompleted) {
           barrierReady.complete();

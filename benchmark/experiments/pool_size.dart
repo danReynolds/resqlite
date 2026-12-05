@@ -24,13 +24,13 @@ Future<void> main() async {
     {
       // Warmup.
       for (var i = 0; i < 50; i++) {
-        await db.select('SELECT * FROM items WHERE id = ?', [i]);
+        await db.select('SELECT * FROM items WHERE id = ?', [i]).get();
       }
 
       final sw = Stopwatch()..start();
       const count = 1000;
       for (var i = 0; i < count; i++) {
-        await db.select('SELECT * FROM items WHERE id = ?', [i % 10000]);
+        await db.select('SELECT * FROM items WHERE id = ?', [i % 10000]).get();
       }
       sw.stop();
       final qps = (count * 1000000 / sw.elapsedMicroseconds).round();
@@ -41,7 +41,7 @@ Future<void> main() async {
     for (final concurrency in [2, 4, 8]) {
       // Warmup.
       for (var i = 0; i < 10; i++) {
-        await db.select('SELECT * FROM items LIMIT 100');
+        await db.select('SELECT * FROM items LIMIT 100').get();
       }
 
       final sw = Stopwatch()..start();
@@ -49,7 +49,7 @@ Future<void> main() async {
       for (var batch = 0; batch < batches; batch++) {
         await Future.wait([
           for (var i = 0; i < concurrency; i++)
-            db.select('SELECT * FROM items LIMIT 100'),
+            db.select('SELECT * FROM items LIMIT 100').get(),
         ]);
       }
       sw.stop();
@@ -64,13 +64,13 @@ Future<void> main() async {
     // --- Sacrifice recovery (large result triggers respawn) ---
     {
       // Warmup.
-      await db.select('SELECT * FROM items LIMIT 5000');
+      await db.select('SELECT * FROM items LIMIT 5000').get();
       await Future.delayed(Duration(milliseconds: 200)); // let respawn complete
 
       final times = <int>[];
       for (var i = 0; i < 10; i++) {
         final sw = Stopwatch()..start();
-        await db.select('SELECT * FROM items LIMIT 5000');
+        await db.select('SELECT * FROM items LIMIT 5000').get();
         sw.stop();
         times.add(sw.elapsedMicroseconds);
         await Future.delayed(Duration(milliseconds: 100)); // respawn time

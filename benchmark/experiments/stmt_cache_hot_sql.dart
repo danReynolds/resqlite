@@ -76,20 +76,20 @@ Future<void> main() async {
     // scan cannot short-circuit on `sql_len` and must actually memcmp
     // every cold entry — the worst case the fast-path is meant to skip.
     for (var i = 0; i < shape.coldCacheFill; i++) {
-      await db.selectBytes(_coldSql(hotSql.length, i));
+      await db.select(_coldSql(hotSql.length, i)).bytes();
     }
 
     // Warm up: hot SQL preparation, json_buf capacity, page cache.
     for (var i = 0; i < 16; i++) {
-      await db.selectBytes(hotSql);
+      await db.select(hotSql).bytes();
     }
-    final probe = (await db.selectBytes(hotSql)).bytes;
+    final probe = (await db.select(hotSql).bytes()).bytes;
 
     final medians = <double>[];
     for (var s = 0; s < _samples; s++) {
       final sw = Stopwatch()..start();
       for (var i = 0; i < _callsPerSample; i++) {
-        await db.selectBytes(hotSql);
+        await db.select(hotSql).bytes();
       }
       sw.stop();
       medians.add(sw.elapsedMicroseconds / _callsPerSample);

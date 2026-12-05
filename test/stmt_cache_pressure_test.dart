@@ -57,7 +57,7 @@ void main() {
     // entirely in the evicting steady state.
     for (var cycle = 0; cycle < 3; cycle++) {
       for (var i = 0; i < _overrun; i++) {
-        final rows = await db.select('SELECT id, name FROM items WHERE id = $i');
+        final rows = await db.select('SELECT id, name FROM items WHERE id = $i').get();
         expect(rows, hasLength(1), reason: 'statement $i, cycle $cycle');
         expect(rows.single['id'], i, reason: 'statement $i, cycle $cycle');
         expect(rows.single['name'], 'name_$i');
@@ -72,12 +72,12 @@ void main() {
     for (var cycle = 0; cycle < 2; cycle++) {
       for (var i = 0; i < _overrun; i++) {
         if (i.isEven) {
-          final rows = await db.select('SELECT id FROM items WHERE id = $i');
+          final rows = await db.select('SELECT id FROM items WHERE id = $i').get();
           expect(rows.single.keys, ['id'], reason: 'narrow $i, cycle $cycle');
         } else {
           final rows = await db.select(
             'SELECT id, name, value FROM items WHERE id = $i',
-          );
+          ).get();
           expect(
             rows.single.keys,
             ['id', 'name', 'value'],
@@ -97,13 +97,13 @@ void main() {
       final one = await db.select(
         'SELECT id FROM items WHERE id = ? -- p$i',
         [i],
-      );
+      ).get();
       expect(one.single['id'], i);
 
       final two = await db.select(
         'SELECT id FROM items WHERE id >= ? AND id < ? -- p$i',
         [i, i + 1],
-      );
+      ).get();
       expect(two.single['id'], i);
     }
   });
@@ -115,10 +115,10 @@ void main() {
     // slot, a stream would be registered against the wrong tables and would
     // silently stop updating.
     for (var i = 0; i < _overrun; i++) {
-      await db.select('SELECT id FROM items WHERE id = $i');
+      await db.select('SELECT id FROM items WHERE id = $i').get();
     }
 
-    final stream = db.stream('SELECT COUNT(*) AS n FROM items');
+    final stream = db.select('SELECT COUNT(*) AS n FROM items').stream();
     final seen = <int>[];
     final sub = stream.listen((rows) => seen.add(rows.single['n'] as int));
 
@@ -146,7 +146,7 @@ void main() {
     final rows = await db.select(
       'SELECT id, name FROM items WHERE id IN (0, ${_overrun ~/ 2}, ${_overrun - 1}) '
       'ORDER BY id',
-    );
+    ).get();
     expect(rows.map((r) => r['name']), [
       'w_0',
       'w_${_overrun ~/ 2}',

@@ -254,21 +254,21 @@ Future<_LaneOutput> _invoke(
     case _Lane.sequentialPoint:
       final rows = <List<Map<String, Object?>>>[];
       for (final id in _pointIds) {
-        rows.add(await db.select(_pointSql, [id]));
+        rows.add(await db.select(_pointSql, [id]).get());
       }
       return _LaneOutput(rows);
 
     case _Lane.point4:
       return _LaneOutput(
         await Future.wait([
-          for (final id in _pointIds.take(4)) db.select(_pointSql, [id]),
+          for (final id in _pointIds.take(4)) db.select(_pointSql, [id]).get(),
         ]),
       );
 
     case _Lane.point20:
       return _LaneOutput(
         await Future.wait([
-          for (final id in _pointIds) db.select(_pointSql, [id]),
+          for (final id in _pointIds) db.select(_pointSql, [id]).get(),
         ]),
       );
 
@@ -276,13 +276,13 @@ Future<_LaneOutput> _invoke(
       return _LaneOutput(
         await Future.wait([
           for (var category = 0; category < 20; category++)
-            db.select(_mediumSql, [category]),
+            db.select(_mediumSql, [category]).get(),
         ]),
       );
 
     case _Lane.large20:
       return _LaneOutput(
-        await Future.wait([for (var i = 0; i < 20; i++) db.select(_largeSql)]),
+        await Future.wait([for (var i = 0; i < 20; i++) db.select(_largeSql).get()]),
       );
 
     case _Lane.mixed:
@@ -291,10 +291,10 @@ Future<_LaneOutput> _invoke(
       for (var i = 0; i < 10; i++) {
         // Keep the submitted queue alternating. A point read behind each large
         // read exposes head-of-line effects without using an internal API.
-        futures.add(db.select(_largeSql));
+        futures.add(db.select(_largeSql).get());
         final id = _pointIds[i];
         futures.add(
-          db.select(_pointSql, [id]).then((rows) {
+          db.select(_pointSql, [id]).get().then((rows) {
             pointCompletionUs.add(stopwatch.elapsedMicroseconds);
             return rows;
           }),

@@ -62,7 +62,7 @@ void main() {
         0,
       ]);
 
-      final stream = db.stream('SELECT value FROM items WHERE id = ?', [1]);
+      final stream = db.select('SELECT value FROM items WHERE id = ?', [1]).stream();
       final values = <int>[];
       final sub = stream.listen((rows) {
         if (rows.isNotEmpty) {
@@ -130,7 +130,7 @@ void main() {
       for (var k = 0; k < 20; k++) {
         final idx = k;
         final sub = db
-            .stream('SELECT id FROM items WHERE name = ?', ['k_$k'])
+            .select('SELECT id FROM items WHERE name = ?', ['k_$k']).stream()
             .listen((_) => firstWaveCounts[idx]++);
         firstWaveSubs.add(sub);
       }
@@ -168,7 +168,7 @@ void main() {
       for (var k = 0; k < 20; k++) {
         final idx = k;
         final sub = db
-            .stream('SELECT id FROM items WHERE name = ?', ['k_$k'])
+            .select('SELECT id FROM items WHERE name = ?', ['k_$k']).stream()
             .listen((_) => freshCounts[idx]++);
         freshSubs.add(sub);
       }
@@ -225,7 +225,7 @@ void main() {
           dones.add(done);
           subscriptions.add(
             db
-                .stream('SELECT id, value FROM items WHERE name = ?', ['k_$k'])
+                .select('SELECT id, value FROM items WHERE name = ?', ['k_$k']).stream()
                 .listen(
                   (_) {
                     if (!initial.isCompleted) initial.complete();

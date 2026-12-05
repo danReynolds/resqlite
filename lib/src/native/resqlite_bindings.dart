@@ -98,6 +98,18 @@ external int resqliteTxCommit(ffi.Pointer<ffi.Void> db);
 )
 external int resqliteTxRollback(ffi.Pointer<ffi.Void> db);
 
+@ffi.Native<ffi.Int Function(ffi.Pointer<ffi.Void>, ffi.Int)>(
+  symbol: 'resqlite_reader_tx_begin',
+  isLeaf: true,
+)
+external int resqliteReaderTxBegin(ffi.Pointer<ffi.Void> db, int readerId);
+
+@ffi.Native<ffi.Int Function(ffi.Pointer<ffi.Void>, ffi.Int)>(
+  symbol: 'resqlite_reader_tx_rollback',
+  isLeaf: true,
+)
+external int resqliteReaderTxRollback(ffi.Pointer<ffi.Void> db, int readerId);
+
 @ffi.Native<
   ffi.Int Function(
     ffi.Pointer<ffi.Void>,

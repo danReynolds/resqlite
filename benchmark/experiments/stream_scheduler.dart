@@ -81,7 +81,7 @@ Future<_RunResult> _fanout(Database db, int streamCount) async {
   final streams = [
     for (var i = 0; i < streamCount; i++)
       StreamIterator(
-        db.stream('SELECT value + $i AS value FROM items WHERE id = 1'),
+        db.select('SELECT value + $i AS value FROM items WHERE id = 1').stream(),
       ),
   ];
 
@@ -121,7 +121,7 @@ Future<_RunResult> _probeReadDuringFanout(Database db) async {
   final streams = [
     for (var i = 0; i < 64; i++)
       StreamIterator(
-        db.stream('SELECT value + $i AS value FROM items WHERE id = 1'),
+        db.select('SELECT value + $i AS value FROM items WHERE id = 1').stream(),
       ),
   ];
 
@@ -134,7 +134,7 @@ Future<_RunResult> _probeReadDuringFanout(Database db) async {
       await db.execute('UPDATE items SET value = value + 1 WHERE id = 1');
 
       final sw = Stopwatch()..start();
-      await db.select('SELECT * FROM probe LIMIT 1000');
+      await db.select('SELECT * FROM probe LIMIT 1000').get();
       sw.stop();
       samples.add(sw.elapsedMicroseconds);
 

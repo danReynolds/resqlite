@@ -145,7 +145,7 @@ Future<String> _wideBatchShape(String dirPath) async {
 Future<String> _streamGuardShape(String dirPath) async {
   final db = await Database.open('$dirPath/guard.db');
   await db.execute(_itemsCreate);
-  final sub = db.stream('SELECT COUNT(*) AS n FROM items').listen((_) {});
+  final sub = db.select('SELECT COUNT(*) AS n FROM items').stream().listen((_) {});
   // Allow the stream's initial query to settle before timing.
   await Future<void>.delayed(const Duration(milliseconds: 50));
   for (var w = 0; w < _warmupRounds; w++) {

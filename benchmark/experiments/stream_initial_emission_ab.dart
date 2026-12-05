@@ -44,7 +44,7 @@ Future<_Obs> _observe(Database db, int seedRows, {required bool race}) async {
   final done = Completer<void>();
   final sw = Stopwatch()..start();
 
-  final sub = db.stream('SELECT id, name FROM items').listen((rows) {
+  final sub = db.select('SELECT id, name FROM items').stream().listen((rows) {
     final t = sw.elapsedMicroseconds / 1000.0;
     obs.emissions++;
     obs.firstMs ??= t;

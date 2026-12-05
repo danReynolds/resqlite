@@ -72,8 +72,8 @@ void main() {
       await db.execute('CREATE INDEX a_name ON a(name)');
       await db.execute('CREATE TABLE b(id INTEGER PRIMARY KEY, v REAL)');
       // Run a query so the readers load the schema into their parse cache.
-      await db.select('SELECT * FROM a');
-      await db.select('SELECT * FROM b');
+      await db.select('SELECT * FROM a').get();
+      await db.select('SELECT * FROM b').get();
       final after = await db.diagnostics();
       expect(after.sqliteSchemaBytes, greaterThan(before.sqliteSchemaBytes),
           reason: 'Schema memory should grow after DDL + first queries');
@@ -82,7 +82,7 @@ void main() {
     test('readersBusyAtSnapshot is false between operations', () async {
       await db.execute('CREATE TABLE t(id INTEGER PRIMARY KEY)');
       // Await each op before snapshotting — no concurrent reader work.
-      await db.select('SELECT * FROM t');
+      await db.select('SELECT * FROM t').get();
       final d = await db.diagnostics();
       expect(d.readersBusyAtSnapshot, isFalse);
     });

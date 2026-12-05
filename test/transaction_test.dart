@@ -96,7 +96,7 @@ void main() {
       );
       await Future.wait(futures);
 
-      final rows = await db.select('SELECT count(*) as c FROM items');
+      final rows = await db.select('SELECT count(*) as c FROM items').get();
       expect(rows[0]['c'], 20);
     });
 
@@ -118,7 +118,7 @@ void main() {
 
       await Future.wait([txFuture, executeFuture]);
 
-      final rows = await db.select('SELECT name FROM items ORDER BY id');
+      final rows = await db.select('SELECT name FROM items ORDER BY id').get();
       expect(rows, hasLength(3));
       // Transaction rows come first because it held the lock.
       expect(rows[0]['name'], 'inside_tx');
@@ -147,7 +147,7 @@ void main() {
 
       final rows = await db.select(
         'SELECT name FROM items ORDER BY name',
-      );
+      ).get();
       expect(rows, hasLength(10));
       expect(rows.map((r) => r['name']), everyElement(startsWith('pre_')));
     });
@@ -169,7 +169,7 @@ void main() {
       final results = await Future.wait(good);
       expect(results, hasLength(5));
 
-      final rows = await db.select('SELECT count(*) as c FROM items');
+      final rows = await db.select('SELECT count(*) as c FROM items').get();
       expect(rows[0]['c'], 5);
     });
 
@@ -195,7 +195,7 @@ void main() {
 
       expect(order.indexOf('tx1_end'), lessThan(order.indexOf('tx2_start')));
 
-      final rows = await db.select('SELECT name FROM items ORDER BY id');
+      final rows = await db.select('SELECT name FROM items ORDER BY id').get();
       expect(rows, hasLength(2));
     });
 
@@ -270,11 +270,11 @@ void main() {
       });
 
       // Committed — visible outside the transaction.
-      final rows = await db.select('SELECT name FROM items');
+      final rows = await db.select('SELECT name FROM items').get();
       expect(rows, hasLength(1));
     });
 
-    test('db.select() inside a transaction sees uncommitted writes', () async {
+    test('db.select().get() inside a transaction sees uncommitted writes', () async {
       // Calling db.select() inside a transaction body should route through
       // the writer connection (tx.select), so it sees uncommitted writes
       // from earlier in the same transaction.
@@ -284,7 +284,7 @@ void main() {
         // db.select() would normally go to the reader pool and NOT see
         // uncommitted writes. Inside a transaction Zone it routes through
         // tx.select() instead.
-        final rows = await db.select('SELECT name FROM items');
+        final rows = await db.select('SELECT name FROM items').get();
         expect(rows, hasLength(1));
         expect(rows[0]['name'], 'uncommitted');
       });
@@ -302,7 +302,7 @@ void main() {
         });
       });
 
-      final rows = await db.select('SELECT name FROM items ORDER BY id');
+      final rows = await db.select('SELECT name FROM items ORDER BY id').get();
       expect(rows, hasLength(2));
       expect(rows[0]['name'], 'outer');
       expect(rows[1]['name'], 'inner');
@@ -329,7 +329,7 @@ void main() {
       });
 
       // Committed — all visible outside.
-      final rows = await db.select('SELECT name FROM items ORDER BY id');
+      final rows = await db.select('SELECT name FROM items ORDER BY id').get();
       expect(rows, hasLength(3));
       expect(rows[0]['name'], 'a');
       expect(rows[1]['name'], 'b');
@@ -348,7 +348,7 @@ void main() {
         );
       });
 
-      final rows = await db.select('SELECT name FROM items ORDER BY id');
+      final rows = await db.select('SELECT name FROM items ORDER BY id').get();
       expect(rows, hasLength(2));
       expect(rows[0]['name'], 'x');
       expect(rows[1]['name'], 'y');
@@ -388,7 +388,7 @@ void main() {
           [2, 'b'],
         ],
       );
-      final rows = await db.select('SELECT id, name FROM items ORDER BY id');
+      final rows = await db.select('SELECT id, name FROM items ORDER BY id').get();
       expect(rows, hasLength(2));
     });
 
@@ -416,7 +416,7 @@ void main() {
       });
 
       // Only the outer row survives.
-      final rows = await db.select('SELECT name FROM items ORDER BY id');
+      final rows = await db.select('SELECT name FROM items ORDER BY id').get();
       expect(rows, hasLength(1));
       expect(rows[0]['name'], 'outer');
     });
@@ -427,7 +427,7 @@ void main() {
         await tx.executeBatch('INSERT INTO items(name) VALUES (?)', []);
       });
 
-      final rows = await db.select('SELECT name FROM items');
+      final rows = await db.select('SELECT name FROM items').get();
       expect(rows, isEmpty);
     });
 
@@ -445,7 +445,7 @@ void main() {
         });
       });
 
-      final rows = await db.select('SELECT name FROM items ORDER BY id');
+      final rows = await db.select('SELECT name FROM items ORDER BY id').get();
       expect(rows, hasLength(2));
       expect(rows[0]['name'], 'outer');
       expect(rows[1]['name'], 'inner');
@@ -475,7 +475,7 @@ void main() {
         expect(rows[0]['name'], 'outer');
       });
 
-      final rows = await db.select('SELECT name FROM items ORDER BY id');
+      final rows = await db.select('SELECT name FROM items ORDER BY id').get();
       expect(rows, hasLength(1));
       expect(rows[0]['name'], 'outer');
     });
@@ -502,7 +502,7 @@ void main() {
         // expected
       }
 
-      final rows = await db.select('SELECT name FROM items ORDER BY id');
+      final rows = await db.select('SELECT name FROM items ORDER BY id').get();
       expect(rows, isEmpty);
     });
 
@@ -518,7 +518,7 @@ void main() {
       );
 
       // Rolled back — nothing persisted.
-      final rows = await db.select('SELECT name FROM items');
+      final rows = await db.select('SELECT name FROM items').get();
       expect(rows, isEmpty);
     });
 
@@ -543,7 +543,7 @@ void main() {
         });
       });
 
-      final rows = await db.select('SELECT name FROM items ORDER BY id');
+      final rows = await db.select('SELECT name FROM items ORDER BY id').get();
       expect(rows, hasLength(3));
       expect(rows[0]['name'], 'level_0');
       expect(rows[1]['name'], 'level_1');
@@ -578,7 +578,7 @@ void main() {
         }
       });
 
-      final rows = await db.select('SELECT name FROM items ORDER BY id');
+      final rows = await db.select('SELECT name FROM items ORDER BY id').get();
       expect(rows, hasLength(1));
       expect(rows[0]['name'], 'level_0');
     });
@@ -593,7 +593,7 @@ void main() {
       // The stream should emit exactly one update (on outer commit),
       // not one per statement or per nesting level.
       final probe = _StreamProbe(
-        db.stream('SELECT name FROM items ORDER BY id'),
+        db.select('SELECT name FROM items ORDER BY id').stream(),
       );
 
       await probe.event(1); // initial emission (empty table)
@@ -618,7 +618,7 @@ void main() {
       await db.execute('INSERT INTO items(name) VALUES (?)', ['seed']);
 
       final probe = _StreamProbe(
-        db.stream('SELECT name FROM items ORDER BY id'),
+        db.select('SELECT name FROM items ORDER BY id').stream(),
       );
 
       await probe.event(1); // initial emission (seed row)
@@ -680,7 +680,7 @@ void main() {
 
       final rows = await db.select(
         'SELECT pid FROM child ORDER BY id',
-      );
+      ).get();
       expect(rows, hasLength(1));
       expect(rows[0]['pid'], 1);
     });
@@ -748,8 +748,8 @@ void main() {
       // Both tables should exist.
       await db.execute('INSERT INTO a(id) VALUES (1)');
       await db.execute('INSERT INTO b(id) VALUES (1)');
-      final rowsA = await db.select('SELECT id FROM a');
-      final rowsB = await db.select('SELECT id FROM b');
+      final rowsA = await db.select('SELECT id FROM a').get();
+      final rowsB = await db.select('SELECT id FROM b').get();
       expect(rowsA, hasLength(1));
       expect(rowsB, hasLength(1));
     });
@@ -792,7 +792,7 @@ void main() {
       }
 
       // Entire batch rolls back atomically → only the seed row survives.
-      final rows = await db.select('SELECT id FROM items ORDER BY id');
+      final rows = await db.select('SELECT id FROM items ORDER BY id').get();
       expect(rows, hasLength(1));
       expect(rows[0]['id'], 1);
     });
@@ -869,7 +869,7 @@ void main() {
 
       // And the write that ran inside the body is still the only one
       // persisted — the leaked calls never reached SQLite.
-      final rows = await db.select('SELECT name FROM items');
+      final rows = await db.select('SELECT name FROM items').get();
       expect(rows, hasLength(1));
       expect(rows[0]['name'], 'ok');
     });
@@ -913,7 +913,7 @@ void main() {
       }
       await Future.wait(futures);
 
-      final rows = await db.select('SELECT name FROM items ORDER BY id');
+      final rows = await db.select('SELECT name FROM items ORDER BY id').get();
       expect(rows, hasLength(10));
       for (var i = 0; i < 10; i++) {
         expect(
@@ -935,7 +935,7 @@ void main() {
       // single microtask on the real read below — we need the read to
       // reach `pool.select` (and dispatch to a worker) *before* close
       // runs, otherwise it will bail out at the pool's closed-check.
-      await db.select('SELECT 1');
+      await db.select('SELECT 1').get();
 
       // Seed enough rows that the SELECT actually spends measurable
       // time in C, giving close() a chance to race against the read.
@@ -952,7 +952,7 @@ void main() {
       // the read gets dispatched to a worker isolate. Only then do we
       // call close() — at which point close's reader-pool drain should
       // wait for the in-flight slot's pending completer before closing.
-      final readFuture = db.select('SELECT name FROM items ORDER BY id');
+      final readFuture = db.select('SELECT name FROM items ORDER BY id').get();
       await Future<void>.delayed(Duration.zero);
       final closeFuture = db.close();
 
@@ -1077,13 +1077,13 @@ void main() {
 
         await Future.wait([txA, txB]);
 
-        final rowsA = await db.select('SELECT name FROM items ORDER BY id');
+        final rowsA = await db.select('SELECT name FROM items ORDER BY id').get();
         expect(rowsA, hasLength(10));
         for (var i = 0; i < 10; i++) {
           expect(rowsA[i]['name'], 'A_$i');
         }
 
-        final rowsB = await dbB.select('SELECT name FROM items ORDER BY id');
+        final rowsB = await dbB.select('SELECT name FROM items ORDER BY id').get();
         expect(rowsB, hasLength(10));
         for (var i = 0; i < 10; i++) {
           expect(rowsB[i]['name'], 'B_$i');
@@ -1136,11 +1136,11 @@ void main() {
         await tx.execute('INSERT INTO child(pid) VALUES (?)', [2]);
       });
 
-      final children = await db.select('SELECT pid FROM child ORDER BY id');
+      final children = await db.select('SELECT pid FROM child ORDER BY id').get();
       expect(children, hasLength(1));
       expect(children[0]['pid'], 2);
 
-      final parents = await db.select('SELECT id FROM parent ORDER BY id');
+      final parents = await db.select('SELECT id FROM parent ORDER BY id').get();
       expect(parents, hasLength(1));
       expect(parents[0]['id'], 2);
     });

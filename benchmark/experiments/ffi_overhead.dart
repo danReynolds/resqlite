@@ -39,15 +39,15 @@ Future<void> main() async {
 
       // Warmup.
       for (var i = 0; i < _warmup; i++) {
-        await db.select(sql);
-        await db.selectBytes(sql);
+        await db.select(sql).get();
+        await db.select(sql).bytes();
       }
 
       // --- A: Full select() — per-cell FFI + Dart map construction + Isolate.exit ---
       final timingsSelect = <int>[];
       for (var i = 0; i < _iterations; i++) {
         final sw = Stopwatch()..start();
-        await db.select(sql);
+        await db.select(sql).get();
         sw.stop();
         timingsSelect.add(sw.elapsedMicroseconds);
       }
@@ -56,7 +56,7 @@ Future<void> main() async {
       final timingsBytes = <int>[];
       for (var i = 0; i < _iterations; i++) {
         final sw = Stopwatch()..start();
-        await db.selectBytes(sql);
+        await db.select(sql).bytes();
         sw.stop();
         timingsBytes.add(sw.elapsedMicroseconds);
       }

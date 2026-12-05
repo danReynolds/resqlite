@@ -345,7 +345,7 @@ Future<void> _thrash(resqlite.Database db, int width) async {
   for (var i = 0; i < width; i++) {
     await db.select('SELECT id FROM items WHERE id = ? -- f${_thrashSeq++}', [
       1,
-    ]);
+    ]).get();
   }
 }
 
@@ -425,7 +425,7 @@ Future<void> _runLane(
     for (var i = 0; i < warmup; i++) {
       await _poison(db, lane);
       await _thrash(db, lane.thrashWidth);
-      await db.select(lane.selectSql, lane.selectParams);
+      await db.select(lane.selectSql, lane.selectParams).get();
     }
 
     // Started after seeding and warmup, which sets the baseline for
@@ -440,7 +440,7 @@ Future<void> _runLane(
       await _thrash(db, lane.thrashWidth);
       final sw = Stopwatch()..start();
       for (var n = 0; n < lane.repeats; n++) {
-        final result = await db.select(lane.selectSql, lane.selectParams);
+        final result = await db.select(lane.selectSql, lane.selectParams).get();
         if (result.length != expect) {
           throw StateError(
             'lane ${lane.label} returned ${result.length} rows, want $expect',
@@ -474,7 +474,7 @@ Future<void> _poison(resqlite.Database db, _Lane lane) async {
   if (params == null) return;
   await Future.wait([
     for (var i = 0; i < lane.poisonWidth; i++)
-      db.select(lane.selectSql, params),
+      db.select(lane.selectSql, params).get(),
   ]);
 }
 

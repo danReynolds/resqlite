@@ -1,0 +1,606 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:resqlite/resqlite.dart';
+import 'package:test/test.dart';
+
+void main() {
+  late Directory tempDir;
+  late Database db;
+
+  setUp(() async {
+    tempDir = await Directory.systemTemp.createTemp('resqlite_query_api_');
+    db = await Database.open('${tempDir.path}/test.db');
+    await db.execute('''
+      CREATE TABLE items (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        amount INTEGER NOT NULL,
+        note TEXT NOT NULL DEFAULT ''
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE budgets (
+        id INTEGER PRIMARY KEY,
+        title TEXT NOT NULL,
+        limit_cents INTEGER NOT NULL
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE rates (
+        code TEXT PRIMARY KEY,
+        rate REAL NOT NULL
+      )
+    ''');
+    await db.executeBatch(
+      'INSERT INTO items(id, name, amount, note) VALUES (?, ?, ?, ?)',
+      [
+        [1, 'Coffee', 450, 'morning'],
+        [2, 'Groceries', 8200, 'weekly'],
+      ],
+    );
+    await db.execute("INSERT INTO rates(code, rate) VALUES ('USD', 1.38)");
+  });
+
+  tearDown(() async {
+    await db.close();
+    if (tempDir.existsSync()) {
+      await tempDir.delete(recursive: true);
+    }
+  });
+
+  group('SqlQuery', () {
+    test('is cold, reusable across get(), bytes(), stream(), and map()', () async {
+      final q = db.select('SELECT id, name, amount FROM items ORDER BY id');
+
+      final rows1 = await q.get();
+      expect(rows1.length, 2);
+      expect(rows1.first['name'], 'Coffee');
+
+      final bytes = await q.bytes();
+      expect(bytes.rowCount, 2);
+      final decoded = jsonDecode(utf8.decode(bytes.bytes)) as List;
+      expect(decoded.length, 2);
+      expect((decoded.first as Map)['name'], 'Coffee');
+
+      final namesQuery = q.map(
+        (rows) => [for (final r in rows) r['name'] as String],
+      );
+      expect(await namesQuery.get(), ['Coffee', 'Groceries']);
+
+      // Re-running after a write reflects updated state.
+      await db.execute(
+        'INSERT INTO items(id, name, amount) VALUES (3, ?, ?)',
+        ['Books', 2100],
+      );
+      expect(await namesQuery.get(), ['Coffee', 'Groceries', 'Books']);
+    });
+
+    test('map() on stream() skips transform when C-side hash is unchanged', () async {
+      var transformCalls = 0;
+      final totalQuery = db
+          .select('SELECT SUM(amount) AS total FROM items')
+          .map((rows) {
+            transformCalls++;
+            return (rows.first['total'] as int?) ?? 0;
+          });
+
+      final events = <int>[];
+      final initial = Completer<void>();
+      final sub = totalQuery.stream().listen((v) {
+        events.add(v);
+        if (!initial.isCompleted) initial.complete();
+      });
+      await initial.future;
+      expect(events, [8650]);
+      expect(transformCalls, 1);
+
+      // Update an unread column — column-level elision skips requery & transform.
+      await db.execute("UPDATE items SET note = 'changed' WHERE id = 1");
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(events, [8650]);
+      expect(transformCalls, 1);
+
+      // Update amount to the exact same value — C-side selectIfChanged skips transform.
+      await db.execute('UPDATE items SET amount = 450 WHERE id = 1');
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(events, [8650]);
+      expect(transformCalls, 1);
+
+      // Actual change emits and runs transform once.
+      final updated = Completer<void>();
+      sub.onData((v) {
+        events.add(v);
+        if (!updated.isCompleted) updated.complete();
+      });
+      await db.execute('UPDATE items SET amount = 550 WHERE id = 1');
+      await updated.future;
+      expect(events, [8650, 8750]);
+      expect(transformCalls, 2);
+
+      await sub.cancel();
+    });
+
+    test('map() with equals suppresses consecutive equal transformed values', () async {
+      final hasMany = db
+          .select('SELECT COUNT(*) AS c FROM items')
+          .map(
+            (rows) => (rows.first['c'] as int) >= 2,
+            equals: (a, b) => a == b,
+          );
+
+      final events = <bool>[];
+      final first = Completer<void>();
+      final sub = hasMany.stream().listen((v) {
+        events.add(v);
+        if (!first.isCompleted) first.complete();
+      });
+      await first.future;
+      expect(events, [true]);
+
+      // Inserting a 3rd row changes COUNT(*) from 2 -> 3, but mapped bool stays true.
+      await db.execute("INSERT INTO items(id, name, amount) VALUES (3, 'Tea', 300)");
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(events, [true]);
+
+      // Deleting 2 rows flips bool to false.
+      final flipped = Completer<void>();
+      sub.onData((v) {
+        events.add(v);
+        if (!flipped.isCompleted) flipped.complete();
+      });
+      await db.execute('DELETE FROM items WHERE id > 1');
+      await flipped.future;
+      expect(events, [true, false]);
+
+      await sub.cancel();
+    });
+  });
+
+  group('Database.query() one-shot snapshots', () {
+    test('provides MVCC point-in-time snapshot isolation across multiple selects', () async {
+      final afterFirstRead = Completer<void>();
+      final allowSecondRead = Completer<void>();
+
+      final snapshotFuture = db.query((r) async {
+        final first = await r.select('SELECT SUM(amount) AS s FROM items');
+        afterFirstRead.complete();
+        await allowSecondRead.future;
+        final second = await r.select('SELECT SUM(amount) AS s FROM items');
+        return (
+          first: first.first['s'] as int,
+          second: second.first['s'] as int,
+        );
+      }).get();
+
+      await afterFirstRead.future;
+      // Commit a write while the snapshot is open.
+      await db.execute('UPDATE items SET amount = 9999 WHERE id = 1');
+      allowSecondRead.complete();
+
+      final result = await snapshotFuture;
+      // Both reads inside the snapshot must see the exact same pre-write total.
+      expect(result.first, 8650);
+      expect(result.second, 8650);
+
+      // A fresh read sees the committed write.
+      final fresh = await db.select('SELECT SUM(amount) AS s FROM items').get();
+      expect(fresh.first['s'], 18199);
+    });
+
+    test('runs on reader pool without blocking behind an active write transaction', () async {
+      final writeStarted = Completer<void>();
+      final releaseWrite = Completer<void>();
+
+      final writeFuture = db.transaction((tx) async {
+        await tx.execute('UPDATE items SET amount = 5000 WHERE id = 1');
+        writeStarted.complete();
+        await releaseWrite.future;
+      });
+
+      await writeStarted.future;
+
+      // Must complete immediately while the write transaction is still open!
+      final total = await db
+          .query((r) async {
+            final items = await r.select('SELECT amount FROM items');
+            final rates = await r.select('SELECT rate FROM rates');
+            final sum = items.fold<int>(0, (acc, row) => acc + (row['amount'] as int));
+            return (sum: sum, rateCount: rates.length);
+          })
+          .get()
+          .timeout(const Duration(seconds: 2));
+
+      expect(total.sum, 8650);
+      expect(total.rateCount, 1);
+
+      releaseWrite.complete();
+      await writeFuture;
+    });
+
+    test('supports selectBytes() and concurrent Future.wait on the same Reader', () async {
+      final res = await db.query((r) async {
+        final results = await Future.wait([
+          r.select('SELECT id FROM items ORDER BY id'),
+          r.selectBytes('SELECT code, rate FROM rates'),
+          r.select('SELECT COUNT(*) AS c FROM items'),
+        ]);
+        final ids = results[0] as List<Map<String, Object?>>;
+        final bytes = results[1] as BytesResult;
+        final count = results[2] as List<Map<String, Object?>>;
+        return (ids.length, bytes.rowCount, count.first['c'] as int);
+      }).get();
+
+      expect(res, (2, 1, 2));
+    });
+
+    test('re-enters cleanly on nested db.query() and db.select().get() without pool deadlock', () async {
+      // Even with many nested levels (more than reader worker count), re-entry
+      // must reuse the active Reader and never deadlock.
+      Future<int> nested(int depth) => db.query((r) async {
+        if (depth == 0) {
+          final rows = await db.select('SELECT COUNT(*) AS c FROM items').get();
+          final bytes = await db.select('SELECT code FROM rates').bytes();
+          return (rows.first['c'] as int) + bytes.rowCount;
+        }
+        return nested(depth - 1);
+      }).get();
+
+      expect(await nested(8).timeout(const Duration(seconds: 2)), 3);
+    });
+
+    test('joins active write Transaction and sees uncommitted writes', () async {
+      final totalQuery = db.query((r) async {
+        final rows = await r.select('SELECT SUM(amount) AS s FROM items');
+        return rows.first['s'] as int;
+      });
+
+      final seenInsideTx = await db.transaction((tx) async {
+        await tx.execute("INSERT INTO items(id, name, amount) VALUES (3, 'New', 1000)");
+        return totalQuery.get();
+      });
+
+      expect(seenInsideTx, 9650);
+    });
+
+    test('throws StateError if Reader is used after query body completes', () async {
+      late Reader escaped;
+      await db.query((r) async {
+        escaped = r;
+        return r.select('SELECT 1');
+      }).get();
+
+      expect(() => escaped.select('SELECT 1'), throwsStateError);
+      expect(() => escaped.selectBytes('SELECT 1'), throwsStateError);
+    });
+  });
+
+  group('Database.query() reactive streams', () {
+    test('tracks multiple tables and columns automatically with column-level elision', () async {
+      var runs = 0;
+      final summary = db.query((r) async {
+        runs++;
+        final items = await r.select('SELECT id, amount FROM items ORDER BY id');
+        final rates = await r.select('SELECT code, rate FROM rates');
+        final sum = items.fold<int>(0, (acc, row) => acc + (row['amount'] as int));
+        final usd = rates.first['rate'] as double;
+        return (sum: sum, usd: usd);
+      });
+
+      final events = <({int sum, double usd})>[];
+      final init = Completer<void>();
+      final sub = summary.stream().listen((v) {
+        events.add(v);
+        if (!init.isCompleted) init.complete();
+      });
+      await init.future;
+      expect(events, [(sum: 8650, usd: 1.38)]);
+      expect(runs, 1);
+
+      // Unrelated table write -> 0 reruns.
+      await db.execute("INSERT INTO budgets(id, title, limit_cents) VALUES (1, 'Food', 50000)");
+      // Disjoint column write on watched table `items.note` -> 0 reruns (EXP-106)!
+      await db.execute("UPDATE items SET note = 'updated' WHERE id = 1");
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(runs, 1);
+      expect(events.length, 1);
+
+      // Update watched column `items.amount` -> re-emits.
+      final onItem = Completer<void>();
+      sub.onData((v) {
+        events.add(v);
+        if (!onItem.isCompleted) onItem.complete();
+      });
+      await db.execute('UPDATE items SET amount = 550 WHERE id = 1');
+      await onItem.future;
+      expect(events.last, (sum: 8750, usd: 1.38));
+
+      // Update second watched table `rates` -> re-emits.
+      final onRate = Completer<void>();
+      sub.onData((v) {
+        events.add(v);
+        if (!onRate.isCompleted) onRate.complete();
+      });
+      await db.execute("UPDATE rates SET rate = 1.42 WHERE code = 'USD'");
+      await onRate.future;
+      expect(events.last, (sum: 8750, usd: 1.42));
+
+      await sub.cancel();
+      expect((await db.diagnostics()).streamLength, 0);
+      expect((await db.diagnostics()).unknownDependencyFallbackCount, 0);
+    });
+
+    test('dynamically refreshes dependencies when conditional branches change', () async {
+      var runs = 0;
+      final conditionalBudgets = db.query((r) async {
+        runs++;
+        final budgets = await r.select('SELECT id, title FROM budgets');
+        if (budgets.isEmpty) {
+          return (budgetCount: 0, spent: 0);
+        }
+        final items = await r.select('SELECT SUM(amount) AS s FROM items');
+        return (
+          budgetCount: budgets.length,
+          spent: (items.first['s'] as int?) ?? 0,
+        );
+      });
+
+      final events = <({int budgetCount, int spent})>[];
+      final init = Completer<void>();
+      final sub = conditionalBudgets.stream().listen((v) {
+        events.add(v);
+        if (!init.isCompleted) init.complete();
+      });
+      await init.future;
+      expect(events, [(budgetCount: 0, spent: 0)]);
+      expect(runs, 1);
+
+      // While budgets is empty, items was never read -> writing to items causes 0 reruns!
+      await db.execute('UPDATE items SET amount = 500 WHERE id = 1');
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(runs, 1);
+
+      // Adding a budget flips the branch; items is now read and tracked!
+      final onBudget = Completer<void>();
+      sub.onData((v) {
+        events.add(v);
+        if (!onBudget.isCompleted) onBudget.complete();
+      });
+      await db.execute("INSERT INTO budgets(id, title, limit_cents) VALUES (1, 'Food', 50000)");
+      await onBudget.future;
+      expect(events.last, (budgetCount: 1, spent: 8700));
+
+      // Now writing to items DOES trigger a re-emission!
+      final onItem = Completer<void>();
+      sub.onData((v) {
+        events.add(v);
+        if (!onItem.isCompleted) onItem.complete();
+      });
+      await db.execute('UPDATE items SET amount = 600 WHERE id = 1');
+      await onItem.future;
+      expect(events.last, (budgetCount: 1, spent: 8800));
+
+      await sub.cancel();
+    });
+
+    test('deduplicates shared key subscriptions and handles nullable values + custom equals', () async {
+      var runs = 0;
+      Query<Map<String, int>?> buildQuery() => db.query(
+        (r) async {
+          runs++;
+          final rows = await r.select('SELECT id FROM budgets');
+          if (rows.isEmpty) return null;
+          return {'count': rows.length};
+        },
+        key: ('budgets_nullable', 'default'),
+        equals: (a, b) => a?['count'] == b?['count'],
+      );
+
+      final events1 = <Map<String, int>?>[];
+      final events2 = <Map<String, int>?>[];
+      final init1 = Completer<void>();
+      final init2 = Completer<void>();
+
+      final sub1 = buildQuery().stream().listen((v) {
+        events1.add(v);
+        if (!init1.isCompleted) init1.complete();
+      });
+      await init1.future;
+
+      // Second subscriber with the same key shares the entry & gets seeded with null!
+      final sub2 = buildQuery().stream().listen((v) {
+        events2.add(v);
+        if (!init2.isCompleted) init2.complete();
+      });
+      await init2.future;
+
+      expect(events1, [null]);
+      expect(events2, [null]);
+      expect(runs, 1);
+      expect((await db.diagnostics()).streamLength, 1);
+
+      final next1 = Completer<void>();
+      final next2 = Completer<void>();
+      sub1.onData((v) {
+        events1.add(v);
+        if (!next1.isCompleted) next1.complete();
+      });
+      sub2.onData((v) {
+        events2.add(v);
+        if (!next2.isCompleted) next2.complete();
+      });
+      await db.execute("INSERT INTO budgets(id, title, limit_cents) VALUES (1, 'Food', 50000)");
+      await Future.wait([next1.future, next2.future]);
+      expect(events1.last, {'count': 1});
+      expect(events2.last, {'count': 1});
+      expect(runs, 2);
+
+      // Update budget title (same count) -> equals suppresses duplicate emit!
+      await db.execute("UPDATE budgets SET title = 'Groceries' WHERE id = 1");
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(events1.length, 2);
+      expect(events2.length, 2);
+
+      await sub1.cancel();
+      expect((await db.diagnostics()).streamLength, 1);
+      await sub2.cancel();
+      expect((await db.diagnostics()).streamLength, 0);
+    });
+
+    test('tracks r.selectBytes() dependencies inside query().stream()', () async {
+      final q = db.query((r) async {
+        final b = await r.selectBytes('SELECT code, rate FROM rates');
+        final decoded = jsonDecode(utf8.decode(b.bytes)) as List;
+        return ((decoded.single as Map)['rate'] as num).toDouble();
+      });
+
+      final events = <double>[];
+      final init = Completer<void>();
+      final sub = q.stream().listen((v) {
+        events.add(v);
+        if (!init.isCompleted) init.complete();
+      });
+      await init.future;
+      expect(events.single, closeTo(1.38, 1e-9));
+
+      final updated = Completer<void>();
+      sub.onData((v) {
+        events.add(v);
+        if (!updated.isCompleted) updated.complete();
+      });
+      await db.execute("UPDATE rates SET rate = 1.45 WHERE code = 'USD'");
+      await updated.future;
+      expect(events.last, closeTo(1.45, 1e-9));
+
+      await sub.cancel();
+    });
+
+    test('stream started inside a write transaction stays isolated from Transaction.current', () async {
+      late Stream<int> stream;
+      await db.transaction((tx) async {
+        await tx.execute("INSERT INTO budgets(id, title, limit_cents) VALUES (1, 'Rent', 200000)");
+        // Creating the stream inside a transaction must not inherit Transaction.current.
+        stream = db.query((r) async {
+          final rows = await db.select('SELECT COUNT(*) AS c FROM budgets').get();
+          return rows.first['c'] as int;
+        }).stream();
+      });
+
+      final value = await stream.first.timeout(const Duration(seconds: 2));
+      expect(value, 1);
+    });
+
+    test('recovers and re-emits prior value after a transient re-query error', () async {
+      var shouldFail = false;
+      final q = db.query((r) async {
+        final rows = await r.select('SELECT COUNT(*) AS c FROM budgets');
+        if (shouldFail) throw StateError('transient access denied');
+        return rows.first['c'] as int;
+      });
+
+      final values = <int>[];
+      final errors = <Object>[];
+      final step1 = Completer<void>();
+      final sub = q.stream().listen(
+        (v) {
+          values.add(v);
+          if (!step1.isCompleted) step1.complete();
+        },
+        onError: errors.add,
+      );
+      await step1.future;
+      expect(values, [0]);
+
+      // Trigger transient error on re-query.
+      shouldFail = true;
+      final errSeen = Completer<void>();
+      sub.onError((Object e) {
+        errors.add(e);
+        if (!errSeen.isCompleted) errSeen.complete();
+      });
+      await db.execute("INSERT INTO budgets(id, title, limit_cents) VALUES (1, 'Temp', 100)");
+      await errSeen.future;
+      expect(errors.length, 1);
+
+      // Restore original state (count back to 0) and clear failure -> must re-emit 0!
+      shouldFail = false;
+      final recovered = Completer<void>();
+      sub.onData((v) {
+        values.add(v);
+        if (!recovered.isCompleted) recovered.complete();
+      });
+      await db.execute('DELETE FROM budgets WHERE id = 1');
+      await recovered.future;
+      expect(values, [0, 0]);
+
+      await sub.cancel();
+    });
+
+    test('Reader.current reflects active SnapshotReader and Transaction across nesting', () async {
+      expect(Reader.current, isNull);
+
+      await db.query((r) async {
+        expect(identical(Reader.current, r), isTrue);
+        expect(Transaction.current, isNull);
+
+        await db.transaction((tx) async {
+          expect(identical(Transaction.current, tx), isTrue);
+          expect(identical(Reader.current, tx), isTrue);
+        });
+
+        expect(identical(Reader.current, r), isTrue);
+        expect(Transaction.current, isNull);
+      }).get();
+
+      await db.transaction((tx) async {
+        expect(identical(Transaction.current, tx), isTrue);
+        expect(identical(Reader.current, tx), isTrue);
+      });
+
+      expect(Reader.current, isNull);
+    });
+
+    test('Query value equality works for SqlQuery, keyed SnapshotQuery, and static mapped queries', () async {
+      // SqlQuery: equal SQL + parameters (including Uint8List blobs) compare equal.
+      final s1 = db.select('SELECT * FROM items WHERE id = ?', [1]);
+      final s2 = db.select('SELECT * FROM items WHERE id = ?', [1]);
+      final s3 = db.select('SELECT * FROM items WHERE id = ?', [2]);
+      expect(s1, equals(s2));
+      expect(s1.hashCode, equals(s2.hashCode));
+      expect(s1, isNot(equals(s3)));
+
+      final b1 = db.select('SELECT ? AS b', [Uint8List.fromList([1, 2, 3])]);
+      final b2 = db.select('SELECT ? AS b', [Uint8List.fromList([1, 2, 3])]);
+      final b3 = db.select('SELECT ? AS b', [Uint8List.fromList([1, 2, 4])]);
+      expect(b1, equals(b2));
+      expect(b1.hashCode, equals(b2.hashCode));
+      expect(b1, isNot(equals(b3)));
+
+      // Mapped queries compare equal when source & transform tear-off match.
+      int countRows(List<Map<String, Object?>> rows) => rows.length;
+      final m1 = s1.map(countRows);
+      final m2 = s2.map(countRows);
+      final m3 = s3.map(countRows);
+      expect(m1, equals(m2));
+      expect(m1.hashCode, equals(m2.hashCode));
+      expect(m1, isNot(equals(m3)));
+
+      // SnapshotQuery: equal record keys & same generic type compare equal even with fresh closures.
+      final q1 = db.query<int>((r) async => 1, key: ('budgets', '2026-09'));
+      final q2 = db.query<int>((r) async => 1, key: ('budgets', '2026-09'));
+      final q3 = db.query<int>((r) async => 1, key: ('budgets', '2026-10'));
+      final qDiffType = db.query<num>((r) async => 1, key: ('budgets', '2026-09'));
+      final qUnkeyed1 = db.query<int>((r) async => 1);
+      final qUnkeyed2 = db.query<int>((r) async => 1);
+      expect(q1, equals(q2));
+      expect(q1.hashCode, equals(q2.hashCode));
+      expect(q1, isNot(equals(q3)));
+      expect(q1, isNot(equals(qDiffType)));
+      expect(qDiffType, isNot(equals(q1)));
+      expect(q1, isNot(equals(qUnkeyed1)));
+      expect(qUnkeyed1, isNot(equals(qUnkeyed2)));
+    });
+  });
+}

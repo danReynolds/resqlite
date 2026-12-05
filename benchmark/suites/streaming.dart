@@ -60,7 +60,7 @@ Future<String> runStreamingBenchmark() async {
     {
       // Warmup.
       for (var i = 0; i < defaultWarmup; i++) {
-        await resqliteDb.stream('SELECT * FROM items ORDER BY id').first;
+        await resqliteDb.select('SELECT * FROM items ORDER BY id').stream().first;
         await asyncDb
             .watch('SELECT * FROM items ORDER BY id', throttle: Duration.zero)
             .first;
@@ -69,7 +69,7 @@ Future<String> runStreamingBenchmark() async {
       final sqTiming = BenchmarkTiming('resqlite stream()');
       for (var i = 0; i < defaultIterations; i++) {
         final sw = Stopwatch()..start();
-        await resqliteDb.stream('SELECT * FROM items ORDER BY id').first;
+        await resqliteDb.select('SELECT * FROM items ORDER BY id').stream().first;
         sw.stop();
         sqTiming.wallUs.add(sw.elapsedMicroseconds);
         sqTiming.mainUs.add(sw.elapsedMicroseconds);
@@ -100,7 +100,7 @@ Future<String> runStreamingBenchmark() async {
       // resqlite
       final sqTiming = BenchmarkTiming('resqlite');
       {
-        final stream = resqliteDb.stream('SELECT COUNT(*) as cnt FROM items');
+        final stream = resqliteDb.select('SELECT COUNT(*) as cnt FROM items').stream();
         final initialC = Completer<void>();
         final sub = stream.listen((_) {
           if (!initialC.isCompleted) initialC.complete();
@@ -201,9 +201,9 @@ Future<String> runStreamingBenchmark() async {
       // resqlite
       final sqTiming = BenchmarkTiming('resqlite');
       {
-        final canaryStream = resqliteDb.stream(
+        final canaryStream = resqliteDb.select(
           'SELECT COUNT(*) as cnt FROM items',
-        );
+        ).stream();
         final canaryReady = Completer<void>();
         Completer<void>? waitCanary;
         final canarySub = canaryStream.listen((_) {
@@ -221,10 +221,10 @@ Future<String> runStreamingBenchmark() async {
         ];
         for (var s = 0; s < fanoutCount; s++) {
           final sub = resqliteDb
-              .stream(
+              .select(
                 'SELECT id, name, value, $s as sid FROM items '
                 'WHERE id <= 1000 ORDER BY id',
-              )
+              ).stream()
               .listen((_) {
                 unchangedEmissions[s]++;
                 if (!unchangedReady[s].isCompleted)
@@ -367,10 +367,10 @@ Future<String> runStreamingBenchmark() async {
 
           for (var s = 0; s < unchangedStreamCount; s++) {
             final sub = db
-                .stream(
+                .select(
                   'SELECT id, body, $s as sid FROM long_items '
                   'WHERE id < $rowCount ORDER BY id',
-                )
+                ).stream()
                 .listen((_) {
                   unchangedEmissions[s]++;
                   if (!unchangedReady[s].isCompleted)
@@ -382,9 +382,9 @@ Future<String> runStreamingBenchmark() async {
           // Registered after the unchanged streams. It changes on each insert
           // and serves as a practical barrier for the preceding hash-only
           // re-query wave.
-          final barrierStream = db.stream(
+          final barrierStream = db.select(
             'SELECT id, body FROM long_items ORDER BY id',
-          );
+          ).stream();
           final barrierReady = Completer<void>();
           Completer<void>? waitBarrier;
           barrierSub = barrierStream.listen((_) {
@@ -496,10 +496,10 @@ Future<String> runStreamingBenchmark() async {
 
           for (var s = 0; s < unchangedStreamCount; s++) {
             final sub = db
-                .stream(
+                .select(
                   'SELECT id, body, payload, $s as sid FROM long_payloads '
                   'WHERE id < $rowCount ORDER BY id',
-                )
+                ).stream()
                 .listen((_) {
                   unchangedEmissions[s]++;
                   if (!unchangedReady[s].isCompleted) {
@@ -512,9 +512,9 @@ Future<String> runStreamingBenchmark() async {
           // Registered after the unchanged streams. It changes on each insert
           // and acts as a practical drain barrier for the queued hash-only
           // re-query wave without decoding the large unchanged payloads.
-          final barrierStream = db.stream(
+          final barrierStream = db.select(
             'SELECT COUNT(*) AS cnt FROM long_payloads',
-          );
+          ).stream();
           final barrierReady = Completer<void>();
           Completer<void>? waitBarrier;
           barrierSub = barrierStream.listen((_) {
@@ -623,10 +623,10 @@ Future<String> runStreamingBenchmark() async {
 
           for (var s = 0; s < unchangedStreamCount; s++) {
             final sub = db
-                .stream(
+                .select(
                   'SELECT id, body, $s as sid FROM long_items32 '
                   'WHERE id < $rowCount ORDER BY id',
-                )
+                ).stream()
                 .listen((_) {
                   unchangedEmissions[s]++;
                   if (!unchangedReady[s].isCompleted)
@@ -635,9 +635,9 @@ Future<String> runStreamingBenchmark() async {
             unchangedSubs.add(sub);
           }
 
-          final barrierStream = db.stream(
+          final barrierStream = db.select(
             'SELECT id, body FROM long_items32 ORDER BY id',
-          );
+          ).stream();
           final barrierReady = Completer<void>();
           Completer<void>? waitBarrier;
           barrierSub = barrierStream.listen((_) {
@@ -719,9 +719,9 @@ Future<String> runStreamingBenchmark() async {
           reEmitCompleters.add(reEmitC);
           var emitCount = 0;
 
-          final stream = resqliteDb.stream(
+          final stream = resqliteDb.select(
             "SELECT COUNT(*) as cnt, '$s' as sid FROM items",
-          );
+          ).stream();
           subs.add(
             stream.listen((_) {
               emitCount++;
@@ -808,7 +808,7 @@ Future<String> runStreamingBenchmark() async {
       // Warmup.
       for (var i = 0; i < defaultWarmup; i++) {
         final sub = resqliteDb
-            .stream('SELECT COUNT(*) as cnt FROM items')
+            .select('SELECT COUNT(*) as cnt FROM items').stream()
             .listen((_) {});
         await Future.delayed(const Duration(milliseconds: 10));
         await sub.cancel();
@@ -818,7 +818,7 @@ Future<String> runStreamingBenchmark() async {
       {
         final sw = Stopwatch()..start();
         for (var i = 0; i < cycles; i++) {
-          await resqliteDb.stream('SELECT COUNT(*) as cnt FROM items').first;
+          await resqliteDb.select('SELECT COUNT(*) as cnt FROM items').stream().first;
         }
         sw.stop();
         sqTiming.wallUs.add(sw.elapsedMicroseconds);
@@ -945,9 +945,9 @@ Future<String> runStreamingBenchmark() async {
           for (var i = 0; i < 500; i++) ['seed_$i', i],
         ]);
 
-        final stream = db.stream(
+        final stream = db.select(
           'SELECT id, name, value FROM items ORDER BY id',
-        );
+        ).stream();
         Completer<void>? waitNext;
         final initial = Completer<void>();
         final sub = stream.listen((_) {
@@ -1026,14 +1026,14 @@ Future<String> runStreamingBenchmark() async {
 
         // Warmup.
         for (var i = 0; i < 10; i++) {
-          await db.stream('SELECT COUNT(*) as cnt FROM items').first;
+          await db.select('SELECT COUNT(*) as cnt FROM items').stream().first;
         }
 
         final timing = BenchmarkTiming('resqlite');
         for (var iter = 0; iter < defaultIterations; iter++) {
           final sw = Stopwatch()..start();
           for (var i = 0; i < cycles; i++) {
-            await db.stream('SELECT COUNT(*) as cnt FROM items').first;
+            await db.select('SELECT COUNT(*) as cnt FROM items').stream().first;
           }
           sw.stop();
           timing.wallUs.add(sw.elapsedMicroseconds);

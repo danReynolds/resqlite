@@ -113,6 +113,12 @@ int resqlite_tx_begin_immediate(resqlite_db* db);
 int resqlite_tx_commit(resqlite_db* db);
 int resqlite_tx_rollback(resqlite_db* db);
 
+// Reader-side read-only snapshot transaction fast path.
+// Uses pre-prepared `BEGIN DEFERRED` and `ROLLBACK` statements on a dedicated
+// reader connection (no mutex; caller guarantees exclusive worker ownership).
+int resqlite_reader_tx_begin(resqlite_db* db, int reader_id);
+int resqlite_reader_tx_rollback(resqlite_db* db, int reader_id);
+
 // Execute a write statement. Returns result info.
 // Supports both parameterized (param_count > 0) and unparameterized
 // (param_count == 0) writes. For unparameterized calls, automatically

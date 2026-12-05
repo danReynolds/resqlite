@@ -378,13 +378,13 @@ Future<void> _sample(resqlite.Database db, _Lane lane, [String? sql]) async {
     } else if (lane.bytes) {
       _check(
         lane,
-        (await db.selectBytes(sql, lane.selectParams)).rowCount,
+        (await db.select(sql, lane.selectParams).bytes()).rowCount,
         lane.expectRows,
       );
     } else {
       _check(
         lane,
-        (await db.select(sql, lane.selectParams)).length,
+        (await db.select(sql, lane.selectParams).get()).length,
         lane.expectRows,
       );
     }
@@ -397,7 +397,7 @@ Future<void> _once(resqlite.Database db, _Lane lane) async {
   if (lane.concurrency > 1) {
     final results = await Future.wait([
       for (var i = 0; i < lane.concurrency; i++)
-        db.select(lane.selectSql, lane.selectParams),
+        db.select(lane.selectSql, lane.selectParams).get(),
     ]);
     for (final result in results) {
       _check(lane, result.length, lane.expectRows);
@@ -407,7 +407,7 @@ Future<void> _once(resqlite.Database db, _Lane lane) async {
 
   _check(
     lane,
-    (await db.select(lane.selectSql, lane.selectParams)).length,
+    (await db.select(lane.selectSql, lane.selectParams).get()).length,
     lane.expectRows,
   );
 
@@ -415,7 +415,7 @@ Future<void> _once(resqlite.Database db, _Lane lane) async {
   if (altSql != null) {
     _check(
       lane,
-      (await db.select(altSql, lane.altParams)).length,
+      (await db.select(altSql, lane.altParams).get()).length,
       lane.altExpectRows!,
     );
   }

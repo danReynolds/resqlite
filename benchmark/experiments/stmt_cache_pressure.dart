@@ -252,7 +252,7 @@ Future<void> _sample(
 }
 
 Future<void> _read(resqlite.Database db, String sql) async {
-  final rows = await db.select(sql, _params);
+  final rows = await db.select(sql, _params).get();
   if (rows.length != 1) {
     throw StateError('expected 1 row from "$sql", got ${rows.length}');
   }

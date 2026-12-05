@@ -1,3 +1,59 @@
+## 1.0.0
+
+Unified `Query<T>` API for reusable, composable single-statement and
+multi-statement read snapshots, with reactive streaming over arbitrary
+multi-query read blocks on the reader pool.
+
+### Breaking
+
+- **`Database.select(sql, [params])`** now returns a cold, reusable `SqlQuery`
+  (implementing `Query<List<Map<String, Object?>>>`) instead of a `Future`.
+  - `await db.select(sql, params)` → `await db.select(sql, params).get()`
+  - `db.stream(sql, params)` → `db.select(sql, params).stream()`
+  - `await db.selectBytes(sql, params)` → `await db.select(sql, params).bytes()`
+- Removed top-level `Database.stream` and `Database.selectBytes` in favor of
+  `.stream()` and `.bytes()` on `SqlQuery`.
+- `Transaction` now implements `Reader` (calling `selectBytes` inside a write
+  transaction throws `StateError`).
+
+### New
+
+- **`Database.query<T>((Reader r) async { ... }, {key, equals})`** — builds a
+  reusable multi-statement read-snapshot `Query<T>` that executes inside an
+  isolated WAL read transaction (`BEGIN DEFERRED` … `ROLLBACK`) on a leased
+  worker from `ReaderPool`, never taking the write lock.
+  - `.get()` runs a consistent point-in-time snapshot without blocking behind
+    in-flight writes (up to **59× faster** than read-only `db.transaction`
+    during concurrent writes, and **~2× faster** across parallel multi-query
+    snapshots).
+  - `.stream()` automatically tracks table and column dependencies across every
+    `r.select`, `r.selectBytes`, `db.select(...).get()`, and nested
+    `db.query(...).get()` executed inside the block — with dynamic branch
+    dependency refresh, column-level elision, optional `key:` subscription
+    deduplication, and optional `equals:` duplicate suppression.
+- **`Query<T>.map(transform, {equals})`** — derives a transformed reusable
+  query while preserving C-side hash elision on `SqlQuery.stream()`.
+- **`Query` value equality (`==` / `hashCode`)** — `SqlQuery`, keyed
+  `SnapshotQuery`, and static-tear-off mapped queries compare by value so
+  Flutter widgets can construct queries safely without tearing down streams on
+  rebuild.
+- **`Reader` interface & `Reader.current`** — shared read-only interface
+  implemented by both `SnapshotReader` and `Transaction`, with ambient zone
+  routing so helper functions work uniformly in both `db.query` and
+  `db.transaction`.
+
+### Performance
+
+- Pre-prepared `BEGIN DEFERRED` and `ROLLBACK` statements on every native
+  reader connection (`native/resqlite.c`), with `beginReadTx` piggybacked onto
+  the first read request to save a cross-isolate round trip.
+- New `SelectRowsWithDeps` / `SelectBytesWithDeps` worker requests capture
+  authorizer dependencies for `db.query(...).stream()` without computing a
+  throwaway C row hash.
+- Non-`async` warm fast paths on `Database` keep single-statement `select().get()`,
+  `select().bytes()`, and `select().stream()` at parity or faster than 0.7.0
+  (zero regressions across the benchmark suite).
+
 ## 0.7.0
 
 Performance and correctness release with one small breaking change to

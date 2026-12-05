@@ -14,6 +14,7 @@ import '../exceptions.dart';
 import '../profile_counters.dart';
 import '../profile_mode.dart';
 import '../query_decoder.dart' show RowSizeMemory, initialResultRows;
+import '../reader.dart' show BytesResult;
 import '../blob_transfer.dart' show blobTransfer;
 import '../tracelite_profile.dart';
 import 'read_worker.dart';
@@ -215,8 +216,8 @@ final class ReaderPool {
   }
 
   /// Execute a query returning JSON-encoded bytes plus the serialized row
-  /// count (`(bytes, rowCount)`).
-  Future<({Uint8List bytes, int rowCount})> selectBytes(
+  /// count ([BytesResult]).
+  Future<BytesResult> selectBytes(
     String sql, [
     List<Object?> parameters = const [],
     int? traceCorrelationId,
@@ -231,7 +232,8 @@ final class ReaderPool {
       // Rotates rather than sticks; see [_preferred].
       false,
     );
-    return result as ({Uint8List bytes, int rowCount});
+    final typed = result as ({Uint8List bytes, int rowCount});
+    return BytesResult(typed.bytes, typed.rowCount);
   }
 
   /// Execute a re-query with worker-side hash comparison.
@@ -260,6 +262,38 @@ final class ReaderPool {
     final rows = typed.$1;
     if (rows != null) blobTransfer.materializeCells(rows);
     return typed;
+  }
+
+  /// Check out an idle worker slot for a read-only snapshot transaction.
+  ///
+  /// The slot remains exclusively leased until [ReaderLease.release] is called.
+  /// `BEGIN DEFERRED` is piggybacked onto the first read request on the lease
+  /// to save an isolate round-trip; `ROLLBACK` runs on release only if at least
+  /// one query ran.
+  Future<ReaderLease> acquireLease() async {
+    if (_closed) {
+      throw ResqliteConnectionException('Reader pool is closed.');
+    }
+
+    final count = _workers.length;
+    while (true) {
+      for (var attempt = 0; attempt < count; attempt++) {
+        final index = (_preferred + attempt) % count;
+        final slot = _workers[index];
+        if (slot.isAvailable) {
+          _preferred = index;
+          slot._leased = true;
+          return ReaderLease._(this, slot);
+        }
+      }
+
+      final waiter = Completer<void>.sync();
+      _dispatchWaiters.add(waiter);
+      await waiter.future;
+      if (_closed) {
+        throw ResqliteConnectionException('Reader pool is closed.');
+      }
+    }
   }
 
   /// [memory] is this SQL's result-size entry, read by the caller so the small
@@ -419,8 +453,14 @@ class _WorkerSlot {
   /// not send another request to this worker.
   Completer<Object?>? _pendingCompleter;
 
-  /// A worker is available if it has a command port and no in-flight request.
-  bool get isAvailable => _sendPort != null && _pendingCompleter == null;
+  /// Whether this slot is currently checked out by a [ReaderLease] for a
+  /// multi-statement read snapshot.
+  bool _leased = false;
+
+  /// A worker is available if it has a command port, no in-flight request,
+  /// and is not leased to a read snapshot.
+  bool get isAvailable =>
+      _sendPort != null && _pendingCompleter == null && !_leased;
 
   Future<void> spawn(int dbHandleAddr) async {
     if (_closed) return;
@@ -462,6 +502,7 @@ class _WorkerSlot {
         if (_pendingCompleter case Completer completer) {
           _pendingCompleter = null;
           _sendPort = null;
+          _leased = false;
           completer.completeError(
             StateError('Worker isolate crashed during query execution'),
           );
@@ -510,7 +551,9 @@ class _WorkerSlot {
         // Notify the pool that this worker is available again. This should be done *before* returning
         // the result, so that a worker is already available *before* the caller that the result will be returned
         // to can attempt to request more work.
-        _notifyPool();
+        if (!_leased) {
+          _notifyPool();
+        }
 
         if (error == null) {
           pending.complete(result);
@@ -564,7 +607,149 @@ class _WorkerSlot {
     }
     _sendPort?.send(null);
     _sendPort = null;
+    _leased = false;
     _workerPort?.close();
     _workerPort = null;
+  }
+}
+
+/// An exclusive checkout of a single reader worker for a consistent read-only
+/// snapshot (`BEGIN DEFERRED` … `ROLLBACK`).
+final class ReaderLease {
+  ReaderLease._(this._pool, this._slot);
+
+  final ReaderPool _pool;
+  final _WorkerSlot _slot;
+  bool _txStarted = false;
+  bool _released = false;
+  Future<void>? _serial;
+
+  Future<T> _serialized<T>(Future<T> Function() action) {
+    final prev = _serial;
+    if (prev == null) {
+      final done = Completer<void>.sync();
+      _serial = done.future;
+      return _runStep(action, done);
+    }
+    final done = Completer<void>.sync();
+    _serial = done.future;
+    return prev.then((_) => _runStep(action, done));
+  }
+
+  Future<T> _runStep<T>(
+    Future<T> Function() action,
+    Completer<void> done,
+  ) async {
+    try {
+      return await action();
+    } finally {
+      if (identical(_serial, done.future)) {
+        _serial = null;
+      }
+      done.complete();
+    }
+  }
+
+  Future<Object?> _send(ReadRequest request, RowSizeMemory? memory) {
+    if (_released || _pool._closed) {
+      throw ResqliteConnectionException('Reader lease is closed.');
+    }
+    request.rowHint = memory?.hint ?? 0;
+    request.initialRowHint = memory?.initialRows ?? 0;
+    if (!_txStarted) {
+      request.beginReadTx = true;
+      _txStarted = true;
+    }
+    return _slot.request(request);
+  }
+
+  Future<List<Map<String, Object?>>> select(
+    String sql, [
+    List<Object?> parameters = const [],
+    int? traceCorrelationId,
+  ]) => _serialized(() async {
+    final memory = _pool._rowHints[sql];
+    final result = await _send(
+      SelectRequest(sql, parameters, traceCorrelationId: traceCorrelationId),
+      memory,
+    );
+    final rows = result as List<Map<String, Object?>>;
+    _pool._record(sql, memory, rows.length);
+    blobTransfer.materializeCells(rows);
+    return rows;
+  });
+
+  Future<(List<Map<String, Object?>>, TableDependencies)> selectWithDeps(
+    String sql, [
+    List<Object?> parameters = const [],
+    int? traceCorrelationId,
+  ]) => _serialized(() async {
+    final memory = _pool._rowHints[sql];
+    final result = await _send(
+      SelectRowsWithDepsRequest(
+        sql,
+        parameters,
+        traceCorrelationId: traceCorrelationId,
+      ),
+      memory,
+    );
+    final typed = result as (List<Map<String, Object?>>, TableDependencies);
+    _pool._record(sql, memory, typed.$1.length);
+    blobTransfer.materializeCells(typed.$1);
+    return typed;
+  });
+
+  Future<({Uint8List bytes, int rowCount})> selectBytes(
+    String sql, [
+    List<Object?> parameters = const [],
+    int? traceCorrelationId,
+  ]) => _serialized(() async {
+    final result = await _send(
+      SelectBytesRequest(
+        sql,
+        parameters,
+        traceCorrelationId: traceCorrelationId,
+      ),
+      null,
+    );
+    return result as ({Uint8List bytes, int rowCount});
+  });
+
+  Future<(({Uint8List bytes, int rowCount}), TableDependencies)>
+  selectBytesWithDeps(
+    String sql, [
+    List<Object?> parameters = const [],
+    int? traceCorrelationId,
+  ]) => _serialized(() async {
+    final result = await _send(
+      SelectBytesWithDepsRequest(
+        sql,
+        parameters,
+        traceCorrelationId: traceCorrelationId,
+      ),
+      null,
+    );
+    return result as (({Uint8List bytes, int rowCount}), TableDependencies);
+  });
+
+  Future<void> release() async {
+    if (_released) return;
+    _released = true;
+    try {
+      final pending = _serial;
+      if (pending != null) {
+        await pending;
+      }
+      if (_txStarted && !_pool._closed && _slot._sendPort != null) {
+        try {
+          await _slot.request(EndReadTransactionRequest());
+        } catch (_) {
+          // Best-effort rollback if the database closed or worker crashed.
+        }
+      }
+    } finally {
+      _slot._leased = false;
+      _pool._notifyAvailable();
+    }
   }
 }

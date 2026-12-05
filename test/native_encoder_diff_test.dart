@@ -449,7 +449,7 @@ void main() {
       );
 
       const sql = 'SELECT id, i, d, s, b FROM t ORDER BY id';
-      final bytesResult = await db.selectBytes(sql);
+      final bytesResult = await db.select(sql).bytes();
       // A malformed escape would make this decode throw.
       final decoded = jsonDecode(utf8.decode(bytesResult.bytes)) as List;
 
@@ -541,7 +541,7 @@ void main() {
       ]);
 
       final actual = utf8.decode(
-        (await db.selectBytes('SELECT s FROM strings ORDER BY id')).bytes,
+        (await db.select('SELECT s FROM strings ORDER BY id').bytes()).bytes,
       );
       final expected = jsonEncode([
         for (final value in values) {'s': value},

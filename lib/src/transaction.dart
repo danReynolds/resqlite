@@ -29,7 +29,7 @@ import 'package:resqlite/src/writer/writer.dart';
 ///   print(rows.first['c']); // includes Ada (and Bob if inner didn't throw)
 /// });
 /// ```
-final class Transaction {
+final class Transaction implements Reader {
   final Writer _writer;
   final int? _traceCorrelationId;
 
@@ -100,6 +100,7 @@ final class Transaction {
   ///
   /// Throws [StateError] if called after the enclosing transaction body
   /// has returned.
+  @override
   Future<List<Map<String, Object?>>> select(
     String sql, [
     List<Object?> parameters = const [],
@@ -125,6 +126,19 @@ final class Transaction {
     );
     ProfileCounters.recordWriterSqlite(response.writerSqliteUs);
     return response.rows;
+  }
+
+  /// Not supported inside a write [Transaction] — use [select] instead, which
+  /// sees uncommitted writes.
+  @override
+  Future<BytesResult> selectBytes(
+    String sql, [
+    List<Object?> parameters = const [],
+  ]) {
+    throw StateError(
+      'selectBytes() cannot be used inside a transaction. '
+      'Use select() instead, which sees uncommitted writes.',
+    );
   }
 
   /// Executes one SQL statement across many parameter sets within this

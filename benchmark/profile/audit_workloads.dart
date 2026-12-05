@@ -141,10 +141,10 @@ Future<AuditScenarioResult> runA11cScenario(
     final partEnd = partStart + partWidth;
     subscriptions.add(
       db
-          .stream(
+          .select(
             'SELECT id, a, b FROM wide WHERE id >= ? AND id < ? ORDER BY id',
             [partStart, partEnd],
-          )
+          ).stream()
           .listen((_) {
             if (!initial.isCompleted) {
               initial.complete();
@@ -244,9 +244,9 @@ Future<AuditScenarioResult> runKeyedPkScenario() async {
       initials.add(initial);
       subscriptions.add(
         db
-            .stream('SELECT id, body, updated_at FROM items WHERE id = ?', [
+            .select('SELECT id, body, updated_at FROM items WHERE id = ?', [
               watchedIds[i],
-            ])
+            ]).stream()
             .listen((_) {
               if (!initial.isCompleted) {
                 initial.complete();
@@ -381,7 +381,7 @@ Future<AuditScenarioResult> _readerBurst(Database db) async {
   final sw = Stopwatch()..start();
   await Future.wait([
     for (var i = 0; i < directReadConcurrency; i++)
-      db.select('SELECT v FROM items WHERE v >= ? AND v < ?', [0, 1000]),
+      db.select('SELECT v FROM items WHERE v >= ? AND v < ?', [0, 1000]).get(),
   ]);
   sw.stop();
   final counters = ProfileCounters.snapshot();

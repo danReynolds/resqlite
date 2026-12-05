@@ -663,7 +663,7 @@ Future<void> _partE2e(
   Future<double> pool() async {
     final sw = Stopwatch()..start();
     for (var i = 0; i < iterations; i++) {
-      _sink ^= (await db.select(_sql, <Object?>[1])).length;
+      _sink ^= (await db.select(_sql, <Object?>[1]).get()).length;
     }
     sw.stop();
     return sw.elapsedTicks * 1e6 / Stopwatch().frequency / iterations;

@@ -97,11 +97,11 @@ void main() {
       );
 
       final probe = _StreamProbe(
-        db.stream(
+        db.select(
           'SELECT posts.id, users.name, posts.title '
           'FROM posts JOIN users ON users.id = posts.user_id '
           'ORDER BY posts.id',
-        ),
+        ).stream(),
       );
 
       final initial = await probe.event(1);
@@ -135,11 +135,11 @@ void main() {
       await db.execute('INSERT INTO refs(item_id) VALUES (?)', [1]);
 
       final probe = _StreamProbe(
-        db.stream(
+        db.select(
           'SELECT name FROM items '
           'WHERE id IN (SELECT item_id FROM refs) '
           'ORDER BY id',
-        ),
+        ).stream(),
       );
 
       final initial = await probe.event(1);
@@ -170,7 +170,7 @@ void main() {
       );
 
       final probe = _StreamProbe(
-        db.stream('SELECT id, name FROM active_items ORDER BY id'),
+        db.select('SELECT id, name FROM active_items ORDER BY id').stream(),
       );
 
       final initial = await probe.event(1);
@@ -197,12 +197,12 @@ void main() {
       );
 
       final probe = _StreamProbe(
-        db.stream(
+        db.select(
           'WITH active_items AS ('
           '  SELECT id, name FROM items WHERE active = 1'
           ') '
           'SELECT id, name FROM active_items ORDER BY id',
-        ),
+        ).stream(),
       );
 
       final initial = await probe.event(1);
@@ -232,10 +232,10 @@ void main() {
       );
 
       final probe = _StreamProbe(
-        db.stream(
+        db.select(
           'SELECT posts.id, users.name, posts.title '
           'FROM posts JOIN users ON users.id = posts.user_id',
-        ),
+        ).stream(),
       );
 
       await probe.event(1);
