@@ -33,4 +33,4 @@ Batch blobs deliberately do **not** wrap. Measured on a blob-heavy `executeBatch
 
 ## Dirty tracking rides along
 
-The writer connection installs SQLite's preupdate hook, so every insert, update, and delete records its table into a deduplicated set that returns *with the write response*. There is no separate notification channel and no polling — stream invalidation is a field on a reply the caller was already waiting for. Inside a transaction the set accumulates and returns at commit; a rollback discards it without waking anything ([[test:test/transaction_test.dart#stream does not fire after rolled-back transaction@15oy]]).
+The writer connection installs SQLite's preupdate hook, so every insert, update, and delete records its table into a deduplicated set that returns *with the write response*. There is no separate notification channel and no polling — stream invalidation is a field on a reply the caller was already waiting for. Inside a transaction the set accumulates and returns at commit; a rollback discards it without waking anything ([[test:test/transaction_test.dart#stream does not fire after rolled-back transaction@178e]]).

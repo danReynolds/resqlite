@@ -87,10 +87,9 @@ void main() {
   });
 
   group('the committed corpus', () {
-    final entries = Directory('experiments/signals/entries')
-        .listSync()
-        .whereType<File>()
-        .where((f) => f.path.endsWith('.json'));
+    final entries = Directory(
+      'experiments/signals/entries',
+    ).listSync().whereType<File>().where((f) => f.path.endsWith('.json'));
 
     test('every entry validates against the closed vocabulary', () {
       final failures = <String>[];

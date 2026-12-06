@@ -82,7 +82,7 @@ Future<void> main() async {
     await db.execute('INSERT INTO b(id, payload) VALUES (1, ?)', [
       blobOf(200 * 1024, 7),
     ]);
-  }, () => db.select(q));
+  }, () => db.select(q).get());
 
   await shape(
     '1×400KB text (control: sacrifices both lanes)',
@@ -91,7 +91,7 @@ Future<void> main() async {
         'x' * (400 * 1024),
       ]);
     },
-    () => db.select('SELECT id, body FROM b ORDER BY id'),
+    () => db.select('SELECT id, body FROM b ORDER BY id').get(),
   );
 
   await shape('20×512B blobs (control: small)', () async {
@@ -101,19 +101,19 @@ Future<void> main() async {
         blobOf(512, n),
       ]);
     }
-  }, () => db.select(q));
+  }, () => db.select(q).get());
 
   await shape('1×512KB blob', () async {
     await db.execute('INSERT INTO b(id, payload) VALUES (1, ?)', [
       blobOf(512 * 1024, 7),
     ]);
-  }, () => db.select(q));
+  }, () => db.select(q).get());
 
   await shape('1×1MB blob', () async {
     await db.execute('INSERT INTO b(id, payload) VALUES (1, ?)', [
       blobOf(1024 * 1024, 7),
     ]);
-  }, () => db.select(q));
+  }, () => db.select(q).get());
 
   await shape('4×300KB blobs', () async {
     for (var n = 0; n < 4; n++) {
@@ -122,7 +122,7 @@ Future<void> main() async {
         blobOf(300 * 1024, n),
       ]);
     }
-  }, () => db.select(q));
+  }, () => db.select(q).get());
 
   await shape('tx.select 1×512KB blob', () async {
     await db.execute('INSERT INTO b(id, payload) VALUES (1, ?)', [

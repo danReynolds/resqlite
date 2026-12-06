@@ -1,0 +1,7 @@
+{
+  "file": "295-query-stream-unchanged-deps-skip.md",
+  "title": "Skip SnapshotReader dep merging and _tableIndex churn on unchanged db.query().stream() reruns",
+  "impact": "Passing _QueryStreamEntry's previous List<TableDependencies> sequence into SnapshotReader enables O(1) pointer-identity matching on warm db.query().stream() reruns (skipping _dependencies map allocation, column-set unions, and _tableIndex rebuilds), backed by a structural equality fallback in StreamEngine._updateDependencies across worker switches: -4.1% (7/7 wins) on 8-table multi-query streams, -2.0% (5/7 wins) on 32-stream fan-out, and -0.1% (zero miss tax) on dynamic-branching queries.",
+  "status": "accepted",
+  "link": ""
+}

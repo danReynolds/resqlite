@@ -5,7 +5,7 @@ kicker: native layer
 zone: native
 diagram: native
 directions: [sqlite-version-and-build-config]
-extraClaims: [229.1, 250.1, 110.1, 183.1, 016.1, 044.1]
+extraClaims: [229.1, 250.1, 110.1, 183.1, 016.1, 044.1, 299.1]
 feeds: []
 section: architecture
 ---
@@ -14,7 +14,7 @@ Underneath every isolate sits `native/resqlite.c` and a vendored SQLite — spec
 
 ## What C owns
 
-The connection pool holds one write connection and N read connections, each with its own statement cache. Connections open with `NOMUTEX`: rather than SQLite locking around every individual API call, resqlite takes one lock around a whole query. On a large result that replaces tens of thousands of lock/unlock pairs with one acquire and one release.
+The connection pool holds one write connection and N read connections, each with its own statement cache. Connections open with `NOMUTEX`: rather than SQLite locking around every individual API call, resqlite takes one lock around a whole query. On a large result that replaces tens of thousands of lock/unlock pairs with one acquire and one release. Each cached statement slot (`resqlite_cached_stmt`) dynamically sizes its `read_tables` and `dep_columns` arrays to the exact dependency counts captured at prepare time — shrinking per-slot metadata ~15× (1,632 B → ~104 B), cutting peak RSS by −1.58 MB (−5.6%) across warmed connections, and speeding up 16–128 rotating statement workloads by −3.3% to −5.4% [[299.1]].
 
 Row decoding is batched across the FFI boundary. `resqlite_step_row` advances the statement and fills a pre-allocated cell buffer with every column's type and value in one call, so Dart reads a typed buffer instead of making an FFI call per column. Integers and doubles come back as direct native reads; text still becomes Dart strings, which is unavoidable for a map-shaped API — and is precisely the cost `selectBytes` exists to skip by encoding JSON in C and never building Dart objects at all.
 
@@ -30,7 +30,7 @@ Version policy is evidence-driven rather than temperamental: track sqlite3mc poi
 
 The JSON encoders are the one area where resqlite spends real instruction-level effort, because `selectBytes` makes them the whole cost of a read.
 
-Base64 encoding for blobs went through scalar unrolling, then a 12-bit pair lookup table, then a NEON `vqtbl4q_u8` kernel gated on `__aarch64__` with the scalar LUT retained as fallback — roughly 2× on payload-throughput lanes [[229.1]], which is what holds the large-payload read at [[bench:Select → JSON Bytes / Large payload (~650KB) / resqlite selectBytes() ~ 0.24 +-20%]] ms. One implementation detail is preserved as a rule: the SIMD kernel stays `noinline`, because inlining it degraded code generation on the small-input scalar path that most cells actually take.
+Base64 encoding for blobs went through scalar unrolling, then a 12-bit pair lookup table, then a NEON `vqtbl4q_u8` kernel gated on `__aarch64__` with the scalar LUT retained as fallback — roughly 2× on payload-throughput lanes [[229.1]], which is what holds the large-payload read at [[bench:Select → JSON Bytes / Large payload (~650KB) / resqlite selectBytes() ~ 0.29 +-20%]] ms. One implementation detail is preserved as a rule: the SIMD kernel stays `noinline`, because inlining it degraded code generation on the small-input scalar path that most cells actually take.
 
 Integer encoding is the counter-example, and the reason is structural rather than algorithmic. A byte-identical NEON i64-to-decimal kernel never beat the scalar two-digit itoa, because it pays an out-of-line call plus vector setup for a single integer with no cross-cell batching to amortize it — unlike base64, which amortizes across a whole blob. Per-cell integer SIMD is closed until some future architecture batches many integer cells into one call.
 

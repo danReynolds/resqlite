@@ -1,0 +1,7 @@
+{
+  "file": "292-main-isolate-row-schema-cache.md",
+  "title": "Mirror RowSchema by schemaId on the main isolate",
+  "impact": "Assigning a monotonic per-worker schemaId to CachedSchema, sending compact WireResultSet envelopes without columnNames on warm hits, and mirroring Map<int, RowSchema> on _WorkerSlot eliminates SendPort RowSchema/HashMap deep-copies on every warm read and persists exp 288's literal self-interning across queries. Across two independent 7-pair AOT sweeps: -12.9% / -8.7% on 15-col 1-row reads (reducing 15 literal row-0 lookups from +0.72 us to +0.01 us), -5.4% / -2.6% (14/14 wins) on 15-col 10-row reads, -12.4% / -2.3% on 4-select db.query(), with 1-col, 5k-row, and sacrifice guards faster or neutral.",
+  "status": "accepted",
+  "link": ""
+}

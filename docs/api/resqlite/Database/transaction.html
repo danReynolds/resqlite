@@ -54,8 +54,8 @@
 
     <section class="multi-line-signature">
       
-<span class="returntype"><a href="https://api.flutter.dev/flutter/dart-core/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter">T</span>&gt;</span></span>
-<span class="name ">transaction</span>&lt;<wbr><span class="type-parameter">T</span>&gt;(<wbr><ol class="parameter-list single-line"> <li><span class="parameter" id="transaction-param-body"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter">T</span>&gt;</span></span> <span class="parameter-name">body</span>(<ol class="parameter-list single-line"> <li><span class="parameter" id="param-tx"><span class="type-annotation"><a href="../../resqlite/Transaction-class.html">Transaction</a></span> <span class="parameter-name">tx</span></span></li>
+<span class="returntype"><a href="https://api.dart.dev/stable/3.14.1/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter">T</span>&gt;</span></span>
+<span class="name ">transaction</span>&lt;<wbr><span class="type-parameter">T</span>&gt;(<wbr><ol class="parameter-list single-line"> <li><span class="parameter" id="transaction-param-body"><span class="type-annotation"><a href="https://api.dart.dev/stable/3.14.1/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter">T</span>&gt;</span></span> <span class="parameter-name">body</span>(<ol class="parameter-list single-line"> <li><span class="parameter" id="param-tx"><span class="type-annotation"><a href="../../resqlite/Transaction-class.html">Transaction</a></span> <span class="parameter-name">tx</span></span></li>
 </ol>)</span></li>
 </ol>)
 
@@ -87,15 +87,33 @@ Rolled-back transactions do not trigger stream re-queries.</p>
 <section class="summary source-code" id="source">
   <h2><span>Implementation</span></h2>
   <pre class="language-dart"><code class="language-dart">Future&lt;T&gt; transaction&lt;T&gt;(Future&lt;T&gt; Function(Transaction tx) body) async {
-  final transaction = Transaction.current;
+  final transaction = _activeTransaction;
   if (transaction != null) {
     return transaction.transaction(body);
   }
 
   _ensureOpen();
 
-  final writer = await _writer;
-  return writer.locked(() =&gt; writer.transaction(body));
+  final runtime = _resolvedRuntime ?? await _runtime;
+  final writer = runtime.writer;
+  final int? correlationId = kProfileMode &amp;&amp; kTraceliteProfileMode
+      ? TraceliteProfile.nextCorrelationId()
+      : null;
+  Future&lt;T&gt; run() =&gt; writer.locked(
+    () =&gt; writer.transaction(
+      body,
+      isNested: false,
+      traceCorrelationId: correlationId,
+    ),
+  );
+  if (correlationId == null) {
+    return run();
+  }
+  return TraceliteProfile.traceAsync(
+    TraceliteResqliteSpans.databaseTransaction,
+    run,
+    correlationId: correlationId,
+  );
 }</code></pre>
 </section>
 
@@ -124,7 +142,7 @@ Rolled-back transactions do not trigger stream re-queries.</p>
 <footer>
   <span class="no-break">
     resqlite
-      0.1.0
+      1.0.0
   </span>
   
 </footer>

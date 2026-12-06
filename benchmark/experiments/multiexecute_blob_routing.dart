@@ -58,7 +58,7 @@ Future<void> main(List<String> args) async {
 
   try {
     db = await Database.open('${tempDir.path}/routing.db');
-    final journalRows = await db.select('PRAGMA journal_mode');
+    final journalRows = await db.select('PRAGMA journal_mode').get();
     final journalMode = journalRows.single.values.single
         .toString()
         .toLowerCase();
@@ -182,7 +182,7 @@ FROM blob_doc
 WHERE sample_id = ?
 ''',
     [sampleId],
-  );
+  ).get();
   final row = rows.single;
   final expectedRows = bursts * workload.blobs.length;
   final expectedBytes = bursts * workload.totalBytes;
@@ -214,7 +214,7 @@ WHERE sample_id = ?
 ORDER BY burst_id, write_id
 ''',
     [sampleId],
-  );
+  ).get();
   final expectedRows = bursts * workload.blobs.length;
   if (rows.length != expectedRows) {
     throw StateError(

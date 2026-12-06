@@ -1,3 +1,107 @@
+## 1.0.0
+
+First stable release introducing the unified `Query<T>` API for reusable,
+composable single-statement and multi-statement read snapshots, with reactive
+streaming over arbitrary multi-query read blocks on the reader pool. Contains
+breaking changes to `Database.select`, `Database.stream`, and
+`Database.selectBytes` — see the migration notes below.
+
+**Wins at a glance:** **~174K point queries/sec**, **0.27 ms** 1,000-row
+`select().get()` (**0.06 ms** main isolate), **0.28 ms** 1,000-row
+`select().bytes()`, **3.1× faster** `Row` column lookup, **−19.6%** nested
+savepoint latency, **−20.1%** concurrent multi-query snapshot streams, and
+**−1.58 MB (−5.6%)** peak RSS across warmed connections.
+
+### Breaking
+
+- **`Database.select(sql, [params])`** now returns a cold, reusable `SqlQuery`
+  (implementing `Query<List<Map<String, Object?>>>`) instead of a `Future`.
+  - `await db.select(sql, params)` → `await db.select(sql, params).get()`
+  - `db.stream(sql, params)` → `db.select(sql, params).stream()`
+  - `await db.selectBytes(sql, params)` → `await db.select(sql, params).bytes()`
+- Removed top-level `Database.stream` and `Database.selectBytes` in favor of
+  `.stream()` and `.bytes()` on `SqlQuery`.
+- `Transaction` now implements `Reader` (calling `selectBytes` inside a write
+  transaction throws `StateError`).
+
+### New
+
+- **`Database.query<T>((Reader r) async { ... }, {key, equals})`** — builds a
+  reusable multi-statement read-snapshot `Query<T>` that executes inside an
+  isolated WAL read transaction (`BEGIN DEFERRED` … `ROLLBACK`) on a leased
+  worker from `ReaderPool`, never taking the write lock.
+  - `.get()` runs a consistent point-in-time snapshot without blocking behind
+    in-flight writes (up to **59× faster** than read-only `db.transaction`
+    during concurrent writes, and **~2× faster** across parallel multi-query
+    snapshots).
+  - `.stream()` automatically tracks table and column dependencies across every
+    `r.select`, `r.selectBytes`, `db.select(...).get()`, and nested
+    `db.query(...).get()` executed inside the block — with dynamic branch
+    dependency refresh, column-level elision, optional `key:` subscription
+    deduplication, and optional `equals:` duplicate suppression.
+- **`Query<T>.map(transform, {equals})`** — derives a transformed reusable
+  query while preserving C-side hash elision on `SqlQuery.stream()`.
+- **`Query` value equality (`==` / `hashCode`)** — `SqlQuery`, keyed
+  `db.query(...)` snapshots, and static-tear-off mapped queries compare by value so
+  Flutter widgets can construct queries safely without tearing down streams on
+  rebuild.
+- **`Reader` interface & `Reader.current`** — shared read-only interface
+  implemented by both `SnapshotReader` and `Transaction`, with ambient zone
+  routing so helper functions work uniformly in both `db.query` and
+  `db.transaction`.
+
+### Performance
+
+- **`RowSchema` literal self-interning & per-worker `schemaId` mirroring** —
+  `RowSchema.indexOf` self-interns the caller's lookup key on first HashMap hit
+  for schemas up to 32 columns, paired with a per-worker `schemaId` `RowSchema`
+  mirror on the main isolate (`WireResultSet`) for both `ReaderPool` workers and
+  the writer isolate (`tx.select`). Warm queries skip `RowSchema` / `HashMap`
+  `SendPort` deep-copies and keep interned column literals warm across queries:
+  **−67.4% (3.07× faster)** column lookup, **−19.7%** 5k-row consume,
+  **−8.7% to −12.9%** on 15-column `select().get()`, and **−8.6% to −13.4%** on
+  15-column `tx.select()`
+  ([exp 288](https://github.com/danReynolds/resqlite/blob/main/experiments/288-row-schema-literal-self-intern.md),
+  [exp 292](https://github.com/danReynolds/resqlite/blob/main/experiments/292-main-isolate-row-schema-cache.md),
+  [exp 297](https://github.com/danReynolds/resqlite/blob/main/experiments/297-writer-tx-select-schema-mirror.md)).
+- **Fire-and-forget FIFO `BeginRequest` on transactions & nested savepoints** —
+  `db.transaction()` and nested `tx.transaction()` savepoints enqueue
+  `BEGIN IMMEDIATE` / `SAVEPOINT` over the FIFO writer `SendPort` without
+  awaiting a round-trip ack before entering the body (with synchronized rollback
+  and error propagation on failure): **−29.0%** on empty transactions,
+  **−19.6%** on 5× nested savepoints, and **−9.2% to −10.1%** on 1–3 write and
+  read-modify-write transactions
+  ([exp 296](https://github.com/danReynolds/resqlite/blob/main/experiments/296-fire-and-forget-begin-tx.md)).
+- **`ReaderLease` FIFO pipelining & fire-and-forget `ROLLBACK`** — pre-prepared
+  `BEGIN DEFERRED` and `ROLLBACK` statements on every native reader connection
+  with `beginReadTx` piggybacked onto the first read, concurrent
+  `Future.wait` / `(r.select(...), ...).wait` pipelining over the worker's FIFO
+  `SendPort`, and fire-and-forget `ROLLBACK` on `ReaderLease.release()` (with a
+  synchronous shutdown fence in `ReaderPool.close()`): **−10.9% to −14.2%** on
+  read-snapshot release, **−14.2% to −20.1%** on concurrent multi-select
+  snapshots and streams, and **−3.4%** even on sequential `db.query`
+  ([exp 289](https://github.com/danReynolds/resqlite/blob/main/experiments/289-lease-rollback-fire-and-forget.md),
+  [exp 293](https://github.com/danReynolds/resqlite/blob/main/experiments/293-reader-lease-fifo-pipelining.md)).
+- **Cached query-stream dependencies & O(1) unchanged-deps skip** — monotonic
+  per-reader statement `prepare_seq` caches `TableDependencies` across
+  `SelectRowsWithDeps` / `SelectBytesWithDeps`, while `SnapshotReader` and
+  `StreamEngine` detect unchanged dependency sequences in O(1) to skip
+  dependency merging and `_tableIndex` rebuilds: **−16.2%** on 8-view
+  `db.query().stream()` re-runs and another **−4.1%** on 8-table multi-query
+  streams (**−31.3%** cumulative on view-heavy stream re-runs across 1.0.0)
+  ([exp 290](https://github.com/danReynolds/resqlite/blob/main/experiments/290-query-stream-cached-deps-seq.md),
+  [exp 295](https://github.com/danReynolds/resqlite/blob/main/experiments/295-query-stream-unchanged-deps-skip.md)).
+- **Dynamically sized native statement-cache dependency arrays** —
+  `resqlite_cached_stmt` allocates `read_tables` and `dep_columns` to exact
+  captured counts instead of fixed worst-case inline arrays, shrinking each
+  cache slot ~15× (1,632 B → ~104 B): **−1.58 MB (−5.6%)** peak RSS across 5
+  warmed connections and **−3.3% to −5.4%** wall time across 16–128 rotating
+  statements
+  ([exp 299](https://github.com/danReynolds/resqlite/blob/main/experiments/299-dynamic-cached-stmt-deps.md)).
+- **Non-`async` warm fast paths** on `Database` keep single-statement
+  `select().get()`, `select().bytes()`, and `select().stream()` at parity or
+  faster than 0.7.0.
+
 ## 0.7.0
 
 Performance and correctness release with one small breaking change to

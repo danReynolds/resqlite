@@ -23,13 +23,13 @@ Future<void> main() async {
 
     // Warmup.
     for (var i = 0; i < defaultWarmup; i++) {
-      await db.select(sql);
+      await db.select(sql).get();
     }
 
     final timing = BenchmarkTiming('pool ($rowCount rows)');
     for (var i = 0; i < defaultIterations; i++) {
       final sw = Stopwatch()..start();
-      final result = await db.select(sql);
+      final result = await db.select(sql).get();
       sw.stop();
       for (final row in result) {
         row.values;
@@ -49,13 +49,13 @@ Future<void> main() async {
   print('=== Point Query Throughput ===\n');
   {
     for (var i = 0; i < 50; i++) {
-      await db.select('SELECT * FROM items WHERE id = ?', [i]);
+      await db.select('SELECT * FROM items WHERE id = ?', [i]).get();
     }
 
     final sw = Stopwatch()..start();
     const count = 500;
     for (var i = 0; i < count; i++) {
-      await db.select('SELECT * FROM items WHERE id = ?', [i % 10000]);
+      await db.select('SELECT * FROM items WHERE id = ?', [i % 10000]).get();
     }
     sw.stop();
     final us = sw.elapsedMicroseconds;
@@ -71,13 +71,13 @@ Future<void> main() async {
     final sql = 'SELECT * FROM items LIMIT $rowCount';
 
     for (var i = 0; i < defaultWarmup; i++) {
-      await db.selectBytes(sql);
+      await db.select(sql).bytes();
     }
 
     final timing = BenchmarkTiming('selectBytes ($rowCount rows)');
     for (var i = 0; i < defaultIterations; i++) {
       final sw = Stopwatch()..start();
-      await db.selectBytes(sql);
+      await db.select(sql).bytes();
       sw.stop();
       timing.wallUs.add(sw.elapsedMicroseconds);
       timing.mainUs.add(sw.elapsedMicroseconds);

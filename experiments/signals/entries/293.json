@@ -1,0 +1,28 @@
+{
+  "directions": [
+    "transaction-control-paths",
+    "stream-rerun-dispatch"
+  ],
+  "outcomeClass": "accepted",
+  "outcomeReason": "performance",
+  "changedBeliefs": [
+    "Unlike exp 213's rejected tx.execute write coalescing, concurrent reads inside db.query((r) async { ... }) via Future.wait / (r.select(...), ...).wait are a primary 1.0 API pattern and require no hidden transaction batching: pipelining over the leased worker's FIFO SendPort preserves exact snapshot semantics and per-call error isolation.",
+    "Replacing ReaderLease._serialized with an _inFlight counter + lazy _pipelinedCompleters queue on _WorkerSlot also removes a per-query Completer and async frame from sequential await db.query() calls."
+  ],
+  "claims": [
+    {
+      "id": "293.1",
+      "text": "Pipelining concurrent ReaderLease reads over _WorkerSlot's FIFO SendPort (requestPipelined + lazy _pipelinedCompleters) improves 4-select concurrent db.query().stream() reruns by -20.1% (104.00 -> 83.10 us, 7/7 wins), 6-select .wait snapshots by -14.2% (63.40 -> 54.42 us, 7/7 wins), 4-select .wait snapshots by -13.2% (38.39 -> 33.33 us, 7/7 wins), and sequential 4-select db.query() by -3.4% (23.70 -> 22.90 us, 6/7 wins), with standalone point reads neutral (+1.1%).",
+      "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · 7 alternating-order AB/BA pairs vs `v1-query-api` `a3cce07` · 2026-12",
+      "edges": [
+        {
+          "type": "dependsOn",
+          "target": "289.1"
+        }
+      ]
+    }
+  ],
+  "nextSignals": [
+    "Keep testing error isolation under ParallelWaitError and early body throws with unawaited reads whenever ReaderLease or _WorkerSlot reply handling changes."
+  ]
+}

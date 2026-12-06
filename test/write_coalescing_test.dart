@@ -49,7 +49,9 @@ void main() {
           expect(results[i].lastInsertId, i + 1);
         }
 
-        final rows = await db.select('SELECT id, name FROM items ORDER BY id');
+        final rows = await db
+            .select('SELECT id, name FROM items ORDER BY id')
+            .get();
         expect(rows, hasLength(n));
         expect(rows.first['name'], 'row_0');
         expect(rows.last['name'], 'row_${n - 1}');
@@ -87,7 +89,9 @@ void main() {
           }
         }
 
-        final rows = await db.select('SELECT name FROM items ORDER BY id');
+        final rows = await db
+            .select('SELECT name FROM items ORDER BY id')
+            .get();
         expect(rows.map((r) => r['name']), [
           'ok_0',
           'ok_2',
@@ -100,7 +104,8 @@ void main() {
 
     test('coalesced writes invalidate watching streams', () async {
       final counts = db
-          .stream('SELECT COUNT(*) AS c FROM items')
+          .select('SELECT COUNT(*) AS c FROM items')
+          .stream()
           .map((rows) => rows.first['c'] as int);
 
       // emitsThrough tolerates the initial count and any intermediate
@@ -156,13 +161,15 @@ void main() {
 
         final childReachedTwo = expectLater(
           db
-              .stream('SELECT COUNT(*) AS c FROM child')
+              .select('SELECT COUNT(*) AS c FROM child')
+              .stream()
               .map((rows) => rows.single['c'] as int),
           emitsThrough(2),
         );
         final auditReachedThree = expectLater(
           db
-              .stream('SELECT COUNT(*) AS c FROM delete_audit')
+              .select('SELECT COUNT(*) AS c FROM delete_audit')
+              .stream()
               .map((rows) => rows.single['c'] as int),
           emitsThrough(3),
         );
@@ -191,13 +198,15 @@ void main() {
 
         await childReachedTwo;
         await auditReachedThree;
-        final parents = await db.select('SELECT id FROM parent ORDER BY id');
-        final children = await db.select(
-          'SELECT parent_id FROM child ORDER BY parent_id',
-        );
-        final audit = await db.select(
-          'SELECT parent_id FROM delete_audit ORDER BY parent_id',
-        );
+        final parents = await db
+            .select('SELECT id FROM parent ORDER BY id')
+            .get();
+        final children = await db
+            .select('SELECT parent_id FROM child ORDER BY parent_id')
+            .get();
+        final audit = await db
+            .select('SELECT parent_id FROM delete_audit ORDER BY parent_id')
+            .get();
         expect(parents.map((row) => row['id']), [2, 4]);
         expect(children.map((row) => row['parent_id']), [2, 4]);
         expect(audit.map((row) => row['parent_id']), [1, 3, 5]);

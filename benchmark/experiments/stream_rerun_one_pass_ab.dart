@@ -265,7 +265,7 @@ class _Lane {
       final k = i;
       final (sql, params) = query(k);
       _subs.add(
-        _db.stream(sql, params).listen((_) {
+        _db.select(sql, params).stream().listen((_) {
           seen[k] = true;
           if (k == 0) {
             final w = _sentinelWaiter;

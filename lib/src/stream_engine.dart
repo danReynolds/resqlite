@@ -1,18 +1,26 @@
-import 'dart:collection';
 import 'dart:async';
+import 'dart:collection';
 
+import 'database.dart'
+    show
+        Reader,
+        SnapshotReader,
+        queryParamsEqual,
+        queryParamsHash,
+        queryReaderZoneValues;
 import 'dependency_tracking.dart'
     show
-        TableColumnDependency,
         FixedTableDependencies,
+        TableColumnDependency,
         TableDependencies,
         TableDependency,
         UnknownTableDependencies;
+import 'exceptions.dart';
+import 'extensions/set.dart';
 import 'profile_counters.dart';
 import 'profile_mode.dart';
 import 'reader/reader_pool.dart';
 import 'tracelite_profile.dart';
-import 'extensions/set.dart';
 
 // ---------------------------------------------------------------------------
 // Stream dependency tracking contract
@@ -48,28 +56,37 @@ import 'extensions/set.dart';
 /// invalidation, re-query with result-change detection, and
 /// per-subscriber buffered delivery.
 final class StreamEngine {
-  StreamEngine(this._pool);
+  StreamEngine(this._pool, {Object? readerZoneKey, Object? txZoneKey})
+    : _readerZoneKey = readerZoneKey ?? Object(),
+      _txZoneKey = txZoneKey ?? Object();
 
   final ReaderPool _pool;
+  final Object _readerZoneKey;
+  final Object _txZoneKey;
+  bool _closed = false;
 
-  /// The index of streamed queries by their hash key.
-  final Map<int, StreamEntry> _entries = {};
+  /// The index of single-SQL streamed queries by SQL + content-equal params.
+  final Map<_SqlStreamKey, StreamEntry> _entries = {};
+
+  /// Active multi-query snapshot streams, keyed by caller-supplied `key`
+  /// (shared) or by the entry instance itself (unshared).
+  final Map<Object, _QueryStreamEntry<Object?>> _queryEntries = {};
 
   /// Entries whose table dependencies are not available yet, or are
   /// permanently unknown because native tracking fell back.
-  final Set<StreamEntry> _unknownDepsEntries = {};
+  final Set<_BaseStreamEntry> _unknownDepsEntries = {};
 
   /// Index of tables to the set of stream entries that depend on that table.
-  final Map<String, Set<StreamEntry>> _tableIndex = {};
+  final Map<String, Set<_BaseStreamEntry>> _tableIndex = {};
 
   /// Stream entries scheduled to be requeried when an available reader opens up.
-  final _requeryQueue = LinkedHashSet<StreamEntry>();
+  final _requeryQueue = LinkedHashSet<_BaseStreamEntry>();
 
-  /// Number of active stream entries.
+  /// Number of active stream entries (single-SQL + multi-query).
   ///
-  /// Increments when [stream] registers a new query, decrements when all
-  /// listeners for that query cancel. Useful for verifying cleanup in tests.
-  int get length => _entries.length;
+  /// Increments when [stream] or [streamQuery] registers a new query,
+  /// decrements when all listeners for that query cancel.
+  int get length => _entries.length + _queryEntries.length;
 
   /// Number of writes that took the conservative all-streams re-query
   /// fallback because native table tracking was unreliable
@@ -94,15 +111,63 @@ final class StreamEngine {
     String sql, [
     List<Object?> parameters = const [],
   ]) {
-    final key = _streamKey(sql, parameters);
+    if (_closed) {
+      throw ResqliteConnectionException.databaseClosed();
+    }
+    final key = _SqlStreamKey(sql, parameters);
 
     // If there is already a stream entry for this query, then subscribe to it.
     if (_entries[key] case StreamEntry entry) {
-      return _subscribe(entry);
+      return _subscribeSql(entry);
     }
 
     // Otherwise, create the stream and execute its initial query.
-    return _createStream(key, sql, parameters);
+    return _createSqlStream(key, sql, parameters);
+  }
+
+  /// Create a reactive stream for a multi-statement read-snapshot callback.
+  ///
+  /// Runs [body] inside a `BEGIN DEFERRED` snapshot on the reader pool,
+  /// automatically tracking every table and column read by `r.select` /
+  /// `r.selectBytes` via SQLite's authorizer hook. Dependencies are refreshed
+  /// on every execution so dynamic branching stays accurate.
+  ///
+  /// When [key] is non-null, concurrent subscribers sharing the same [key]
+  /// share a single underlying stream entry. Consecutive values deemed equal
+  /// by [equals] (defaulting to `==`) are suppressed.
+  Stream<T> streamQuery<T>(
+    Future<T> Function(Reader r) body, {
+    Object? key,
+    bool Function(T previous, T next)? equals,
+  }) {
+    if (_closed) {
+      throw ResqliteConnectionException.databaseClosed();
+    }
+    if (key != null) {
+      final existing = _queryEntries[key];
+      if (existing != null) {
+        if (existing.valueType != T) {
+          throw StateError(
+            'Stream key $key is already registered with a different type '
+            '(${existing.valueType} vs $T).',
+          );
+        }
+        return _subscribeQuery<T>(existing as _QueryStreamEntry<T>);
+      }
+    }
+
+    final entry = _QueryStreamEntry<T>(
+      dedupKey: key,
+      body: body,
+      equals: equals,
+    );
+    _queryEntries[entry.mapKey] = entry;
+    entry.inFlight = true;
+    _unknownDepsEntries.add(entry);
+
+    final subscriberStream = _subscribeQuery<T>(entry);
+    Future.sync(() => _executeQueryEntry<T>(entry, isInitial: true));
+    return subscriberStream;
   }
 
   /// Apply table dependency updates from a write.
@@ -114,7 +179,7 @@ final class StreamEngine {
     TableDependencies changes, {
     int? traceCorrelationId,
   }) async {
-    if (_entries.isEmpty) {
+    if (_entries.isEmpty && _queryEntries.isEmpty) {
       return;
     }
 
@@ -128,7 +193,7 @@ final class StreamEngine {
     final invalidateSw = kProfileMode ? (Stopwatch()..start()) : null;
     final intersectionSw = kProfileMode ? Stopwatch() : null;
     var intersectionEntries = 0;
-    final dirtyEntries = <StreamEntry>{};
+    final dirtyEntries = <_BaseStreamEntry>{};
     if (kProfileMode) {
       TraceliteProfile.begin(
         TraceliteResqliteSpans.streamInvalidate,
@@ -148,7 +213,7 @@ final class StreamEngine {
           dirtyEntries.addAll(_unknownDepsEntries);
 
           for (final dep in deps) {
-            if (_tableIndex[dep.table] case Set<StreamEntry> entries) {
+            if (_tableIndex[dep.table] case Set<_BaseStreamEntry> entries) {
               switch (dep) {
                 case TableColumnDependency(columns: final changedCols):
                   for (final entry in entries) {
@@ -232,37 +297,97 @@ final class StreamEngine {
     final dequeued = _requeryQueue.take(_pool.availableWorkerCount).toList();
 
     for (final entry in dequeued) {
-      _requery(entry);
       _requeryQueue.remove(entry);
+      switch (entry) {
+        case StreamEntry():
+          _requerySql(entry);
+        case _QueryStreamEntry():
+          entry.dispatchRequery(this);
+      }
     }
   }
 
   /// Closes all active streams and clears internal state.
   ///
-  /// Called by [Database.close]. After this, existing subscriber streams
+  /// Called by `Database.close()`. After this, existing subscriber streams
   /// receive a done event and no new streams can be created.
   void close() {
+    _closed = true;
     for (final entry in _entries.values) {
-      for (final sub in entry.subscribers) {
-        if (!sub.isClosed) sub.close();
-      }
-      entry.subscribers.clear();
+      entry.closeAllSubscribers();
+    }
+    for (final entry in _queryEntries.values) {
+      entry.closeAllSubscribers();
     }
 
     _entries.clear();
+    _queryEntries.clear();
     _tableIndex.clear();
     _unknownDepsEntries.clear();
     _requeryQueue.clear();
   }
 
-  /// Create a new stream entry and return a subscriber stream.
+  bool _sameDependencies(
+    Map<String, TableDependency> existing,
+    List<TableDependency> next,
+  ) {
+    if (existing.length != next.length) return false;
+    for (var i = 0; i < next.length; i++) {
+      final dep = next[i];
+      final prev = existing[dep.table];
+      if (prev == null) return false;
+      if (identical(prev, dep)) continue;
+      if (prev is TableColumnDependency && dep is TableColumnDependency) {
+        if (prev.columns.length != dep.columns.length ||
+            !prev.columns.containsAll(dep.columns)) {
+          return false;
+        }
+      } else if (prev is TableColumnDependency ||
+          dep is TableColumnDependency) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  void _updateDependencies(
+    _BaseStreamEntry entry,
+    TableDependencies dependencies,
+  ) {
+    if (dependencies case FixedTableDependencies(:final tables)
+        when !_unknownDepsEntries.contains(entry) &&
+            _sameDependencies(entry.dependencies, tables)) {
+      return;
+    }
+
+    // Clear previous registrations before applying the new dependency set so
+    // dynamic query branches neither leak stale table watches nor miss new ones.
+    for (final table in entry.dependencies.keys) {
+      _tableIndex[table]?.remove(entry);
+    }
+    _unknownDepsEntries.remove(entry);
+
+    switch (dependencies) {
+      case UnknownTableDependencies():
+        entry.dependencies = const {};
+        _unknownDepsEntries.add(entry);
+      case FixedTableDependencies(:final tables):
+        for (final dependency in tables) {
+          (_tableIndex[dependency.table] ??= {}).add(entry);
+        }
+        entry.dependencies = {
+          for (final dependency in tables) dependency.table: dependency,
+        };
+    }
+  }
+
+  /// Create a new single-SQL stream entry and return a subscriber stream.
   ///
   /// Each subscriber gets a buffered (non-broadcast) StreamController,
   /// eliminating the race condition where async* generators + broadcast
   /// controllers silently drop events during microtask gaps.
-  ///
-  Stream<List<Map<String, Object?>>> _createStream(
-    int key,
+  Stream<List<Map<String, Object?>>> _createSqlStream(
+    _SqlStreamKey key,
     String sql,
     List<Object?> params,
   ) {
@@ -278,7 +403,7 @@ final class StreamEngine {
     _unknownDepsEntries.add(entry);
 
     // Subscribe immediately — buffered controller queues events until listened.
-    final subscriberStream = _subscribe(entry);
+    final subscriberStream = _subscribeSql(entry);
 
     Future.sync(() async {
       try {
@@ -311,17 +436,6 @@ final class StreamEngine {
         // are already known to be superseded. Don't paint them: poison the
         // comparison baseline so the catch-up re-query is guaranteed to report
         // a change, and let that emission be the stream's first.
-        //
-        // Clearing the baseline is what makes suppression safe. Suppressing
-        // the initial emission while leaving the baseline set to these rows is
-        // the exp 255 bug: the re-query then compares against the very rows it
-        // replaced, reports "unchanged", and the stream goes permanently
-        // silent. With no baseline there is nothing to match, so the re-query
-        // always emits — and `_requery` propagates errors to subscribers, so a
-        // stream always resolves to a value or an error.
-        //
-        // Measured (exp 256): this costs ~1 ms of time-to-correct-value and
-        // removes the one stale frame emit-then-correct rendered every time.
         if (entry.dirty) {
           entry.lastRowCount = null;
           _requeryQueue.add(entry);
@@ -330,9 +444,11 @@ final class StreamEngine {
           entry.emit(initialRows);
         }
       } catch (e, stackTrace) {
-        // Propagate error to all subscribers so they don't hang.
-        entry.emitError(e, stackTrace);
-        _remove(entry);
+        if (entry.subscribers.isNotEmpty) {
+          // Propagate error to all subscribers so they don't hang.
+          entry.emitError(e, stackTrace);
+          _remove(entry);
+        }
       } finally {
         entry.inFlight = false;
       }
@@ -341,8 +457,8 @@ final class StreamEngine {
     return subscriberStream;
   }
 
-  /// Re-query a single stream on the reader pool.
-  Future<void> _requery(StreamEntry entry) async {
+  /// Re-query a single-SQL stream on the reader pool.
+  Future<void> _requerySql(StreamEntry entry) async {
     final traceCorrelationId = entry.pendingTraceCorrelationId;
     entry.pendingTraceCorrelationId = null;
     try {
@@ -357,7 +473,11 @@ final class StreamEngine {
         traceCorrelationId,
       );
 
-      // If the entry has already been marked dirty again from an invalidation that ocurred
+      if (entry.subscribers.isEmpty) {
+        return;
+      }
+
+      // If the entry has already been marked dirty again from an invalidation that occurred
       // while it was requerying, then this intermediate result should be discarded and instead
       // the entry should be re-scheduled for requery.
       if (entry.dirty) {
@@ -379,11 +499,16 @@ final class StreamEngine {
 
       entry.emit(rows);
     } catch (e, st) {
-      // Propagate error to subscribers so they can handle it (e.g., table
-      // dropped, schema changed). Silent failure would leave the stream
-      // stuck with stale data and no signal to the listener.
-      for (final sub in entry.subscribers) {
-        if (!sub.isClosed) sub.addError(e, st);
+      if (entry.subscribers.isNotEmpty) {
+        // Propagate error to subscribers so they can handle it (e.g., table
+        // dropped, schema changed). Silent failure would leave the stream
+        // stuck with stale data and no signal to the listener.
+        entry.emitError(e, st);
+        // If a fixing write landed while this failing re-query was in flight,
+        // re-schedule so the stream recovers automatically on the new snapshot.
+        if (entry.dirty) {
+          _requeryQueue.add(entry);
+        }
       }
     } finally {
       entry.inFlight = false;
@@ -391,23 +516,108 @@ final class StreamEngine {
     }
   }
 
-  /// Add a subscriber controller to a stream entry and return the stream.
-  /// The controller buffers events — no events can be lost regardless of
-  /// async timing. Emits the cached result immediately if available.
-  Stream<List<Map<String, Object?>>> _subscribe(StreamEntry entry) {
+  Future<void> _executeQueryEntry<T>(
+    _QueryStreamEntry<T> entry, {
+    required bool isInitial,
+  }) async {
+    final traceCorrelationId = entry.pendingTraceCorrelationId;
+    entry.pendingTraceCorrelationId = null;
+    entry.inFlight = true;
+    if (!isInitial) {
+      entry.dirty = false;
+    }
+
+    ReaderLease? lease;
+    SnapshotReader? reader;
+    try {
+      lease = await _pool.acquireLease();
+      if (entry.subscribers.isEmpty) {
+        return;
+      }
+      reader = SnapshotReader(
+        lease,
+        trackDependencies: true,
+        expectedDependencies: entry.lastDepsSequence,
+        traceCorrelationId: traceCorrelationId,
+      );
+      final nextValue = await runZoned(
+        () => entry.body(reader!),
+        zoneValues: queryReaderZoneValues(
+          reader,
+          readerZoneKey: _readerZoneKey,
+          txZoneKey: _txZoneKey,
+        ),
+      );
+      final depsUnchanged = reader.dependenciesUnchanged;
+      final deps = depsUnchanged ? null : reader.collectedDependencies;
+      final observedDeps = depsUnchanged ? null : reader.observedDependencies;
+      reader.close();
+      reader = null;
+      final releaseFuture = lease.release();
+      lease = null;
+      if (releaseFuture != null) await releaseFuture;
+
+      if (entry.subscribers.isEmpty) {
+        return;
+      }
+
+      if (!depsUnchanged) {
+        _updateDependencies(entry, deps!);
+        entry.lastDepsSequence = observedDeps;
+      }
+
+      if (entry.dirty) {
+        if (entry.pendingTraceCorrelationId == null) {
+          entry.pendingTraceCorrelationId = traceCorrelationId;
+        }
+        _requeryQueue.add(entry);
+        return;
+      }
+
+      if (entry.hasValue && entry.isEqual(entry.lastValue as T, nextValue)) {
+        return;
+      }
+
+      entry.lastValue = nextValue;
+      entry.hasValue = true;
+      entry.emit(nextValue);
+    } catch (e, st) {
+      // Clear cached value on re-query failure so if a subsequent write fixes
+      // the condition and produces the prior value again, recovery re-emits it.
+      entry.hasValue = false;
+      entry.lastValue = null;
+      if (entry.subscribers.isNotEmpty) {
+        entry.emitError(e, st);
+        if (isInitial) {
+          _remove(entry);
+        } else if (entry.dirty) {
+          _requeryQueue.add(entry);
+        }
+      }
+    } finally {
+      reader?.close();
+      if (lease != null) {
+        final releaseFuture = lease.release();
+        if (releaseFuture != null) await releaseFuture;
+      }
+      entry.inFlight = false;
+      _flushQueue();
+    }
+  }
+
+  /// Add a subscriber controller to a single-SQL stream entry and return the stream.
+  Stream<List<Map<String, Object?>>> _subscribeSql(StreamEntry entry) {
     final controller = StreamController<List<Map<String, Object?>>>();
     entry.subscribers.add(controller);
 
     controller.onCancel = () {
       entry.subscribers.remove(controller);
       if (!controller.isClosed) controller.close();
-      // Clean up entry when last subscriber cancels.
       if (entry.subscribers.isEmpty) {
         _remove(entry);
       }
     };
 
-    // Seed with cached result if available.
     final cached = entry.lastResult;
     if (cached != null) {
       controller.add(cached);
@@ -416,24 +626,45 @@ final class StreamEngine {
     return controller.stream;
   }
 
+  /// Add a subscriber controller to a multi-query stream entry and return the stream.
+  Stream<T> _subscribeQuery<T>(_QueryStreamEntry<T> entry) {
+    final controller = StreamController<T>();
+    entry.subscribers.add(controller);
+
+    controller.onCancel = () {
+      entry.subscribers.remove(controller);
+      if (!controller.isClosed) controller.close();
+      if (entry.subscribers.isEmpty) {
+        _remove(entry);
+      }
+    };
+
+    if (entry.hasValue) {
+      controller.add(entry.lastValue as T);
+    }
+
+    return controller.stream;
+  }
+
   /// Remove a stream entry.
-  void _remove(StreamEntry entry) {
-    _entries.remove(entry.key);
+  void _remove(_BaseStreamEntry entry) {
+    switch (entry) {
+      case StreamEntry():
+        if (identical(_entries[entry.key], entry)) {
+          _entries.remove(entry.key);
+        }
+      case _QueryStreamEntry():
+        if (identical(_queryEntries[entry.mapKey], entry)) {
+          _queryEntries.remove(entry.mapKey);
+        }
+    }
     _requeryQueue.remove(entry);
 
-    // Clean up inverted index.
     for (final table in entry.dependencies.keys) {
       _tableIndex[table]?.remove(entry);
     }
-    // No-op if the entry was never registered there; the membership check is
-    // O(1).
     _unknownDepsEntries.remove(entry);
-
-    // Close any remaining subscriber controllers.
-    for (final sub in entry.subscribers) {
-      if (!sub.isClosed) sub.close();
-    }
-    entry.subscribers.clear();
+    entry.closeAllSubscribers();
   }
 }
 
@@ -441,17 +672,48 @@ final class StreamEngine {
 // Supporting types
 // ---------------------------------------------------------------------------
 
-/// A single tracked stream query with its metadata and subscriber list.
-final class StreamEntry {
+final class _SqlStreamKey {
+  _SqlStreamKey(this.sql, this.params)
+    : _hash = Object.hash(sql, queryParamsHash(params));
+
+  final String sql;
+  final List<Object?> params;
+  final int _hash;
+
+  @override
+  int get hashCode => _hash;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is _SqlStreamKey &&
+          _hash == other._hash &&
+          sql == other.sql &&
+          queryParamsEqual(params, other.params));
+}
+
+sealed class _BaseStreamEntry {
+  Map<String, TableDependency> dependencies = const {};
+  bool dirty = false;
+  bool inFlight = false;
+  int? pendingTraceCorrelationId;
+
+  void closeAllSubscribers();
+}
+
+/// A single tracked SQL stream query with its metadata and subscriber list.
+final class StreamEntry extends _BaseStreamEntry {
   StreamEntry({
     required this.key,
     required this.sql,
     required this.params,
-    this.dependencies = const {},
-  });
+    Map<String, TableDependency> dependencies = const {},
+  }) {
+    this.dependencies = dependencies;
+  }
 
-  /// Hash key identifying this stream (derived from SQL + params).
-  final int key;
+  /// Key identifying this stream (SQL + content-equal params).
+  final _SqlStreamKey key;
 
   /// The SQL query for this stream.
   final String sql;
@@ -459,17 +721,7 @@ final class StreamEntry {
   /// Bind parameters for the query.
   final List<Object?> params;
 
-  /// Table dependencies of the query, keyed by table name for invalidation.
-  ///
-  /// A plain [TableDependency] falls back to table-level invalidation.
-  /// [TableColumnDependency] carries precise column detail for dispatch
-  /// elision.
-  Map<String, TableDependency> dependencies = const {};
-
-  /// Per-subscriber buffered controllers. Each subscriber gets their own
-  /// non-broadcast StreamController that buffers events, eliminating the
-  /// race condition where broadcast controllers silently drop events
-  /// when no listener is attached (async* generator gap).
+  /// Per-subscriber buffered controllers.
   final List<StreamController<List<Map<String, Object?>>>> subscribers = [];
 
   /// The most recently emitted result, used to seed new subscribers.
@@ -478,46 +730,11 @@ final class StreamEntry {
   /// Hash of the last emitted result, for change detection.
   int lastResultHash = 0;
 
-  /// Row count of the last emitted result
-  /// ([EXP-077](../../experiments/077-cheap-check-first-sweep.md)). -1 means
-  /// "no baseline yet" — the initial query hasn't returned. Compared with the
-  /// fresh count as an additional equality guard alongside the result hash.
   /// Row count of the last result emitted to subscribers, or null when there
-  /// is no baseline to compare against — a fresh entry, or one whose initial
-  /// result was withheld because a write superseded it. A null baseline
-  /// guarantees the next re-query reports a change and emits.
+  /// is no baseline to compare against.
   int? lastRowCount;
 
-  /// Whether the stream is dirty and needs to be requeried.
-  bool dirty = false;
-
-  /// Whether the stream is currently being queried (and we are waiting for the result).
-  bool inFlight = false;
-
-  /// Trace correlation for the write that most recently dirtied this stream.
-  ///
-  /// Multiple writes may collapse into one re-query; in that case the latest
-  /// non-null correlation is retained so the re-query can still be connected
-  /// to a triggering write in tracelite.
-  int? pendingTraceCorrelationId;
-
-  @override
-  int get hashCode => key;
-
-  @override
-  bool operator ==(Object other) {
-    if (identical(this, other)) return true;
-    if (other is! StreamEntry) return false;
-    return key == other.key;
-  }
-
   void emit(List<Map<String, Object?>> rows) {
-    // [EXP-136](../../experiments/136-completion-microtask-counter.md):
-    // sub-counter of `completionHandlerUs` covering the subscriber
-    // fanout cost — `controller.add` schedules a microtask per
-    // subscriber, so the inline wall here is the loop plus the
-    // `StreamController.add` synchronous portion (event enqueue, not
-    // listener callback). Profile-mode only.
     final emitSw = kProfileMode ? (Stopwatch()..start()) : null;
     for (final sub in subscribers) {
       if (!sub.isClosed) sub.add(rows);
@@ -534,9 +751,71 @@ final class StreamEntry {
       if (!sub.isClosed) sub.addError(e, st);
     }
   }
+
+  @override
+  void closeAllSubscribers() {
+    for (final sub in subscribers) {
+      if (!sub.isClosed) sub.close();
+    }
+    subscribers.clear();
+  }
 }
 
-/// Compute a stable hash key for a stream query.
-int _streamKey(String sql, List<Object?> params) {
-  return Object.hash(sql, Object.hashAll(params));
+final class _QueryStreamEntry<T> extends _BaseStreamEntry {
+  _QueryStreamEntry({
+    required this.dedupKey,
+    required this.body,
+    required this.equals,
+  });
+
+  final Object? dedupKey;
+  final Future<T> Function(Reader r) body;
+  final bool Function(T previous, T next)? equals;
+
+  /// Exact runtime value type [T], used for invariant key-dedup checks so
+  /// covariant supertype lookups (e.g. `num` vs `int`) throw `StateError`
+  /// cleanly instead of a `TypeError` on subscriber list insertion.
+  Type get valueType => T;
+
+  Object get mapKey => dedupKey ?? this;
+
+  final List<StreamController<T>> subscribers = [];
+  T? lastValue;
+  bool hasValue = false;
+  List<TableDependencies>? lastDepsSequence;
+
+  bool isEqual(T a, T b) {
+    final eq = equals;
+    return eq != null ? eq(a, b) : a == b;
+  }
+
+  void dispatchRequery(StreamEngine engine) {
+    engine._executeQueryEntry<T>(this, isInitial: false);
+  }
+
+  void emit(T value) {
+    final emitSw = kProfileMode ? (Stopwatch()..start()) : null;
+    for (final sub in subscribers) {
+      if (!sub.isClosed) sub.add(value);
+    }
+    if (kProfileMode) {
+      emitSw!.stop();
+      ProfileCounters.streamEmitUs += emitSw.elapsedMicroseconds;
+      ProfileCounters.streamEmitCount++;
+    }
+  }
+
+  void emitError(Object e, StackTrace? st) {
+    for (final sub in subscribers) {
+      if (!sub.isClosed) sub.addError(e, st);
+    }
+  }
+
+  @override
+  void closeAllSubscribers() {
+    for (final sub in subscribers) {
+      if (!sub.isClosed) sub.close();
+    }
+    subscribers.clear();
+  }
 }

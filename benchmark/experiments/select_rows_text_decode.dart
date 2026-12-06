@@ -212,13 +212,13 @@ Future<void> _runLane(
 
     const sql = 'SELECT * FROM items';
     for (var i = 0; i < warmup; i++) {
-      await db.select(sql);
+      await db.select(sql).get();
     }
 
     final values = <int>[];
     for (var i = 0; i < samples; i++) {
       final sw = Stopwatch()..start();
-      final result = await db.select(sql);
+      final result = await db.select(sql).get();
       sw.stop();
       if (result.length != lane.rows) {
         throw StateError('lane ${lane.label} returned ${result.length} rows');

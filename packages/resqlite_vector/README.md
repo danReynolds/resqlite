@@ -14,7 +14,7 @@ final db = await Database.open(
   extensions: [SqliteVectorExtension()],
 );
 
-final version = await db.select('SELECT vector_version() AS version');
+final version = await db.select('SELECT vector_version() AS version').get();
 ```
 
 To initialize vector indexes on every writer and reader connection, pass

@@ -266,11 +266,11 @@ Future<void> _sample(
   switch (lane.kind) {
     case _Kind.select:
       for (var n = 0; n < lane.repeats; n++) {
-        _check(lane, (await db.select(lane.sql, lane.params)).length);
+        _check(lane, (await db.select(lane.sql, lane.params).get()).length);
       }
     case _Kind.bytes:
       for (var n = 0; n < lane.repeats; n++) {
-        _check(lane, (await db.selectBytes(lane.sql, lane.params)).rowCount);
+        _check(lane, (await db.select(lane.sql, lane.params).bytes()).rowCount);
       }
     case _Kind.write:
       for (var n = 0; n < lane.repeats; n++) {
@@ -284,11 +284,11 @@ Future<void> _sample(
       // re-queries, so N writes produce an unpredictable number of them.
       // Waiting on the row count instead makes the lane measure the same work
       // in both arms however the coalescing falls.
-      final before = (await db.select(lane.sql, lane.params)).length;
+      final before = (await db.select(lane.sql, lane.params).get()).length;
       final target = before + lane.repeats;
       final seen = Completer<void>();
       var last = before;
-      final sub = db.stream(lane.sql, lane.params).listen((rows) {
+      final sub = db.select(lane.sql, lane.params).stream().listen((rows) {
         last = rows.length;
         if (last >= target && !seen.isCompleted) seen.complete();
       });

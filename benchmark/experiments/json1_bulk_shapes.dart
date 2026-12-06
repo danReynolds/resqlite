@@ -157,7 +157,7 @@ Future<List<BenchmarkTiming>> _runReadExperiment(
     placeholders,
     _warmupRuns + _measuredRuns,
     run: () async {
-      final rows = await db.select(placeholderSql, placeholderParams);
+      final rows = await db.select(placeholderSql, placeholderParams).get();
       _expectLength(rows.length, ids.length);
     },
   );
@@ -167,7 +167,7 @@ Future<List<BenchmarkTiming>> _runReadExperiment(
     _warmupRuns + _measuredRuns,
     run: () async {
       final payload = jsonEncode(ids);
-      final rows = await db.select(_readJson1Sql, [payload]);
+      final rows = await db.select(_readJson1Sql, [payload]).get();
       _expectLength(rows.length, ids.length);
     },
   );
@@ -176,7 +176,7 @@ Future<List<BenchmarkTiming>> _runReadExperiment(
     json1PreEncoded,
     _warmupRuns + _measuredRuns,
     run: () async {
-      final rows = await db.select(_readJson1Sql, [preEncodedIds]);
+      final rows = await db.select(_readJson1Sql, [preEncodedIds]).get();
       _expectLength(rows.length, ids.length);
     },
   );
@@ -211,7 +211,7 @@ List<List<Object?>> _buildCustomerRows(int count) {
 }
 
 Future<void> _expectCount(Database db, int expected) async {
-  final rows = await db.select('SELECT count(*) AS count FROM customers');
+  final rows = await db.select('SELECT count(*) AS count FROM customers').get();
   final actual = rows.first['count'];
   if (actual != expected) {
     throw StateError('Expected $expected rows, found $actual');

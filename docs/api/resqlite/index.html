@@ -64,12 +64,61 @@
     <section class="summary offset-anchor" id="classes">
       <h2>Classes</h2>
       <dl>
+          <dt id="BytesResult">
+  <span class="name "><a href="../resqlite/BytesResult-class.html">BytesResult</a></span> 
+
+</dt>
+<dd>
+  The result of <a href="../resqlite/SqlQuery/bytes.html">SqlQuery.bytes</a> and <a href="../resqlite/Reader/selectBytes.html">Reader.selectBytes</a>: the JSON-encoded
+result <a href="../resqlite/BytesResult/bytes.html">bytes</a> and the <a href="../resqlite/BytesResult/rowCount.html">rowCount</a> of rows serialized into them.
+</dd>
+
           <dt id="Database">
   <span class="name "><a href="../resqlite/Database-class.html">Database</a></span> 
 
 </dt>
 <dd>
   A high-performance SQLite database with reactive queries.
+</dd>
+
+          <dt id="Diagnostics">
+  <span class="name "><a href="../resqlite/Diagnostics-class.html">Diagnostics</a></span> 
+
+</dt>
+<dd>
+  Per-connection diagnostic snapshot.
+</dd>
+
+          <dt id="Query">
+  <span class="name "><a href="../resqlite/Query-class.html">Query</a><span class="signature">&lt;<wbr><span class="type-parameter">T</span>&gt;</span></span> 
+
+</dt>
+<dd>
+  A reusable, cold read query against a database.
+</dd>
+
+          <dt id="Reader">
+  <span class="name "><a href="../resqlite/Reader-class.html">Reader</a></span> 
+
+</dt>
+<dd>
+  A read-only handle executing queries against a consistent database state.
+</dd>
+
+          <dt id="ResqliteExtension">
+  <span class="name "><a href="../resqlite/ResqliteExtension-class.html">ResqliteExtension</a></span> 
+
+</dt>
+<dd>
+  A SQLite loadable extension to register on every resqlite connection.
+</dd>
+
+          <dt id="ResqliteExtensionRegistrar">
+  <span class="name "><a href="../resqlite/ResqliteExtensionRegistrar-class.html">ResqliteExtensionRegistrar</a></span> 
+
+</dt>
+<dd>
+  Registrar exposed to <a href="../resqlite/ResqliteExtension/onRegister.html">ResqliteExtension.onRegister</a>.
 </dd>
 
           <dt id="ResultSet">
@@ -96,12 +145,12 @@
   Column metadata shared across all rows in a <a href="../resqlite/ResultSet-class.html">ResultSet</a>.
 </dd>
 
-          <dt id="StreamEngine">
-  <span class="name "><a href="../resqlite/StreamEngine-class.html">StreamEngine</a></span> 
+          <dt id="SqlQuery">
+  <span class="name "><a href="../resqlite/SqlQuery-class.html">SqlQuery</a></span> 
 
 </dt>
 <dd>
-  Stream engine — reactive query lifecycle.
+  A single-statement SQL read query created by <a href="../resqlite/Database/select.html">Database.select</a>.
 </dd>
 
           <dt id="Transaction">
@@ -124,6 +173,19 @@
       </dl>
     </section>
 
+    <section class="summary offset-anchor" id="enums">
+      <h2>Enums</h2>
+      <dl>
+          <dt id="ResqliteConnectionScope">
+  <span class="name "><a href="../resqlite/ResqliteConnectionScope.html">ResqliteConnectionScope</a></span> 
+
+</dt>
+<dd>
+  Which native resqlite connections should execute registration SQL.
+</dd>
+
+      </dl>
+    </section>
 
 
 
@@ -131,6 +193,54 @@
 
 
 
+    <section class="summary offset-anchor" id="typedefs">
+      <h2>Typedefs</h2>
+      <dl>
+          
+  <dt id="ResqliteExtensionEntrypoint" class="">
+  <span class="name"><a href="../resqlite/ResqliteExtensionEntrypoint.html">ResqliteExtensionEntrypoint</a></span>
+    = <a href="https://api.dart.dev/stable/3.14.1/dart-ffi/NativeFunction-class.html">NativeFunction</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="../resqlite/ResqliteExtensionInitNative.html">ResqliteExtensionInitNative</a></span>&gt;</span>
+  </span>
+  
+
+</dt>
+<dd>
+  Native function pointer type for a SQLite extension entrypoint.
+  
+
+</dd>
+
+
+          
+  <dt id="ResqliteExtensionInitNative" class="callable">
+    <span class="name"><a href="../resqlite/ResqliteExtensionInitNative.html">ResqliteExtensionInitNative</a></span><span class="signature">
+      <span class="returntype parameter">= <a href="https://api.dart.dev/stable/3.14.1/dart-ffi/Int-class.html">Int</a> Function<span class="signature">(<span class="parameter" id="param-"><span class="type-annotation"><a href="https://api.dart.dev/stable/3.14.1/dart-ffi/Pointer-class.html">Pointer</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.dart.dev/stable/3.14.1/dart-ffi/Void-class.html">Void</a></span>&gt;</span></span>, </span><span class="parameter" id="param-"><span class="type-annotation"><a href="https://api.dart.dev/stable/3.14.1/dart-ffi/Pointer-class.html">Pointer</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.dart.dev/stable/3.14.1/dart-ffi/Void-class.html">Void</a></span>&gt;</span></span>, </span><span class="parameter" id="param-"><span class="type-annotation"><a href="https://api.dart.dev/stable/3.14.1/dart-ffi/Pointer-class.html">Pointer</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.dart.dev/stable/3.14.1/dart-ffi/Void-class.html">Void</a></span>&gt;</span></span></span>)</span></span>
+    </span>
+    
+
+  </dt>
+  <dd>
+    Native signature for SQLite loadable extension entrypoints.
+    
+
+  </dd>
+
+          
+  <dt id="ResqliteExtensionRegister" class="callable">
+    <span class="name"><a href="../resqlite/ResqliteExtensionRegister.html">ResqliteExtensionRegister</a></span><span class="signature">
+      <span class="returntype parameter">= void Function<span class="signature">(<span class="parameter" id="param-ext"><span class="type-annotation"><a href="../resqlite/ResqliteExtensionRegistrar-class.html">ResqliteExtensionRegistrar</a></span> <span class="parameter-name">ext</span></span>)</span></span>
+    </span>
+    
+
+  </dt>
+  <dd>
+    Callback used by extension packages to configure per-connection setup.
+    
+
+  </dd>
+
+      </dl>
+    </section>
 
     <section class="summary offset-anchor" id="exceptions">
       <h2>Exceptions / Errors</h2>
@@ -202,7 +312,7 @@ failed and <a href="../resqlite/ResqliteTransactionException/sqliteCode.html">sq
 <footer>
   <span class="no-break">
     resqlite
-      0.1.0
+      1.0.0
   </span>
   
 </footer>

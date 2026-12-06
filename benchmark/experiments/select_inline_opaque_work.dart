@@ -37,8 +37,8 @@ Future<void> main(List<String> args) async {
   try {
     // Row-size memory forms its first opinion after two executions. Keep both
     // cheap so the third execution is the first one that tests opaque work.
-    await db.select(_sql, [1]);
-    await db.select(_sql, [1]);
+    await db.select(_sql, [1]).get();
+    await db.select(_sql, [1]).get();
 
     print('bytes=$bytes samples=$samples timer_ms=1');
     for (var sample = 0; sample < samples; sample++) {
@@ -50,7 +50,7 @@ Future<void> main(List<String> args) async {
       });
 
       final watch = Stopwatch()..start();
-      final rows = await db.select(_sql, [bytes]);
+      final rows = await db.select(_sql, [bytes]).get();
       watch.stop();
       final firedBeforeReturn = timerFired;
       if (!timerFired) await timerDone.future;

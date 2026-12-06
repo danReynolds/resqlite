@@ -1,0 +1,7 @@
+{
+  "file": "289-lease-rollback-fire-and-forget.md",
+  "title": "Fire-and-forget FIFO ROLLBACK on ReaderLease.release()",
+  "impact": "ReaderLease.release() previously awaited a full cross-isolate round trip for EndReadTransactionRequest (ROLLBACK) after every db.query() snapshot. Sending ROLLBACK fire-and-forget onto the worker's FIFO SendPort (with a synchronous expectReply: true fence in _WorkerSlot.close() when _hasPendingRollback is set) lets release() return null synchronously when idle: -10.9% on 2-select db.query().get(), -6.7% on 4-select, -14.2% on 4x parallel snapshots, with point_select_1row neutral (-1.1%).",
+  "status": "accepted",
+  "link": ""
+}

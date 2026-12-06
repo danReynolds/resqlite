@@ -180,7 +180,7 @@ Future<void> _workloadBytesSelect(StringBuffer md) async {
     try {
       await seedResqlite(resqliteDb, _largeRowCount);
       byLib['resqlite selectBytes()'] = await _repeatedMeasure(() async {
-        final b = await resqliteDb.selectBytes(standardSelectSql);
+        final b = await resqliteDb.select(standardSelectSql).bytes();
         _touchBytes(b.bytes);
       });
     } finally {
@@ -375,7 +375,7 @@ Future<void> _streamingFanoutResqlite(
     final initialC = Completer<void>();
     initials.add(initialC);
     subs.add(
-      db.stream('SELECT COUNT(*) as cnt FROM items').listen((_) {
+      db.select('SELECT COUNT(*) as cnt FROM items').stream().listen((_) {
         if (!initialC.isCompleted) {
           initialC.complete();
         } else {

@@ -1,0 +1,20 @@
+{
+  "directions": [
+    "result-transfer-shape"
+  ],
+  "outcomeClass": "rejected",
+  "outcomeReason": "below_signal",
+  "changedBeliefs": [
+    "Post-exp-183 json_buf doubling reallocs are a negligible share (~50-60 us, ~1.3-1.5%) of a 4.2 ms 2 MB selectBytes() call on macOS arm64; JSON formatting dominates total wall and libmalloc extends large buffers cheaply, so per-statement json_buf pre-sizing does not repay persistent native cache state."
+  ],
+  "claims": [
+    {
+      "id": "291.1",
+      "text": "Pre-sizing reader->json_buf from a two-execution minimum byte hint stored on resqlite_cached_stmt moved post-shrink 2 MB selectBytes() by only -1.3% (4107 -> 4054 us, 5/7 wins) and -1.5% (4231 -> 4168 us, 7/7 wins), below the threshold needed to justify persistent native cache state; runtime reverted.",
+      "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · 7 alternating-order AB/BA pairs vs `v1-query-api` `ff45d03` · 2026-12"
+    }
+  ],
+  "nextSignals": [
+    "Do not reopen json_buf pre-sizing on macOS unless JSON serialization itself becomes ~5x faster or a platform allocator (e.g. Android/Windows) shows multi-hundred-microsecond realloc stalls."
+  ]
+}

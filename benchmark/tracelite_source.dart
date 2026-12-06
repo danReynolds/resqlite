@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 const pinnedTraceliteRepository = 'https://github.com/danReynolds/tracelite';
-const pinnedTraceliteRevision = '11159638962f5176678f02551a78180f5b9d3bba';
+const pinnedTraceliteRevision = 'fe8a34599354a8a3fd19d0a940ae8672604e9d2e';
 const pinnedTraceliteTag = '';
 
 final class TraceliteSourcePolicy {

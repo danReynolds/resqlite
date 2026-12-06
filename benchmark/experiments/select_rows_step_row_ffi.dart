@@ -149,13 +149,13 @@ Future<void> main() async {
 
       const sql = 'SELECT * FROM items';
       for (var i = 0; i < _warmup; i++) {
-        await db.select(sql);
+        await db.select(sql).get();
       }
 
       final samples = <double>[];
       for (var i = 0; i < _iterations; i++) {
         final sw = Stopwatch()..start();
-        await db.select(sql);
+        await db.select(sql).get();
         sw.stop();
         samples.add(sw.elapsedMicroseconds / 1000.0);
       }

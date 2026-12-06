@@ -183,10 +183,10 @@ Future<List<int>> _measureDuneShape({
       final device = await db.select(
         'SELECT ip, online FROM devices WHERE signing_key = ?',
         ['device-0'],
-      );
+      ).get();
       final peer = await db.select('SELECT online FROM peers WHERE key = ?', [
         'peer-0',
-      ]);
+      ]).get();
       if (matchRows) {
         if (device.single['ip'] != '100.65.$finalPhase.0' ||
             device.single['online'] != finalPhase ||
@@ -268,7 +268,7 @@ Future<List<int>> _measureWideShape({
       final sentinel = await db.select(
         'SELECT c0, c19 FROM wide WHERE id = ?',
         [rows - 1],
-      );
+      ).get();
       if (sentinel.single['c0'] != finalPhase ||
           sentinel.single['c19'] != finalPhase + 19) {
         throw StateError('Wide updates did not reach sentinel row');

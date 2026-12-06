@@ -41,10 +41,7 @@ void main() {
     });
 
     test('negative delta when candidate is faster; baseline is flagged', () {
-      final pass = AbPass(
-        baseline: [100, 100, 100],
-        candidate: [90, 90, 90],
-      );
+      final pass = AbPass(baseline: [100, 100, 100], candidate: [90, 90, 90]);
       expect(pass.deltaPct, closeTo(-10.0, 0.001));
       expect(pass.flaggedSideCvPct, pass.baselineCvPct);
     });
@@ -114,10 +111,7 @@ void main() {
 
     test('fewer than two runs on any side is inconclusive', () {
       final pass1 = AbPass(baseline: [100], candidate: [120]);
-      final pass2 = AbPass(
-        baseline: [100, 100],
-        candidate: [101, 101],
-      );
+      final pass2 = AbPass(baseline: [100, 100], candidate: [101, 101]);
       final result = classifyDriftFlag(pass1, pass2);
       expect(result.verdict, DriftVerdict.inconclusive);
       expect(result.reason, contains('>= 2 runs'));

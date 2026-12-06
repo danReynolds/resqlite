@@ -233,7 +233,7 @@ CREATE TABLE inserts(
             'lastInsertId=$lastInsertId expected affected=$operations.',
           );
         }
-        final rows = await db.select('SELECT COUNT(*) AS count FROM inserts');
+        final rows = await db.select('SELECT COUNT(*) AS count FROM inserts').get();
         if (rows.single['count'] != operations) {
           throw StateError(
             'Insert count was ${rows.single['count']}; expected $operations.',
@@ -248,7 +248,7 @@ Future<_GuardedTiming> _runActiveStreamGuard(_Options options) {
   return _withDatabase('stream', (db) async {
     await _createItems(db);
     final probe = _ValueStreamProbe(
-      db.stream('SELECT value FROM items WHERE id = 1'),
+      db.select('SELECT value FROM items WHERE id = 1').stream(),
     );
     try {
       await probe.waitForAtLeast(0);
@@ -446,7 +446,7 @@ Future<_TimingSeries> _runSlowWriteGuard(_Options options) {
         final rows = await db.select(
           'SELECT MIN(value) AS minimum, MAX(value) AS maximum '
           'FROM slow_items',
-        );
+        ).get();
         final row = rows.single;
         if (row['minimum'] != expectedValue ||
             row['maximum'] != expectedValue) {
@@ -517,7 +517,7 @@ Future<_GuardedTiming> _runConstraintErrorGuard(_Options options) {
     }
 
     final recovery = await db.execute(sql, const <Object?>[3, 'recovered']);
-    final rows = await db.select('SELECT COUNT(*) AS count FROM unique_items');
+    final rows = await db.select('SELECT COUNT(*) AS count FROM unique_items').get();
     if (recovery.affectedRows != 1 || rows.single['count'] != 2) {
       throw StateError('Writer did not recover after constraint errors.');
     }
@@ -647,7 +647,7 @@ Future<void> _createItems(Database db) async {
 }
 
 Future<void> _expectItemValue(Database db, int expected) async {
-  final rows = await db.select('SELECT value FROM items WHERE id = 1');
+  final rows = await db.select('SELECT value FROM items WHERE id = 1').get();
   final actual = rows.single['value'];
   if (actual != expected) {
     throw StateError('Item value was $actual; expected $expected.');

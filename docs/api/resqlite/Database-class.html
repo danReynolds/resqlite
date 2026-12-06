@@ -60,19 +60,28 @@
 on persistent worker isolates, keeping your UI thread free.</p>
 <pre class="language-dart"><code class="language-dart">final db = await Database.open('app.db');
 
-final rows = await db.select('SELECT * FROM users WHERE active = ?', [1]);
+final rows = await db.select('SELECT * FROM users WHERE active = ?', [1]).get();
 await db.execute('INSERT INTO users(name) VALUES (?)', ['Ada']);
 
-db.stream('SELECT * FROM users').listen((users) {
+db.select('SELECT * FROM users').stream().listen((users) {
   print('${users.length} users');
 });
+
+final summary = db.query((r) async {
+  final users = await r.select('SELECT * FROM users');
+  final count = await r.select('SELECT COUNT(*) AS c FROM posts');
+  return (users: users, postCount: count.first['c'] as int);
+});
+final initial = await summary.get();
+summary.stream().listen(print);
 
 await db.close();
 </code></pre>
 <p>See also:</p>
 <ul>
+<li><a href="../resqlite/Query-class.html">Query</a> and <a href="../resqlite/SqlQuery-class.html">SqlQuery</a>, for reusable one-shot and reactive reads</li>
+<li><a href="../resqlite/Reader-class.html">Reader</a>, for consistent read-only snapshots on the reader pool</li>
 <li><a href="../resqlite/Transaction-class.html">Transaction</a>, for multi-statement atomic writes with read visibility</li>
-<li><a href="../resqlite/StreamEngine-class.html">StreamEngine</a>, for the reactive query lifecycle internals</li>
 </ul>
 </section>
 
@@ -87,7 +96,7 @@ await db.close();
     <dl class="properties">
         <dt id="handle" class="property">
   <span class="name"><a href="../resqlite/Database/handle.html">handle</a></span>
-  <span class="signature">&#8594; <a href="https://api.flutter.dev/flutter/dart-ffi/Pointer-class.html">Pointer</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-ffi/Void-class.html">Void</a></span>&gt;</span></span>
+  <span class="signature">&#8594; <a href="https://api.dart.dev/stable/3.14.1/dart-ffi/Pointer-class.html">Pointer</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.dart.dev/stable/3.14.1/dart-ffi/Void-class.html">Void</a></span>&gt;</span></span>
   
 
 </dt>
@@ -98,8 +107,8 @@ await db.close();
 </dd>
 
         <dt id="hashCode" class="property inherited">
-  <span class="name"><a href="https://api.flutter.dev/flutter/dart-core/Object/hashCode.html">hashCode</a></span>
-  <span class="signature">&#8594; <a href="https://api.flutter.dev/flutter/dart-core/int-class.html">int</a></span>
+  <span class="name"><a href="https://api.dart.dev/stable/3.14.1/dart-core/Object/hashCode.html">hashCode</a></span>
+  <span class="signature">&#8594; <a href="https://api.dart.dev/stable/3.14.1/dart-core/int-class.html">int</a></span>
   
 
 </dt>
@@ -110,26 +119,14 @@ await db.close();
 </dd>
 
         <dt id="runtimeType" class="property inherited">
-  <span class="name"><a href="https://api.flutter.dev/flutter/dart-core/Object/runtimeType.html">runtimeType</a></span>
-  <span class="signature">&#8594; <a href="https://api.flutter.dev/flutter/dart-core/Type-class.html">Type</a></span>
+  <span class="name"><a href="https://api.dart.dev/stable/3.14.1/dart-core/Object/runtimeType.html">runtimeType</a></span>
+  <span class="signature">&#8594; <a href="https://api.dart.dev/stable/3.14.1/dart-core/Type-class.html">Type</a></span>
   
 
 </dt>
 <dd class="inherited">
   A representation of the runtime type of the object.
   <div class="features"><span class="feature">no setter</span><span class="feature">inherited</span></div>
-
-</dd>
-
-        <dt id="streamEngine" class="property">
-  <span class="name"><a href="../resqlite/Database/streamEngine.html">streamEngine</a></span>
-  <span class="signature">&#8594; <a href="../resqlite/StreamEngine-class.html">StreamEngine</a></span>
-  
-
-</dt>
-<dd>
-  The reactive query engine.
-  <div class="features"><span class="feature">no setter</span></div>
 
 </dd>
 
@@ -144,7 +141,7 @@ await db.close();
     <dl class="callables">
         <dt id="close" class="callable">
   <span class="name"><a href="../resqlite/Database/close.html">close</a></span><span class="signature">(<wbr>)
-    <span class="returntype parameter">&#8594; <a href="https://api.flutter.dev/flutter/dart-core/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter">void</span>&gt;</span></span>
+    <span class="returntype parameter">&#8594; <a href="https://api.dart.dev/stable/3.14.1/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter">void</span>&gt;</span></span>
   </span>
   
 
@@ -156,9 +153,22 @@ native resources.
 
 </dd>
 
+        <dt id="diagnostics" class="callable">
+  <span class="name"><a href="../resqlite/Database/diagnostics.html">diagnostics</a></span><span class="signature">(<wbr>)
+    <span class="returntype parameter">&#8594; <a href="https://api.dart.dev/stable/3.14.1/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="../resqlite/Diagnostics-class.html">Diagnostics</a></span>&gt;</span></span>
+  </span>
+  
+
+</dt>
+<dd>
+  Captures a per-connection diagnostic snapshot.
+  
+
+</dd>
+
         <dt id="execute" class="callable">
-  <span class="name"><a href="../resqlite/Database/execute.html">execute</a></span><span class="signature">(<wbr><span class="parameter" id="execute-param-sql"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a></span> <span class="parameter-name">sql</span>, [</span><span class="parameter" id="execute-param-parameters"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/List-class.html">List</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/Object-class.html">Object</a>?</span>&gt;</span></span> <span class="parameter-name">parameters</span> = <span class="default-value">const []</span></span>])
-    <span class="returntype parameter">&#8594; <a href="https://api.flutter.dev/flutter/dart-core/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="../resqlite/WriteResult-class.html">WriteResult</a></span>&gt;</span></span>
+  <span class="name"><a href="../resqlite/Database/execute.html">execute</a></span><span class="signature">(<wbr><span class="parameter" id="execute-param-sql"><span class="type-annotation"><a href="https://api.dart.dev/stable/3.14.1/dart-core/String-class.html">String</a></span> <span class="parameter-name">sql</span>, [</span><span class="parameter" id="execute-param-parameters"><span class="type-annotation"><a href="https://api.dart.dev/stable/3.14.1/dart-core/List-class.html">List</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.dart.dev/stable/3.14.1/dart-core/Object-class.html">Object</a>?</span>&gt;</span></span> <span class="parameter-name">parameters</span> = <span class="default-value">const []</span></span>])
+    <span class="returntype parameter">&#8594; <a href="https://api.dart.dev/stable/3.14.1/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="../resqlite/WriteResult-class.html">WriteResult</a></span>&gt;</span></span>
   </span>
   
 
@@ -170,8 +180,8 @@ native resources.
 </dd>
 
         <dt id="executeBatch" class="callable">
-  <span class="name"><a href="../resqlite/Database/executeBatch.html">executeBatch</a></span><span class="signature">(<wbr><span class="parameter" id="executeBatch-param-sql"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a></span> <span class="parameter-name">sql</span>, </span><span class="parameter" id="executeBatch-param-paramSets"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/List-class.html">List</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/List-class.html">List</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/Object-class.html">Object</a>?</span>&gt;</span></span>&gt;</span></span> <span class="parameter-name">paramSets</span></span>)
-    <span class="returntype parameter">&#8594; <a href="https://api.flutter.dev/flutter/dart-core/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter">void</span>&gt;</span></span>
+  <span class="name"><a href="../resqlite/Database/executeBatch.html">executeBatch</a></span><span class="signature">(<wbr><span class="parameter" id="executeBatch-param-sql"><span class="type-annotation"><a href="https://api.dart.dev/stable/3.14.1/dart-core/String-class.html">String</a></span> <span class="parameter-name">sql</span>, </span><span class="parameter" id="executeBatch-param-paramSets"><span class="type-annotation"><a href="https://api.dart.dev/stable/3.14.1/dart-core/List-class.html">List</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.dart.dev/stable/3.14.1/dart-core/List-class.html">List</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.dart.dev/stable/3.14.1/dart-core/Object-class.html">Object</a>?</span>&gt;</span></span>&gt;</span></span> <span class="parameter-name">paramSets</span></span>)
+    <span class="returntype parameter">&#8594; <a href="https://api.dart.dev/stable/3.14.1/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter">void</span>&gt;</span></span>
   </span>
   
 
@@ -184,7 +194,7 @@ transaction.
 </dd>
 
         <dt id="noSuchMethod" class="callable inherited">
-  <span class="name"><a href="https://api.flutter.dev/flutter/dart-core/Object/noSuchMethod.html">noSuchMethod</a></span><span class="signature">(<wbr><span class="parameter" id="noSuchMethod-param-invocation"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/Invocation-class.html">Invocation</a></span> <span class="parameter-name">invocation</span></span>)
+  <span class="name"><a href="https://api.dart.dev/stable/3.14.1/dart-core/Object/noSuchMethod.html">noSuchMethod</a></span><span class="signature">(<wbr><span class="parameter" id="noSuchMethod-param-invocation"><span class="type-annotation"><a href="https://api.dart.dev/stable/3.14.1/dart-core/Invocation-class.html">Invocation</a></span> <span class="parameter-name">invocation</span></span>)
     <span class="returntype parameter">&#8594; dynamic</span>
   </span>
   
@@ -196,49 +206,35 @@ transaction.
 
 </dd>
 
+        <dt id="query" class="callable">
+  <span class="name"><a href="../resqlite/Database/query.html">query</a></span><span class="signature">&lt;<wbr><span class="type-parameter">T</span>&gt;</span><span class="signature">(<wbr><span class="parameter" id="query-param-body"><span class="type-annotation"><a href="https://api.dart.dev/stable/3.14.1/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter">T</span>&gt;</span></span> <span class="parameter-name">body</span>(<span class="parameter" id="param-r"><span class="type-annotation"><a href="../resqlite/Reader-class.html">Reader</a></span> <span class="parameter-name">r</span></span>), {</span><span class="parameter" id="query-param-key"><span class="type-annotation"><a href="https://api.dart.dev/stable/3.14.1/dart-core/Object-class.html">Object</a>?</span> <span class="parameter-name">key</span>, </span><span class="parameter" id="query-param-equals"><span class="type-annotation"><a href="https://api.dart.dev/stable/3.14.1/dart-core/bool-class.html">bool</a></span> <span class="parameter-name">equals</span>(<span class="parameter" id="param-previous"><span class="type-annotation">T</span> <span class="parameter-name">previous</span>, </span><span class="parameter" id="param-next"><span class="type-annotation">T</span> <span class="parameter-name">next</span></span>)?</span>})
+    <span class="returntype parameter">&#8594; <a href="../resqlite/Query-class.html">Query</a><span class="signature">&lt;<wbr><span class="type-parameter">T</span>&gt;</span></span>
+  </span>
+  
+
+</dt>
+<dd>
+  Builds a reusable multi-statement read-snapshot <a href="../resqlite/Query-class.html">Query</a>.
+  
+
+</dd>
+
         <dt id="select" class="callable">
-  <span class="name"><a href="../resqlite/Database/select.html">select</a></span><span class="signature">(<wbr><span class="parameter" id="select-param-sql"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a></span> <span class="parameter-name">sql</span>, [</span><span class="parameter" id="select-param-parameters"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/List-class.html">List</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/Object-class.html">Object</a>?</span>&gt;</span></span> <span class="parameter-name">parameters</span> = <span class="default-value">const []</span></span>])
-    <span class="returntype parameter">&#8594; <a href="https://api.flutter.dev/flutter/dart-core/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/List-class.html">List</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/Map-class.html">Map</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a></span>, <span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/Object-class.html">Object</a>?</span>&gt;</span></span>&gt;</span></span>&gt;</span></span>
+  <span class="name"><a href="../resqlite/Database/select.html">select</a></span><span class="signature">(<wbr><span class="parameter" id="select-param-sql"><span class="type-annotation"><a href="https://api.dart.dev/stable/3.14.1/dart-core/String-class.html">String</a></span> <span class="parameter-name">sql</span>, [</span><span class="parameter" id="select-param-parameters"><span class="type-annotation"><a href="https://api.dart.dev/stable/3.14.1/dart-core/List-class.html">List</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.dart.dev/stable/3.14.1/dart-core/Object-class.html">Object</a>?</span>&gt;</span></span> <span class="parameter-name">parameters</span> = <span class="default-value">const []</span></span>])
+    <span class="returntype parameter">&#8594; <a href="../resqlite/SqlQuery-class.html">SqlQuery</a></span>
   </span>
   
 
 </dt>
 <dd>
-  Runs a query and returns all matching rows.
-  
-
-</dd>
-
-        <dt id="selectBytes" class="callable">
-  <span class="name"><a href="../resqlite/Database/selectBytes.html">selectBytes</a></span><span class="signature">(<wbr><span class="parameter" id="selectBytes-param-sql"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a></span> <span class="parameter-name">sql</span>, [</span><span class="parameter" id="selectBytes-param-parameters"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/List-class.html">List</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/Object-class.html">Object</a>?</span>&gt;</span></span> <span class="parameter-name">parameters</span> = <span class="default-value">const []</span></span>])
-    <span class="returntype parameter">&#8594; <a href="https://api.flutter.dev/flutter/dart-core/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-typed_data/Uint8List-class.html">Uint8List</a></span>&gt;</span></span>
-  </span>
-  
-
-</dt>
-<dd>
-  Executes a query and returns the result as JSON-encoded bytes.
-  
-
-</dd>
-
-        <dt id="stream" class="callable">
-  <span class="name"><a href="../resqlite/Database/stream.html">stream</a></span><span class="signature">(<wbr><span class="parameter" id="stream-param-sql"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a></span> <span class="parameter-name">sql</span>, [</span><span class="parameter" id="stream-param-parameters"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/List-class.html">List</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/Object-class.html">Object</a>?</span>&gt;</span></span> <span class="parameter-name">parameters</span> = <span class="default-value">const []</span></span>])
-    <span class="returntype parameter">&#8594; <a href="https://api.flutter.dev/flutter/dart-core/Stream-class.html">Stream</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/List-class.html">List</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/Map-class.html">Map</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a></span>, <span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/Object-class.html">Object</a>?</span>&gt;</span></span>&gt;</span></span>&gt;</span></span>
-  </span>
-  
-
-</dt>
-<dd>
-  Creates a reactive query that re-emits results when underlying tables
-change.
+  Builds a reusable single-statement SQL <a href="../resqlite/SqlQuery-class.html">SqlQuery</a>.
   
 
 </dd>
 
         <dt id="toString" class="callable inherited">
-  <span class="name"><a href="https://api.flutter.dev/flutter/dart-core/Object/toString.html">toString</a></span><span class="signature">(<wbr>)
-    <span class="returntype parameter">&#8594; <a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a></span>
+  <span class="name"><a href="https://api.dart.dev/stable/3.14.1/dart-core/Object/toString.html">toString</a></span><span class="signature">(<wbr>)
+    <span class="returntype parameter">&#8594; <a href="https://api.dart.dev/stable/3.14.1/dart-core/String-class.html">String</a></span>
   </span>
   
 
@@ -250,8 +246,8 @@ change.
 </dd>
 
         <dt id="transaction" class="callable">
-  <span class="name"><a href="../resqlite/Database/transaction.html">transaction</a></span><span class="signature">&lt;<wbr><span class="type-parameter">T</span>&gt;</span><span class="signature">(<wbr><span class="parameter" id="transaction-param-body"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter">T</span>&gt;</span></span> <span class="parameter-name">body</span>(<span class="parameter" id="param-tx"><span class="type-annotation"><a href="../resqlite/Transaction-class.html">Transaction</a></span> <span class="parameter-name">tx</span></span>)</span>)
-    <span class="returntype parameter">&#8594; <a href="https://api.flutter.dev/flutter/dart-core/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter">T</span>&gt;</span></span>
+  <span class="name"><a href="../resqlite/Database/transaction.html">transaction</a></span><span class="signature">&lt;<wbr><span class="type-parameter">T</span>&gt;</span><span class="signature">(<wbr><span class="parameter" id="transaction-param-body"><span class="type-annotation"><a href="https://api.dart.dev/stable/3.14.1/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter">T</span>&gt;</span></span> <span class="parameter-name">body</span>(<span class="parameter" id="param-tx"><span class="type-annotation"><a href="../resqlite/Transaction-class.html">Transaction</a></span> <span class="parameter-name">tx</span></span>)</span>)
+    <span class="returntype parameter">&#8594; <a href="https://api.dart.dev/stable/3.14.1/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter">T</span>&gt;</span></span>
   </span>
   
 
@@ -271,8 +267,8 @@ change.
     <h2>Operators</h2>
     <dl class="callables">
         <dt id="operator ==" class="callable inherited">
-  <span class="name"><a href="https://api.flutter.dev/flutter/dart-core/Object/operator_equals.html">operator ==</a></span><span class="signature">(<wbr><span class="parameter" id="==-param-other"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/Object-class.html">Object</a></span> <span class="parameter-name">other</span></span>)
-    <span class="returntype parameter">&#8594; <a href="https://api.flutter.dev/flutter/dart-core/bool-class.html">bool</a></span>
+  <span class="name"><a href="https://api.dart.dev/stable/3.14.1/dart-core/Object/operator_equals.html">operator ==</a></span><span class="signature">(<wbr><span class="parameter" id="==-param-other"><span class="type-annotation"><a href="https://api.dart.dev/stable/3.14.1/dart-core/Object-class.html">Object</a></span> <span class="parameter-name">other</span></span>)
+    <span class="returntype parameter">&#8594; <a href="https://api.dart.dev/stable/3.14.1/dart-core/bool-class.html">bool</a></span>
   </span>
   
 
@@ -291,8 +287,8 @@ change.
     <h2>Static Methods</h2>
     <dl class="callables">
         <dt id="open" class="callable">
-  <span class="name"><a href="../resqlite/Database/open.html">open</a></span><span class="signature">(<wbr><span class="parameter" id="open-param-path"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a></span> <span class="parameter-name">path</span>, {</span><span class="parameter" id="open-param-encryptionKey"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a>?</span> <span class="parameter-name">encryptionKey</span></span>})
-    <span class="returntype parameter">&#8594; <a href="https://api.flutter.dev/flutter/dart-core/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="../resqlite/Database-class.html">Database</a></span>&gt;</span></span>
+  <span class="name"><a href="../resqlite/Database/open.html">open</a></span><span class="signature">(<wbr><span class="parameter" id="open-param-path"><span class="type-annotation"><a href="https://api.dart.dev/stable/3.14.1/dart-core/String-class.html">String</a></span> <span class="parameter-name">path</span>, {</span><span class="parameter" id="open-param-encryptionKey"><span class="type-annotation"><a href="https://api.dart.dev/stable/3.14.1/dart-core/String-class.html">String</a>?</span> <span class="parameter-name">encryptionKey</span>, </span><span class="parameter" id="open-param-extensions"><span class="type-annotation"><a href="https://api.dart.dev/stable/3.14.1/dart-core/Iterable-class.html">Iterable</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="../resqlite/ResqliteExtension-class.html">ResqliteExtension</a></span>&gt;</span></span> <span class="parameter-name">extensions</span> = <span class="default-value">const []</span></span>})
+    <span class="returntype parameter">&#8594; <a href="https://api.dart.dev/stable/3.14.1/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="../resqlite/Database-class.html">Database</a></span>&gt;</span></span>
   </span>
   
 
@@ -330,7 +326,7 @@ change.
 <footer>
   <span class="no-break">
     resqlite
-      0.1.0
+      1.0.0
   </span>
   
 </footer>

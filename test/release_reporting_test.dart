@@ -48,7 +48,11 @@ void main() {
       );
       expect(
         comparison,
-        anyOf(contains('⚪ Within noise'), contains('🟢 Win'), contains('🔴 Regression')),
+        anyOf(
+          contains('⚪ Within noise'),
+          contains('🟢 Win'),
+          contains('🔴 Regression'),
+        ),
       );
     });
   });

@@ -121,7 +121,7 @@ The preferred workflow is the wrapper:
 
 ```bash
 git clone https://github.com/danReynolds/tracelite /path/to/tracelite
-git -C /path/to/tracelite checkout 11159638962f5176678f02551a78180f5b9d3bba
+git -C /path/to/tracelite checkout fe8a34599354a8a3fd19d0a940ae8672604e9d2e
 
 dart run benchmark/profile/run_tracelite_profile.dart \
   --tracelite-root=/path/to/tracelite \
@@ -145,7 +145,7 @@ consume. The markdown siblings are review summaries over that data.
 The wrapper deliberately shells out to a pinned local tracelite checkout instead
 of adding tracelite as a resqlite dependency. It records `tracelite_source` in
 the manifest and fails if the checkout is not at the default production pin
-`11159638962f5176678f02551a78180f5b9d3bba` or is dirty. Use
+`fe8a34599354a8a3fd19d0a940ae8672604e9d2e` or is dirty. Use
 `--allow-unpinned-tracelite` or `--allow-dirty-tracelite` only for local
 tracelite development. The package code only keeps the compile-time trace
 emitters.

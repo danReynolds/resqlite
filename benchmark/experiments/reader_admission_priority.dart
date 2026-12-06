@@ -358,7 +358,7 @@ Future<int> _sample(resqlite.Database db, _Lane lane) async {
       for (var n = 0; n < lane.repeats; n++) {
         _check(
           lane,
-          await db.select(lane.selectSql, lane.selectParams),
+          await db.select(lane.selectSql, lane.selectParams).get(),
           expect,
         );
       }
@@ -367,17 +367,17 @@ Future<int> _sample(resqlite.Database db, _Lane lane) async {
 
     case _Mode.underLoad:
       final background = [
-        for (var i = 0; i < _poolWidth; i++) db.select(_largeSql),
+        for (var i = 0; i < _poolWidth; i++) db.select(_largeSql).get(),
       ];
       // Only the first read is timed: it is the only one issued into a
       // saturated pool. See [_underLoadTrailingReads].
       final sw = Stopwatch()..start();
-      _check(lane, await db.select(lane.selectSql, lane.selectParams), expect);
+      _check(lane, await db.select(lane.selectSql, lane.selectParams).get(), expect);
       sw.stop();
       for (var n = 0; n < _underLoadTrailingReads; n++) {
         _check(
           lane,
-          await db.select(lane.selectSql, lane.selectParams),
+          await db.select(lane.selectSql, lane.selectParams).get(),
           expect,
         );
       }
@@ -388,12 +388,12 @@ Future<int> _sample(resqlite.Database db, _Lane lane) async {
       // Large reads first so the point reads arrive behind a queue that is
       // already four deep, which is what FIFO admission makes them pay for.
       final large = [
-        for (var i = 0; i < _queuedLarge; i++) db.select(_largeSql),
+        for (var i = 0; i < _queuedLarge; i++) db.select(_largeSql).get(),
       ];
       final sw = Stopwatch()..start();
       final points = await Future.wait([
         for (var n = 0; n < _queuedPoint; n++)
-          db.select(lane.selectSql, lane.selectParams),
+          db.select(lane.selectSql, lane.selectParams).get(),
       ]);
       sw.stop();
       for (final result in points) {
@@ -405,10 +405,10 @@ Future<int> _sample(resqlite.Database db, _Lane lane) async {
     case _Mode.bulkMixed:
       // One point read first: it is what arms the reservation, since a pool
       // that has not seen a cheap read recently does not hold a worker back.
-      await db.select(_pointSql, const [17]);
+      await db.select(_pointSql, const [17]).get();
       final sw = Stopwatch()..start();
       final results = await Future.wait([
-        for (var i = 0; i < _poolWidth; i++) db.select(_largeSql),
+        for (var i = 0; i < _poolWidth; i++) db.select(_largeSql).get(),
       ]);
       sw.stop();
       for (final result in results) {
@@ -419,7 +419,7 @@ Future<int> _sample(resqlite.Database db, _Lane lane) async {
     case _Mode.bulkCold:
       final sw = Stopwatch()..start();
       final results = await Future.wait([
-        for (var i = 0; i < _poolWidth; i++) db.select(_largeSql),
+        for (var i = 0; i < _poolWidth; i++) db.select(_largeSql).get(),
       ]);
       sw.stop();
       for (final result in results) {
@@ -434,10 +434,10 @@ Future<int> _sample(resqlite.Database db, _Lane lane) async {
       // has to keep finite.
       final cheap = [
         for (var i = 0; i < _starvationCheapReads; i++)
-          db.select(_pointSql, [17 + (i % 8)]),
+          db.select(_pointSql, [17 + (i % 8)]).get(),
       ];
       final sw = Stopwatch()..start();
-      final result = await db.select(_largeSql);
+      final result = await db.select(_largeSql).get();
       sw.stop();
       _check(lane, result, expect);
       await Future.wait(cheap);
@@ -448,7 +448,7 @@ Future<int> _sample(resqlite.Database db, _Lane lane) async {
       for (var round = 0; round < _concurrentRounds; round++) {
         final results = await Future.wait([
           for (var n = 0; n < lane.repeats; n++)
-            db.select('SELECT * FROM items WHERE id = ? -- c$n', [17 + n]),
+            db.select('SELECT * FROM items WHERE id = ? -- c$n', [17 + n]).get(),
         ]);
         for (final result in results) {
           _check(lane, result, expect);

@@ -54,9 +54,9 @@
 
     <section class="multi-line-signature">
       
-<span class="returntype"><a href="https://api.flutter.dev/flutter/dart-core/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/List-class.html">List</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/Map-class.html">Map</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a></span>, <span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/Object-class.html">Object</a>?</span>&gt;</span></span>&gt;</span></span>&gt;</span></span>
-<span class="name ">select</span>(<wbr><ol class="parameter-list single-line"> <li><span class="parameter" id="select-param-sql"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a></span> <span class="parameter-name">sql</span>, [</span></li>
-<li><span class="parameter" id="select-param-parameters"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/List-class.html">List</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/Object-class.html">Object</a>?</span>&gt;</span></span> <span class="parameter-name">parameters</span> = <span class="default-value">const []</span></span></li>
+<span class="returntype"><a href="../../resqlite/SqlQuery-class.html">SqlQuery</a></span>
+<span class="name ">select</span>(<wbr><ol class="parameter-list single-line"> <li><span class="parameter" id="select-param-sql"><span class="type-annotation"><a href="https://api.dart.dev/stable/3.14.1/dart-core/String-class.html">String</a></span> <span class="parameter-name">sql</span>, [</span></li>
+<li><span class="parameter" id="select-param-parameters"><span class="type-annotation"><a href="https://api.dart.dev/stable/3.14.1/dart-core/List-class.html">List</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.dart.dev/stable/3.14.1/dart-core/Object-class.html">Object</a>?</span>&gt;</span></span> <span class="parameter-name">parameters</span> = <span class="default-value">const []</span></span></li>
 </ol>])
 
       
@@ -64,54 +64,26 @@
     </section>
     
 <section class="desc markdown">
-  <p>Runs a query and returns all matching rows.</p>
-<pre class="language-dart"><code class="language-dart">final users = await db.select(
+  <p>Builds a reusable single-statement SQL <a href="../../resqlite/SqlQuery-class.html">SqlQuery</a>.</p>
+<p>Call <a href="../../resqlite/SqlQuery/get.html">SqlQuery.get</a> to run once, <a href="../../resqlite/SqlQuery/stream.html">SqlQuery.stream</a> to observe reactively,
+<a href="../../resqlite/SqlQuery/bytes.html">SqlQuery.bytes</a> for zero-copy C-serialized JSON bytes, or <a href="../../resqlite/SqlQuery/map.html">SqlQuery.map</a>
+to derive a transformed <a href="../../resqlite/Query-class.html">Query</a>.</p>
+<pre class="language-dart"><code class="language-dart">final activeUsers = db.select(
   'SELECT id, name FROM users WHERE active = ?',
   [1],
 );
-for (final user in users) {
-  print('${user['id']}: ${user['name']}');
-}
+final rows = await activeUsers.get();
+final stream = activeUsers.stream();
+final json = await activeUsers.bytes();
 </code></pre>
-<p>The <code>parameters</code> list is bound positionally to <code>?</code> placeholders in
-<code>sql</code>. Returns an empty list if no rows match.</p>
-<p>The returned rows are lightweight <a href="../../resqlite/Row-class.html">Row</a> views over a shared result
-buffer — accessing <code>row['column']</code> is a hash lookup, not a map copy.
-Use <code>Map&lt;String, Object?&gt;.from(row)</code> if you need a mutable copy.</p>
-<p>Runs on a background worker isolate. The main isolate only receives
-the finished result.</p>
-<p>Throws a <a href="../../resqlite/ResqliteQueryException-class.html">ResqliteQueryException</a> if the SQL is malformed.</p>
-<p>See also:</p>
-<ul>
-<li><a href="../../resqlite/Database/selectBytes.html">selectBytes</a>, for JSON-encoded results without Dart object allocation</li>
-<li><a href="../../resqlite/Database/stream.html">stream</a>, for reactive queries that re-emit on writes</li>
-</ul>
 </section>
 
 
     
 <section class="summary source-code" id="source">
   <h2><span>Implementation</span></h2>
-  <pre class="language-dart"><code class="language-dart">Future&lt;List&lt;Map&lt;String, Object?&gt;&gt;&gt; select(
-  String sql, [
-  List&lt;Object?&gt; parameters = const [],
-]) async {
-  final transaction = Transaction.current;
-  if (transaction != null) {
-    return transaction.select(sql, parameters);
-  }
-
-  _ensureOpen();
-
-  final pool = await _readerPool;
-  &#47;&#47; No post-await _ensureOpen re-check: if close() has run while we
-  &#47;&#47; were parked, the pool itself now rejects dispatch with
-  &#47;&#47; ResqliteConnectionException (see ReaderPool._dispatch). That lets
-  &#47;&#47; *in-flight* reads that had already dispatched to a worker finish
-  &#47;&#47; via the pool&#39;s drain semantics, while reads still parked on the
-  &#47;&#47; pool future bail out cleanly.
-  return pool.select(sql, parameters);
-}</code></pre>
+  <pre class="language-dart"><code class="language-dart">SqlQuery select(String sql, [List&lt;Object?&gt; parameters = const []]) =&gt;
+    SqlQuery._(this, sql, parameters);</code></pre>
 </section>
 
 
@@ -139,7 +111,7 @@ the finished result.</p>
 <footer>
   <span class="no-break">
     resqlite
-      0.1.0
+      1.0.0
   </span>
   
 </footer>

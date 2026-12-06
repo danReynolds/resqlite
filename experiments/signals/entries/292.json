@@ -1,0 +1,38 @@
+{
+  "directions": [
+    "result-transfer-shape"
+  ],
+  "outcomeClass": "accepted",
+  "outcomeReason": "performance",
+  "changedBeliefs": [
+    "Mirroring each worker's 128-entry schemaCache on _WorkerSlot by monotonic schemaId (with exact eviction propagation and sacrifice/crash/close clearing) lets warm select replies omit RowSchema, its HashMap, and column-name strings from SendPort graph copies entirely.",
+    "Sharing one RowSchema instance on the main isolate across calls makes exp 288's literal self-interning persist across queries, collapsing 15 literal column reads on row 0 of a 1-row result from +0.72 us down to +0.01 us."
+  ],
+  "claims": [
+    {
+      "id": "292.1",
+      "text": "Mirroring RowSchema by monotonic per-worker schemaId on _WorkerSlot via WireResultSet improves 15-col 1-row select+consume by -12.9% / -8.7% across two independent 7-pair AOT sweeps (11/14 wins), 15-col 10-row reads by -5.4% / -2.6% (14/14 wins), and 4-select db.query() by -12.4% / -2.3% (10/14 wins), while 1-col, 5k-row, and 75k-slot sacrifice guards stay faster or neutral.",
+      "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · two independent 7-pair AB/BA sweeps vs `v1-query-api` `7775d29` · 2026-12",
+      "edges": [
+        {
+          "type": "dependsOn",
+          "target": "288.1"
+        }
+      ]
+    },
+    {
+      "id": "292.2",
+      "text": "On 15-col 1-row reads (6.80 -> 5.92 us, -0.88 us total), skipping the SendPort RowSchema/HashMap copy accounts for -0.17 us (fetch-only 6.08 -> 5.91 us) and persisting exp 288's literal self-interning across queries accounts for the remaining -0.71 us (reducing 15 literal row-0 lookups from +0.72 us to +0.01 us).",
+      "conditions": "arm64 macOS 27.2.1 · Dart 3.14.1 · AOT CLI · `point_15col_1row_fetch` vs `point_15col_1row_read` decomposition · 2026-12",
+      "edges": [
+        {
+          "type": "dependsOn",
+          "target": "288.1"
+        }
+      ]
+    }
+  ],
+  "nextSignals": [
+    "The writer isolate (tx.select) still uses RawQueryResult.toResultSet() and sends RowSchema on every call; if read-heavy write transactions emerge as a hot path, the same WireResultSet mirror applies directly to the writer port."
+  ]
+}

@@ -32,9 +32,9 @@ void main() async {
       reCs.add(rc);
       var ec = 0;
 
-      final s = db.stream(
+      final s = db.select(
         "SELECT COUNT(*) as cnt, '${iter}_$i' as sid FROM items",
-      );
+      ).stream();
       subs.add(
         s.listen((_) {
           ec++;

@@ -1,0 +1,7 @@
+{
+  "file": "294-packed-ascii-scratch-decode.md",
+  "title": "Pack short ASCII cells into a native scratch view in resqlite_step_row (rejected)",
+  "impact": "Rejected (regression): fusing exp 259's ASCII check with copying short (<= 256 B) TEXT cells into a persistent 4 KiB native scratch view won -4.6% on ascii_8col_3k but regressed +4.8% (0/7 wins) on short 3-16 B ASCII (ascii_6col_5k) and leaned +2.2% slower on UTF-8. Dart's 3-arg String.fromCharCodes(buf, start, end) slice path plus speculative C copies lost to the 0-offset asTypedList fast path on short strings. Reverted cleanly.",
+  "status": "rejected",
+  "link": ""
+}

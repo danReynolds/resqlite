@@ -5,18 +5,20 @@ kicker: worker isolates
 zone: workers
 diagram: readers
 directions: []
-extraClaims: [120.1, 239.1, 244.1, 246.1, 236.1, 183.1, 174.1]
+extraClaims: [120.1, 239.1, 244.1, 246.1, 236.1, 183.1, 174.1, 289.1, 292.1, 293.1]
 feeds: [native]
 section: architecture
 ---
 
-Reads run on a pool of two to four persistent worker isolates, each bound to its own read-only SQLite connection against the shared WAL. The whole arrangement exists to keep a 1,000-row read at [[bench:Select → Maps / 1000 rows / resqlite select() ~ 0.319 +-20%]] ms of wall time while charging the main isolate only [[bench:Select → Maps / 1000 rows / resqlite select() [main] ~ 0.051 +-30%]] ms of it — the number that actually competes with a frame. The pool exists to avoid a cost that is invisible until you look for it: spawning an isolate per query costs about 0.08 ms, which on small reads is most of the query. Keeping workers alive amortizes that to zero, and keeping the *C* state alive — connections, prepared-statement caches — means even a worker's death does not throw away the expensive parts.
+Reads run on a pool of two to four persistent worker isolates, each bound to its own read-only SQLite connection against the shared WAL. The whole arrangement exists to keep a 1,000-row read at [[bench:Select → Maps / 1000 rows / resqlite select() ~ 0.274 +-20%]] ms of wall time while charging the main isolate only [[bench:Select → Maps / 1000 rows / resqlite select() [main] ~ 0.058 +-30%]] ms of it — the number that actually competes with a frame. The pool exists to avoid a cost that is invisible until you look for it: spawning an isolate per query costs about 0.08 ms, which on small reads is most of the query. Keeping workers alive amortizes that to zero, and keeping the *C* state alive — connections, prepared-statement caches — means even a worker's death does not throw away the expensive parts.
 
 Pool size is measured, not guessed: throughput plateaus at four workers, and going wider actively regresses stream-heavy workloads because each completed re-query queues another microtask ahead of pending writes.
 
 ## Dispatch, parking, and the lifecycle
 
 Dispatch is round-robin with busy tracking. A worker is available when it is alive, has published its command port, and has no query in flight. When every worker is busy the caller parks on a FIFO waiter, and each worker-free event wakes exactly one — not a shared future every parked dispatcher observes, which is how a wake storm starts.
+
+Multi-statement `db.query((r) async { ... })` read snapshots lease a worker from the same pool inside a `BEGIN DEFERRED` … `ROLLBACK` WAL read transaction using pre-prepared native control statements. Both boundary round trips are eliminated: `beginReadTx` piggybacks onto the first read request, and `ReaderLease.release()` sends a fire-and-forget FIFO `ROLLBACK` (fenced synchronously on `ReaderPool.close()`) for −10.9% to −14.2% lower snapshot latency [[289.1]]. Concurrent `(r.select(...), ...).wait` calls inside a snapshot pipeline over the leased worker's FIFO `SendPort` rather than serializing round-trip by round-trip (−14.2% to −20.1% on multi-select snapshots and streams) [[293.1]], and each worker mirrors its cached `RowSchema`s by `schemaId` onto the main isolate so warm reads skip schema deep-copies (−8.7% to −12.9% on 15-column reads) [[292.1]].
 
 The interesting part of the lifecycle is what happens when a result is large enough to sacrifice. The worker calls `Isolate.exit` with the result, and its slot goes unavailable until a replacement isolate spawns, opens its connection, and publishes a new port. Both the payload and the exit notification arrive on the same port, so FIFO ordering guarantees the result is processed before the death is — which is what makes the whole scheme race-free rather than merely usually-correct.
 

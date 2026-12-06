@@ -24,25 +24,29 @@ void main() {
     final ftsRows = await db.select(
       'SELECT title FROM docs WHERE docs MATCH ?',
       ['FTS5'],
-    );
+    ).get();
     expect(ftsRows.single['title'], 'SQLite');
 
-    final jsonRows = await db.select(
-      r'''
+    final jsonRows = await db
+        .select(
+          r'''
       SELECT
         json_extract(?, '$.name') AS name,
         json_each.value AS count
       FROM json_each(?)
       WHERE json_each.key = 'count'
       ''',
-      ['{"name":"Ada"}', '{"count":7}'],
-    );
+          ['{"name":"Ada"}', '{"count":7}'],
+        )
+        .get();
     expect(jsonRows.single['name'], 'Ada');
     expect(jsonRows.single['count'], 7);
 
-    final mathRows = await db.select(
-      'SELECT sqrt(9.0) AS root, pow(2.0, 5.0) AS power, sin(0.0) AS sine',
-    );
+    final mathRows = await db
+        .select(
+          'SELECT sqrt(9.0) AS root, pow(2.0, 5.0) AS power, sin(0.0) AS sine',
+        )
+        .get();
     expect(mathRows.single['root'], 3.0);
     expect(mathRows.single['power'], 32.0);
     expect(mathRows.single['sine'], 0.0);

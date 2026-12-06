@@ -202,7 +202,7 @@ void main() {
         const sql = 'SELECT * FROM items ORDER BY id LIMIT ?';
         for (var round = 0; round < 4; round++) {
           for (final limit in [4000, 1, 900, 4000, 50]) {
-            final rows = await db.select(sql, [limit]);
+            final rows = await db.select(sql, [limit]).get();
             expect(rows.length, limit);
             expect(rows.first['name'], 'item 0');
             expect(rows.last['name'], 'item ${limit - 1}');
@@ -217,14 +217,14 @@ void main() {
       // result outgrow it repeatedly so the buffer has to fall back to
       // doubling on top of the hinted size.
       await seed(initialResultRows + 10);
-      expect((await db.select(sql)).length, initialResultRows + 10);
-      expect((await db.select(sql)).length, initialResultRows + 10);
+      expect((await db.select(sql).get()).length, initialResultRows + 10);
+      expect((await db.select(sql).get()).length, initialResultRows + 10);
 
       var total = initialResultRows + 10;
       for (final added in [500, 2000, 6000]) {
         await seed(added);
         total += added;
-        final rows = await db.select(sql);
+        final rows = await db.select(sql).get();
         expect(rows.length, total);
         expect(rows.last['id'], total);
       }
@@ -240,9 +240,9 @@ void main() {
         const sql = 'SELECT * FROM items ORDER BY id LIMIT ?';
         for (var round = 0; round < 3; round++) {
           for (var i = 0; i < 6; i++) {
-            expect((await db.select(sql, [1])).length, 1);
+            expect((await db.select(sql, [1]).get()).length, 1);
           }
-          final rows = await db.select(sql, [5000]);
+          final rows = await db.select(sql, [5000]).get();
           expect(rows.length, 5000);
           expect(rows.first['name'], 'item 0');
           expect(rows.last['name'], 'item 4999');
@@ -253,10 +253,10 @@ void main() {
     test('an empty result decodes and then grows correctly', () async {
       const sql = 'SELECT * FROM items ORDER BY id';
       for (var i = 0; i < 6; i++) {
-        expect((await db.select(sql)).length, 0);
+        expect((await db.select(sql).get()).length, 0);
       }
       await seed(700);
-      final rows = await db.select(sql);
+      final rows = await db.select(sql).get();
       expect(rows.length, 700);
       expect(rows.last['name'], 'item 699');
     });
@@ -264,11 +264,11 @@ void main() {
     test('a shrinking result never returns stale rows', () async {
       await seed(5000);
       const sql = 'SELECT * FROM items ORDER BY id';
-      expect((await db.select(sql)).length, 5000);
-      expect((await db.select(sql)).length, 5000);
+      expect((await db.select(sql).get()).length, 5000);
+      expect((await db.select(sql).get()).length, 5000);
 
       await db.execute('DELETE FROM items WHERE id > 12');
-      final rows = await db.select(sql);
+      final rows = await db.select(sql).get();
       expect(rows.length, 12);
       expect(rows.last['name'], 'item 11');
     });

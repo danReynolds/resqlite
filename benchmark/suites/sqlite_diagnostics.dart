@@ -58,7 +58,7 @@ Future<String> runSqliteDiagnosticsBenchmark() async {
     for (var i = 0; i < _pointLookups; i++) {
       await db.select('SELECT * FROM items WHERE id = ?', [
         i % _seedRowCount + 1,
-      ]);
+      ]).get();
     }
     return _snapshot(db);
   });
@@ -69,7 +69,7 @@ Future<String> runSqliteDiagnosticsBenchmark() async {
     for (var i = 0; i < _distinctStmtCount; i++) {
       await db.select('SELECT * FROM items WHERE id = ? /* diag_stmt_$i */', [
         i % _seedRowCount + 1,
-      ]);
+      ]).get();
     }
     return _snapshot(db);
   });
@@ -171,7 +171,7 @@ Future<void> _seedJsonBufWorkload(Database db) async {
 Future<void> _exerciseJsonBufReclaim(Database db) async {
   const smallSql = 'SELECT id, body FROM small_bytes ORDER BY id';
   const largeSql = 'SELECT id, body FROM large_bytes ORDER BY id';
-  final largeProbe = (await db.selectBytes(largeSql)).bytes;
+  final largeProbe = (await db.select(largeSql).bytes()).bytes;
   if (largeProbe.length <= 1024 * 1024) {
     throw StateError(
       'large selectBytes diagnostic payload was ${largeProbe.length} bytes; '
@@ -180,10 +180,10 @@ Future<void> _exerciseJsonBufReclaim(Database db) async {
   }
 
   await Future.wait([
-    for (var i = 0; i < _jsonBufLargeBurstReads; i++) db.selectBytes(largeSql),
+    for (var i = 0; i < _jsonBufLargeBurstReads; i++) db.select(largeSql).bytes(),
   ]);
   for (var i = 0; i < _jsonBufSettleReads; i++) {
-    await db.selectBytes(smallSql);
+    await db.select(smallSql).bytes();
   }
 }
 
@@ -192,7 +192,7 @@ Future<void> _warmReaders(Database db) async {
   // default four-reader pool and load schema / one prepared statement on
   // each connection before we snapshot.
   for (var i = 0; i < 4; i++) {
-    await db.select('SELECT * FROM items WHERE id = ?', [i + 1]);
+    await db.select('SELECT * FROM items WHERE id = ?', [i + 1]).get();
   }
 }
 

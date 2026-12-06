@@ -46,7 +46,7 @@ Future<void> main() async {
     // --- One-off isolates (Database.select) ---
     print('Warming up select()...');
     for (var i = 0; i < _warmup; i++) {
-      await db.select(sql, [(i % _seedRows) + 1]);
+      await db.select(sql, [(i % _seedRows) + 1]).get();
     }
 
     print('Benchmarking select() (one-off isolates)...');
@@ -54,7 +54,7 @@ Future<void> main() async {
     final selectSw = Stopwatch()..start();
     for (var i = 0; i < _lookups; i++) {
       final sw = Stopwatch()..start();
-      final rows = await db.select(sql, [(i % _seedRows) + 1]);
+      final rows = await db.select(sql, [(i % _seedRows) + 1]).get();
       sw.stop();
       assert(rows.length == 1);
       selectTimings.add(sw.elapsedMicroseconds);
@@ -71,7 +71,7 @@ Future<void> main() async {
     print('');
     print('Warming up selectBytes()...');
     for (var i = 0; i < _warmup; i++) {
-      await db.selectBytes(sql, [(i % _seedRows) + 1]);
+      await db.select(sql, [(i % _seedRows) + 1]).bytes();
     }
 
     print('Benchmarking selectBytes()...');
@@ -79,7 +79,7 @@ Future<void> main() async {
     final bytesSw = Stopwatch()..start();
     for (var i = 0; i < _lookups; i++) {
       final sw = Stopwatch()..start();
-      await db.selectBytes(sql, [(i % _seedRows) + 1]);
+      await db.select(sql, [(i % _seedRows) + 1]).bytes();
       sw.stop();
       bytesTimings.add(sw.elapsedMicroseconds);
     }

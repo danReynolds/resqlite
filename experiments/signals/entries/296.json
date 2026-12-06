@@ -1,0 +1,27 @@
+{
+  "directions": [
+    "transaction-control-paths"
+  ],
+  "outcomeClass": "accepted",
+  "outcomeReason": "performance",
+  "changedBeliefs": [
+    "Sending BeginRequest fire-and-forget onto the writer isolate's FIFO SendPort removes the BEGIN IMMEDIATE / SAVEPOINT cross-isolate round trip on every db.transaction() and nested tx.transaction() without changing lock-acquisition timing or empty-transaction semantics (unlike exp 212's lazy-begin deferral).",
+    "Latching a failed fire-and-forget BEGIN/SAVEPOINT on _WriterState (failedBeginDepth + failedBeginError) and unwinding it on COMMIT/ROLLBACK preserves exact ResqliteTransactionException propagation under SQLITE_BUSY and clean depth-0 recovery."
+  ],
+  "claims": [
+    {
+      "id": "296.1",
+      "text": "Sending BeginRequest(expectReply: false) fire-and-forget on the writer's FIFO SendPort improves empty db.transaction() by -29.0% (9.60 -> 6.81 us, 7/7 wins), 5x nested savepoints by -19.6% (82.17 -> 66.10 us, 7/7 wins), read-modify-write tx by -10.1% (32.98 -> 29.65 us, 7/7 wins), 1-write tx by -10.0% (28.48 -> 25.62 us, 6/7 wins), and 3-write tx by -9.2% (37.25 -> 33.83 us, 7/7 wins), with standalone execute faster (-3.7%, 6/7 wins).",
+      "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · 7 alternating-order AB/BA pairs vs `v1-query-api` `22df2e9` · 2026-12",
+      "edges": [
+        {
+          "type": "dependsOn",
+          "target": "289.1"
+        }
+      ]
+    }
+  ],
+  "nextSignals": [
+    "Both top-level BEGIN IMMEDIATE and nested SAVEPOINT entry hops are now eliminated; COMMIT remains a required synchronous boundary to confirm durability and harvest dirty tables."
+  ]
+}

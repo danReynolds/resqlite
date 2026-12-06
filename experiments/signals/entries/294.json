@@ -1,0 +1,21 @@
+{
+  "directions": [
+    "result-transfer-shape"
+  ],
+  "outcomeClass": "rejected",
+  "outcomeReason": "regression",
+  "changedBeliefs": [
+    "On short ASCII strings (3-16 B), fusing exp 259's native ASCII check with copying bytes into a persistent 4 KiB native scratch view so Dart can call String.fromCharCodes(view, start, end) regresses against Pointer.fromAddress().asTypedList(len) + String.fromCharCodes(view): the 3-arg slice overload plus speculative C writes cost more than the short-lived external Uint8List wrapper allocation.",
+    "Speculative copying during ASCII classification also penalizes non-ASCII UTF-8 cells (+2.2%) because bytes are written to scratch before discovering a high bit."
+  ],
+  "claims": [
+    {
+      "id": "294.1",
+      "text": "Packing short (<= 256 B) ASCII TEXT cells into a persistent 4 KiB native scratch buffer during resqlite_step_row_packed improved ascii_8col_3k by -4.6% (1313 -> 1252 us, 7/7 wins) but regressed short 3-16 B ASCII (ascii_6col_5k) by +4.8% (1398 -> 1465 us, 0/7 wins) and leaned +2.2% slower on UTF-8 (313 -> 320 us, 2/7 wins); runtime reverted.",
+      "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · 7 alternating-order AB/BA pairs vs `v1-query-api` `a02c824` · 2026-12"
+    }
+  ],
+  "nextSignals": [
+    "Do not try to beat Dart's 0-offset String.fromCharCodes(asTypedList(len)) by copying short strings into a scratch buffer unless a Dart VM intrinsic exists for direct native-pointer one-byte string allocation without an intermediate view."
+  ]
+}

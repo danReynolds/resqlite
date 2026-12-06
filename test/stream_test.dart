@@ -119,7 +119,8 @@ void main() {
 
         final seen = <int>[];
         final sub = db
-            .stream('SELECT id, name, value FROM items')
+            .select('SELECT id, name, value FROM items')
+            .stream()
             .map((rows) => rows.length)
             .listen(seen.add);
         addTearDown(sub.cancel);
@@ -165,7 +166,8 @@ void main() {
 
         final seen = <int>[];
         final sub = db
-            .stream("SELECT id FROM items WHERE name = 'no_such_row'")
+            .select("SELECT id FROM items WHERE name = 'no_such_row'")
+            .stream()
             .map((rows) => rows.length)
             .listen(seen.add);
         addTearDown(sub.cancel);
@@ -213,7 +215,7 @@ void main() {
         2,
       ]);
 
-      final stream = db.stream('SELECT name FROM items ORDER BY id');
+      final stream = db.select('SELECT name FROM items ORDER BY id').stream();
       final first = await stream.first;
 
       expect(first, hasLength(2));
@@ -228,7 +230,7 @@ void main() {
       ]);
 
       final probe = _StreamProbe(
-        db.stream('SELECT name FROM items ORDER BY id'),
+        db.select('SELECT name FROM items ORDER BY id').stream(),
       );
 
       final initialRows = await probe.event(1);
@@ -256,7 +258,7 @@ void main() {
       ]);
 
       final probe = _StreamProbe(
-        db.stream('SELECT name FROM items ORDER BY id'),
+        db.select('SELECT name FROM items ORDER BY id').stream(),
       );
       await probe.event(1);
       expect(probe.events, hasLength(1));
@@ -284,10 +286,10 @@ void main() {
         1,
       ]);
 
-      final stream = db.stream(
+      final stream = db.select(
         'SELECT name FROM items WHERE value = ? ORDER BY name',
         [1],
-      );
+      ).stream();
       final first = await stream.first;
 
       expect(first, hasLength(2));
@@ -315,7 +317,8 @@ void main() {
           final results = <List<Map<String, Object?>>>[];
 
           final sub = db
-              .stream('SELECT id, name, value FROM items WHERE id = ?', [id])
+              .select('SELECT id, name, value FROM items WHERE id = ?', [id])
+              .stream()
               .listen((rows) {
                 results.add(rows);
                 if (!initial.isCompleted) {
@@ -359,8 +362,8 @@ void main() {
 
       const sql = 'SELECT name FROM items ORDER BY id';
 
-      final stream1 = db.stream(sql);
-      final stream2 = db.stream(sql);
+      final stream1 = db.select(sql).stream();
+      final stream2 = db.select(sql).stream();
 
       final result1 = await stream1.first;
       final result2 = await stream2.first;
@@ -373,7 +376,7 @@ void main() {
     });
 
     test('empty result stream', () async {
-      final stream = db.stream('SELECT * FROM items');
+      final stream = db.select('SELECT * FROM items').stream();
       final first = await stream.first;
 
       expect(first, isEmpty);
@@ -381,7 +384,7 @@ void main() {
 
     test('re-emits after batch write', () async {
       final probe = _StreamProbe(
-        db.stream('SELECT COUNT(*) as cnt FROM items'),
+        db.select('SELECT COUNT(*) as cnt FROM items').stream(),
       );
       final initialRows = await probe.event(1);
       expect(initialRows[0]['cnt'], 0);
@@ -416,7 +419,7 @@ void main() {
         await Future<void>.delayed(Duration.zero);
 
         final probe = _StreamProbe(
-          db.stream('SELECT COUNT(*) as cnt FROM items'),
+          db.select('SELECT COUNT(*) as cnt FROM items').stream(),
         );
         final initialRows = await probe.event(1);
         expect(initialRows[0]['cnt'], anyOf(0, rowCount));
@@ -435,7 +438,7 @@ void main() {
 
     test('re-emits after transaction', () async {
       final probe = _StreamProbe(
-        db.stream('SELECT COUNT(*) as cnt FROM items'),
+        db.select('SELECT COUNT(*) as cnt FROM items').stream(),
       );
       await probe.event(1);
       expect(probe.events, hasLength(1));
@@ -465,19 +468,20 @@ void main() {
         final updated = Completer<void>();
         final counts = <int>[];
 
-        final sub = db.stream('SELECT COUNT(*) as cnt FROM items').listen((
-          rows,
-        ) {
-          final count = rows[0]['cnt'] as int;
-          counts.add(count);
-          if (!initial.isCompleted) {
-            initial.complete();
-            return;
-          }
-          if (!updated.isCompleted) {
-            updated.complete();
-          }
-        });
+        final sub = db
+            .select('SELECT COUNT(*) as cnt FROM items')
+            .stream()
+            .listen((rows) {
+              final count = rows[0]['cnt'] as int;
+              counts.add(count);
+              if (!initial.isCompleted) {
+                initial.complete();
+                return;
+              }
+              if (!updated.isCompleted) {
+                updated.complete();
+              }
+            });
 
         await initial.future.timeout(const Duration(seconds: 2));
         expect(counts, [0]);
@@ -513,7 +517,7 @@ void main() {
         ]);
 
         final probe = _StreamProbe(
-          db.stream('SELECT name, value FROM items ORDER BY id'),
+          db.select('SELECT name, value FROM items ORDER BY id').stream(),
         );
         final initialRows = await probe.event(1);
         expect(initialRows, hasLength(2));
@@ -535,7 +539,7 @@ void main() {
       ]);
 
       final probe = _StreamProbe(
-        db.stream('SELECT name, value FROM items ORDER BY id'),
+        db.select('SELECT name, value FROM items ORDER BY id').stream(),
       );
       final initialRows = await probe.event(1);
       expect(initialRows, hasLength(1));
@@ -580,7 +584,9 @@ void main() {
       );
 
       final probe = _StreamProbe(
-        db.stream('SELECT label, amount, payload, optional FROM mixed'),
+        db
+            .select('SELECT label, amount, payload, optional FROM mixed')
+            .stream(),
       );
       final initialRows = await probe.event(1);
       expect(initialRows, hasLength(1));
@@ -609,10 +615,12 @@ void main() {
       const changed = 'changed\u0000🚀';
 
       final probe = _StreamProbe(
-        db.stream(
-          'SELECT body, hex(CAST(body AS BLOB)) AS body_hex '
-          'FROM text_values WHERE id = 1',
-        ),
+        db
+            .select(
+              'SELECT body, hex(CAST(body AS BLOB)) AS body_hex '
+              'FROM text_values WHERE id = 1',
+            )
+            .stream(),
       );
       final initialRows = await probe.event(1);
       expect(initialRows.single['body'], initial);
@@ -640,7 +648,7 @@ void main() {
       await db.execute('INSERT INTO long_text(body) VALUES (?)', [original]);
 
       final probe = _StreamProbe(
-        db.stream('SELECT body FROM long_text ORDER BY id'),
+        db.select('SELECT body FROM long_text ORDER BY id').stream(),
       );
       final initialRows = await probe.event(1);
       expect(initialRows.single['body'], original);
@@ -673,7 +681,7 @@ void main() {
       await db.execute('INSERT INTO big_blob(payload) VALUES (?)', [original]);
 
       final probe = _StreamProbe(
-        db.stream('SELECT payload FROM big_blob ORDER BY id'),
+        db.select('SELECT payload FROM big_blob ORDER BY id').stream(),
       );
       final initialRows = await probe.event(1);
       expect(initialRows.single['payload'], equals(original));
@@ -707,7 +715,7 @@ void main() {
       await db.execute('INSERT INTO long_blob(payload) VALUES (?)', [original]);
 
       final probe = _StreamProbe(
-        db.stream('SELECT payload FROM long_blob ORDER BY id'),
+        db.select('SELECT payload FROM long_blob ORDER BY id').stream(),
       );
       final initialRows = await probe.event(1);
       expect(initialRows.single['payload'], original);
@@ -731,7 +739,7 @@ void main() {
       ]);
 
       final probe = _StreamProbe(
-        db.stream('SELECT name, value FROM items ORDER BY id'),
+        db.select('SELECT name, value FROM items ORDER BY id').stream(),
       );
       await probe.event(1);
       expect(probe.events, hasLength(1));
@@ -774,9 +782,9 @@ void main() {
         var emitCount = 0;
 
         // Each stream has unique SQL so no deduplication.
-        final stream = db.stream(
-          "SELECT COUNT(*) as cnt, '$i' as sid FROM items",
-        );
+        final stream = db
+            .select("SELECT COUNT(*) as cnt, '$i' as sid FROM items")
+            .stream();
 
         subs.add(
           stream.listen((rows) {
@@ -823,7 +831,7 @@ void main() {
 
         // Create a stream and listen.
         final probe = _StreamProbe(
-          db.stream('SELECT name FROM items ORDER BY id'),
+          db.select('SELECT name FROM items ORDER BY id').stream(),
         );
         await probe.event(1);
         expect(await _streamLength(db), 1);
@@ -843,11 +851,11 @@ void main() {
       const sql = 'SELECT name FROM items ORDER BY id';
 
       // Create two subscriptions to the same stream (deduplicated).
-      final probe1 = _StreamProbe(db.stream(sql));
+      final probe1 = _StreamProbe(db.select(sql).stream());
       await probe1.event(1);
       expect(await _streamLength(db), 1);
 
-      final probe2 = _StreamProbe(db.stream(sql));
+      final probe2 = _StreamProbe(db.select(sql).stream());
       await probe2.event(1);
       expect(
         await _streamLength(db),
@@ -872,7 +880,7 @@ void main() {
       const sql = 'SELECT name FROM items ORDER BY id';
 
       // Create, listen, cancel.
-      final probe1 = _StreamProbe(db.stream(sql));
+      final probe1 = _StreamProbe(db.select(sql).stream());
       await probe1.event(1);
       expect(await _streamLength(db), 1);
 
@@ -880,7 +888,7 @@ void main() {
       expect(await _streamLength(db), 0);
 
       // Create again — should work and register a new entry.
-      final stream2 = db.stream(sql);
+      final stream2 = db.select(sql).stream();
       final result = await stream2.first;
       expect(result, hasLength(1));
       expect(result[0]['name'], 'alice');
@@ -893,7 +901,7 @@ void main() {
       ]);
 
       final probe = _StreamProbe(
-        db.stream('SELECT COUNT(*) as cnt FROM items'),
+        db.select('SELECT COUNT(*) as cnt FROM items').stream(),
       );
       final initialRows = await probe.event(1);
       expect(initialRows[0]['cnt'], 1);
@@ -923,14 +931,17 @@ void main() {
       final results = <int>[];
       final completer = Completer<void>();
 
-      final sub = db.stream('SELECT COUNT(*) as cnt FROM items').listen((rows) {
-        final count = rows[0]['cnt'] as int;
-        results.add(count);
-        if (!initial.isCompleted) {
-          initial.complete();
-        }
-        if (count == 20) completer.complete();
-      });
+      final sub = db
+          .select('SELECT COUNT(*) as cnt FROM items')
+          .stream()
+          .listen((rows) {
+            final count = rows[0]['cnt'] as int;
+            results.add(count);
+            if (!initial.isCompleted) {
+              initial.complete();
+            }
+            if (count == 20) completer.complete();
+          });
 
       await initial.future.timeout(const Duration(seconds: 2));
       expect(results, isNotEmpty);
@@ -963,14 +974,14 @@ void main() {
     });
 
     test('stream with invalid SQL propagates error', () async {
-      final stream = db.stream('SELECT * FROM nonexistent_table');
+      final stream = db.select('SELECT * FROM nonexistent_table').stream();
 
       // The stream should emit a typed query error, not hang forever.
       await expectLater(stream.first, throwsA(isA<ResqliteQueryException>()));
     });
 
     test('stream error cleans up entry', () async {
-      final stream = db.stream('SELECT * FROM nonexistent_table');
+      final stream = db.select('SELECT * FROM nonexistent_table').stream();
 
       // Listen to consume the error (otherwise it's unhandled).
       final completer = Completer<void>();
@@ -1006,11 +1017,12 @@ void main() {
         Object? streamError;
 
         final sub = db
-            .stream(
+            .select(
               'SELECT name FROM items '
               'WHERE id IN (SELECT id FROM stream_filter) '
               'ORDER BY id',
             )
+            .stream()
             .listen(
               (rows) {
                 results.add(rows);
@@ -1077,13 +1089,16 @@ void main() {
       final results = <int>[];
       final completer = Completer<void>();
 
-      final sub = db.stream('SELECT COUNT(*) as cnt FROM items').listen((rows) {
-        results.add(rows[0]['cnt'] as int);
-        if (!initial.isCompleted) {
-          initial.complete();
-        }
-        if (results.last == 50) completer.complete();
-      });
+      final sub = db
+          .select('SELECT COUNT(*) as cnt FROM items')
+          .stream()
+          .listen((rows) {
+            results.add(rows[0]['cnt'] as int);
+            if (!initial.isCompleted) {
+              initial.complete();
+            }
+            if (results.last == 50) completer.complete();
+          });
 
       await initial.future.timeout(const Duration(seconds: 2));
 
@@ -1109,7 +1124,8 @@ void main() {
       final done = Completer<void>();
 
       final sub = db
-          .stream('SELECT name FROM items ORDER BY id')
+          .select('SELECT name FROM items ORDER BY id')
+          .stream()
           .listen(
             (_) {
               if (!initial.isCompleted) initial.complete();

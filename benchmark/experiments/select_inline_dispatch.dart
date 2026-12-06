@@ -427,7 +427,7 @@ Future<int> _sample(resqlite.Database db, _Lane lane) async {
       for (var n = 0; n < lane.repeats; n++) {
         _check(
           lane,
-          await db.select(lane.selectSql, lane.selectParams),
+          await db.select(lane.selectSql, lane.selectParams).get(),
           expect,
         );
       }
@@ -437,13 +437,13 @@ Future<int> _sample(resqlite.Database db, _Lane lane) async {
     case _Mode.underLoad:
       final background = [
         for (var i = 0; i < _backgroundReaders; i++)
-          db.select('SELECT * FROM items'),
+          db.select('SELECT * FROM items').get(),
       ];
       final sw = Stopwatch()..start();
       for (var n = 0; n < lane.repeats; n++) {
         _check(
           lane,
-          await db.select(lane.selectSql, lane.selectParams),
+          await db.select(lane.selectSql, lane.selectParams).get(),
           expect,
         );
       }
@@ -456,7 +456,7 @@ Future<int> _sample(resqlite.Database db, _Lane lane) async {
       for (var round = 0; round < _concurrentRounds; round++) {
         final results = await Future.wait([
           for (var n = 0; n < lane.repeats; n++)
-            db.select('SELECT * FROM items WHERE id = ? -- c$n', [17 + n]),
+            db.select('SELECT * FROM items WHERE id = ? -- c$n', [17 + n]).get(),
         ]);
         for (final result in results) {
           _check(lane, result, expect);
@@ -470,10 +470,10 @@ Future<int> _sample(resqlite.Database db, _Lane lane) async {
       // the previous one did. Armed with two one-row executions, which is what
       // makes the pool believe the third is worth running inline.
       final sql = 'SELECT * FROM items LIMIT ? -- a${_abortSeq++}';
-      await db.select(sql, [1]);
-      await db.select(sql, [1]);
+      await db.select(sql, [1]).get();
+      await db.select(sql, [1]).get();
       final sw = Stopwatch()..start();
-      _check(lane, await db.select(sql, lane.selectParams), expect);
+      _check(lane, await db.select(sql, lane.selectParams).get(), expect);
       sw.stop();
       return sw.elapsedMicroseconds;
 
@@ -495,7 +495,7 @@ Future<int> _sample(resqlite.Database db, _Lane lane) async {
       while (sw.elapsedMicroseconds < _frameLaneMs * 1000) {
         _check(
           lane,
-          await db.select(lane.selectSql, lane.selectParams),
+          await db.select(lane.selectSql, lane.selectParams).get(),
           expect,
         );
       }

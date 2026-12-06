@@ -12,7 +12,7 @@ const _identityLookupMaxColumns = 32;
 /// other observer yet. Lives here, not blob_transfer.dart, for private access
 /// to [ResultSet]'s values.
 void materializeTransferableBlobCells(List<Map<String, Object?>> rows) {
-  if (rows is! ResultSet || !rows.hasWrappedCells) return;
+  if (rows is! ResultSet || !rows._hasWrappedCells) return;
   final values = rows._values;
   for (var i = 0; i < values.length; i++) {
     final value = values[i];
@@ -22,30 +22,58 @@ void materializeTransferableBlobCells(List<Map<String, Object?>> rows) {
   }
 }
 
+/// Package-internal zero-copy [RowSchema] factory when the caller already owns
+/// a fresh fixed-length mutable [names] list (not exported publicly).
+RowSchema createOwnedRowSchema(List<String> names) => RowSchema._owned(names);
+
+/// Package-internal [ResultSet] factory threading [_hasWrappedCells] (not
+/// exported publicly).
+ResultSet createResultSet(
+  List<Object?> values,
+  RowSchema schema,
+  int rowCount, {
+  bool hasWrappedCells = false,
+}) => ResultSet._(values, schema, rowCount, hasWrappedCells: hasWrappedCells);
+
 /// Column metadata shared across all rows in a [ResultSet].
 ///
 /// Created once per query and reused by every [Row]. Contains the column
 /// names and a precomputed name-to-index map for O(1) lookups.
 final class RowSchema {
-  RowSchema(this.names) : _indexByName = HashMap<String, int>() {
+  RowSchema(List<String> names)
+    : this._owned(List<String>.of(names, growable: false));
+
+  RowSchema._owned(this.names) : _indexByName = HashMap<String, int>() {
     for (var i = 0; i < names.length; i++) {
       _indexByName[names[i]] = i;
     }
+    _hasDuplicates = _indexByName.length != names.length;
   }
 
   /// Column names in query order, matching the SELECT clause.
   final List<String> names;
   final Map<String, int> _indexByName;
+  late final bool _hasDuplicates;
 
   /// The number of columns in this schema.
   int get columnCount => names.length;
 
   /// Returns the column index for [name], or -1 if not found.
   int indexOf(String name) {
-    if (names.length <= _identityLookupMaxColumns) {
-      for (var i = 0; i < names.length; i++) {
+    final len = names.length;
+    if (len <= _identityLookupMaxColumns && !_hasDuplicates) {
+      for (var i = 0; i < len; i++) {
         if (identical(names[i], name)) return i;
       }
+      final idx = _indexByName[name];
+      if (idx != null) {
+        // Self-intern the caller's lookup key (typically a compile-time string
+        // literal) into `names` so rows 1..N hit the `identical()` fast path
+        // instead of re-hashing every row after native UTF-8 column decoding.
+        names[idx] = name;
+        return idx;
+      }
+      return -1;
     }
     return _indexByName[name] ?? -1;
   }
@@ -68,7 +96,7 @@ final class RowSchema {
 /// view on demand rather than materializing all rows upfront.
 ///
 /// ```dart
-/// final results = await db.select('SELECT id, name FROM users');
+/// final results = await db.select('SELECT id, name FROM users').get();
 /// print(results.length);       // row count
 /// print(results[0]['name']);    // lazy Row created here
 /// ```
@@ -79,21 +107,20 @@ final class RowSchema {
 /// count is also what transfer cost scales with, so it is what the reader's
 /// sacrifice decision keys on (`sacrificeSlotThreshold`).
 final class ResultSet with ListMixin<Row> {
-  ResultSet(
+  ResultSet(this._values, this._schema, this._rowCount)
+    : _hasWrappedCells = false;
+
+  ResultSet._(
     this._values,
     this._schema,
     this._rowCount, {
-    this.hasWrappedCells = false,
-  });
+    required bool hasWrappedCells,
+  }) : _hasWrappedCells = hasWrappedCells;
 
   final List<Object?> _values;
   final RowSchema _schema;
   final int _rowCount;
-
-  /// Whether any cell crossed as [TransferableTypedData]; see
-  /// [materializeTransferableBlobCells]. Decode-derived results must be built
-  /// via `RawQueryResult.toResultSet`, which threads this correctly.
-  final bool hasWrappedCells;
+  final bool _hasWrappedCells;
 
   @override
   int get length => _rowCount;
@@ -110,6 +137,63 @@ final class ResultSet with ListMixin<Row> {
   @override
   void operator []=(int index, Row value) =>
       throw UnsupportedError('Unmodifiable list');
+}
+
+/// Compact wire envelope sent from a reader worker to the main isolate.
+///
+/// On warm executions of a SQL string on the same worker, [columnNames] is
+/// `null` and the main isolate resolves [schemaId] from its per-worker
+/// `RowSchema` cache — skipping the `SendPort` deep-copy of `RowSchema`, its
+/// `HashMap`, and column-name strings, while preserving literal self-interning
+/// across queries.
+final class WireResultSet {
+  const WireResultSet(
+    this.values,
+    this.rowCount,
+    this.hasWrappedCells,
+    this.schemaId,
+    this.columnNames,
+    this.evictedSchemaIds,
+  );
+
+  final List<Object?> values;
+  final int rowCount;
+  final bool hasWrappedCells;
+  final int schemaId;
+  final List<String>? columnNames;
+
+  /// `null` when nothing was evicted, an `int` when one schema was evicted,
+  /// or a `List<int>` if multiple evictions queued before a successful reply.
+  final Object? evictedSchemaIds;
+
+  /// Materializes this wire envelope into a [ResultSet] on the main isolate,
+  /// updating [schemas] with any newly-sent column names or evictions.
+  ResultSet materialize(Map<int, RowSchema> schemas) {
+    final evicted = evictedSchemaIds;
+    if (evicted != null) {
+      if (evicted is int) {
+        schemas.remove(evicted);
+      } else if (evicted is List<int>) {
+        for (var i = 0; i < evicted.length; i++) {
+          schemas.remove(evicted[i]);
+        }
+      }
+    }
+    final names = columnNames;
+    final RowSchema schema;
+    if (names != null) {
+      schema = RowSchema._owned(names);
+      if (schemaId != 0) schemas[schemaId] = schema;
+    } else {
+      schema = schemas[schemaId]!;
+    }
+    return ResultSet._(
+      values,
+      schema,
+      rowCount,
+      hasWrappedCells: hasWrappedCells,
+    );
+  }
 }
 
 /// A single query result row.

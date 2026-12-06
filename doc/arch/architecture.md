@@ -13,15 +13,15 @@ This post walks through the high-level architecture — how the pieces fit toget
 │                       Main Isolate                          │
 │                                                             │
 │  Database                                                   │
-│  ├── select() / selectBytes()  →  Reader Pool               │
-│  │   └── Persistent worker isolates (SendPort or            │
-│  │       Isolate.exit based on result size)                  │
+│  ├── select() / query()  →  Reader Pool                     │
+│  │   ├── .get() / .bytes() (SendPort or Isolate.exit)       │
+│  │   └── ReaderLease (BEGIN DEFERRED … ROLLBACK snapshots)  │
 │  │                                                          │
 │  ├── execute() / executeBatch() / transaction()             │
 │  │   └── Messages to persistent Writer Isolate              │
-│  │       └── Results + dirty tables via SendPort            │
+│  │       └── Results + dirty tables/cols via SendPort       │
 │  │                                                          │
-│  ├── stream()  →  StreamEngine                              │
+│  ├── .stream()  →  StreamEngine                             │
 │  │   ├── Initial query via reader pool (captures deps)      │
 │  │   ├── Per-subscriber buffered controllers                │
 │  │   └── Re-queries via reader pool on invalidation         │
@@ -48,42 +48,44 @@ SQLite only supports one writer at a time. A single persistent writer isolate pr
 **4. Stream invalidation piggybacks on write responses.**
 No separate notification channel. Every write response includes the tables and, when SQLite can report them precisely, columns modified by the write. The StreamEngine checks these against active stream dependencies and re-queries only the streams that can change.
 
-## Read Path: select() and selectBytes()
+## Read Path: select() and query()
 
-Reads are the hot path for most SQLite-backed applications, and they are also where a Flutter library can most easily steal time from the UI thread. resqlite exposes two read APIs:
+Reads are the hot path for most SQLite-backed applications, and they are also where a Flutter library can most easily steal time from the UI thread. resqlite exposes two composable read builders, both implementing `Query<T>`:
 
-- **`select(sql, params)`** -> `Future<List<Map<String, Object?>>>`, for ordinary Dart row access.
-- **`selectBytes(sql, params)`** -> `Future<Uint8List>`, for JSON bytes when the caller wants to write a response or file without first materializing Dart maps.
+- **`select(sql, params)`** -> `SqlQuery`, a cold reusable single-statement query with `.get()` (`Future<List<Map<String, Object?>>>`), `.bytes()` (`Future<BytesResult>`, C-serialized JSON bytes + `rowCount`), `.stream()`, and `.map(...)`.
+- **`query((Reader r) async { ... }, {key, equals})`** -> `Query<T>`, a reusable multi-statement read snapshot that executes inside an isolated WAL read transaction (`BEGIN DEFERRED` … `ROLLBACK`) on a leased worker from `ReaderPool`, supporting both `.get()` and reactive `.stream()` without ever blocking behind the writer.
 
-Both APIs dispatch through the same persistent reader pool. The pool keeps worker isolates alive, assigns one query at a time to each worker, and sends the worker into the C connection pool. Small results return over `SendPort.send()`. Large results return via `Isolate.exit()`, which avoids copying the result graph and lets the pool respawn the sacrificed worker in the background.
+Both paths dispatch through the same persistent reader pool. The pool keeps worker isolates alive, assigns queries to workers, and sends them into the C connection pool. Small results return over `SendPort.send()`. Large results (above 32k mutable slots) return via `Isolate.exit()`, which avoids copying the result graph and lets the pool respawn the sacrificed worker in the background.
 
 ```
-select()/selectBytes()
-  └─ ReaderPool._dispatch() -> find available worker
+select().get() / select().bytes() / query().get()
+  └─ ReaderPool._dispatch() -> find available worker (or lease a worker for snapshots)
       └─ Worker isolate
           ├─ resqlite_stmt_acquire() -> idle C reader + cached statement
-          ├─ Execute query
+          ├─ Execute query (pipelined over FIFO SendPort inside ReaderLease)
           ├─ resqlite_stmt_release() -> return reader to pool
-          └─ SendPort.send or Isolate.exit based on result size
+          └─ SendPort.send (with WireResultSet schemaId mirror) or Isolate.exit
 ```
 
-### Reader pool
+### Reader pool & ReaderLease
 
-The Dart reader pool manages a small set of persistent worker isolates. Dispatch is round-robin with busy tracking: a worker is available when it is alive, has published a `SendPort`, and is not currently processing a query. If all workers are busy, callers wait on a shared completer that fires when any worker becomes available.
+The Dart reader pool manages a small set of persistent worker isolates. Dispatch is round-robin with busy tracking: a worker is available when it is alive, has published a `SendPort`, and is not currently processing a query. If all workers are busy, callers park on a FIFO waiter that wakes one caller at a time.
 
-The hybrid transfer threshold was tuned empirically. Below the threshold, keeping the worker alive and paying the copy cost is cheaper. Above it, `Isolate.exit()` wins because the large result transfers without copying. The worker wraps replies in an envelope that tells the pool whether it sacrificed itself, so the slot stays unavailable until its replacement is ready.
+For multi-statement `db.query(...)` snapshots, `ReaderPool.acquireLease()` pins one worker for the duration of the callback inside a pre-prepared `BEGIN DEFERRED` … `ROLLBACK` WAL read transaction: `beginReadTx` piggybacks onto the first read request, concurrent `(r.select(...), ...).wait` calls pipeline over the worker's FIFO `SendPort` ([Experiment 293](../../experiments/293-reader-lease-fifo-pipelining.md)), and `ReaderLease.release()` sends a fire-and-forget `ROLLBACK` fenced on `ReaderPool.close()` ([Experiment 289](../../experiments/289-lease-rollback-fire-and-forget.md)).
 
-### Flat-list ResultSet
+The hybrid transfer threshold keys on mutable slot count (`32,768` slots). Below the threshold, keeping the worker alive and paying the copy cost is cheaper. Above it, `Isolate.exit()` wins because the large result transfers without copying. The worker wraps replies in an envelope that tells the pool whether it sacrificed itself, so the slot stays unavailable until its replacement is ready.
 
-The main `select()` path stores all row values in a single flat `List<Object?>`:
+### Flat-list ResultSet, RowSchema interning & schemaId mirroring
+
+The `select().get()` path stores all row values in a single flat `List<Object?>`:
 
 ```
 values = [row0_col0, row0_col1, ..., row0_colN, row1_col0, ...]
 ```
 
-`ResultSet` creates lightweight `Row` views lazily when a caller indexes into the result. Each `Row` implements `Map<String, Object?>` against a shared `RowSchema`, so users keep normal map ergonomics without paying for a `LinkedHashMap` per row.
+`ResultSet` creates lightweight `Row` views lazily when a caller indexes into the result. Each `Row` implements `Map<String, Object?>` against a shared `RowSchema`, so users keep normal map ergonomics without paying for a `LinkedHashMap` per row. On the main isolate, `RowSchema.indexOf` self-interns the caller's lookup literal on first `HashMap` hit so subsequent rows match by pointer identity ([Experiment 288](../../experiments/288-row-schema-literal-self-intern.md)), and each worker mirrors cached schemas by `schemaId` (`WireResultSet`) so warm queries skip `RowSchema` `SendPort` deep-copies and keep interned literals warm across calls ([Experiment 292](../../experiments/292-main-isolate-row-schema-cache.md), [Experiment 297](../../experiments/297-writer-tx-select-schema-mirror.md)).
 
-This mattered because `Isolate.exit()` still validates the object graph it transfers. With per-row maps, a 20,000-row result can contain hundreds of thousands of map-internal objects. With the flat list, the structural graph is essentially the result object, schema, and values list. The value objects are unchanged, but the transfer graph is dramatically smaller. See [Experiment 008](../../experiments/008-flat-list-lazy-resultset.md).
+This flat layout also matters because `Isolate.exit()` still validates the object graph it transfers. With per-row maps, a 20,000-row result can contain hundreds of thousands of map-internal objects. With the flat list, the structural graph is essentially the result object, schema, and values list. See [Experiment 008](../../experiments/008-flat-list-lazy-resultset.md).
 
 ### Batch FFI
 
@@ -101,9 +103,9 @@ The C layer owns multiple read-only `sqlite3*` connections, each with its own pr
 
 Connections are opened with `SQLITE_OPEN_NOMUTEX`. Instead of SQLite's `FULLMUTEX` locking around every API call, resqlite locks around the whole query. For large result sets, that replaces tens of thousands of lock/unlock operations with one acquire and one release. See [Experiment 004](../../experiments/004-nomutex-per-query-locking.md).
 
-### selectBytes()
+### select().bytes()
 
-`selectBytes()` bypasses Dart row objects entirely. A C function reads SQLite columns and writes JSON directly into a `malloc`'d buffer:
+`select(sql, params).bytes()` bypasses Dart row objects entirely. A C function reads SQLite columns and writes JSON directly into a reusable per-reader `json_buf` (returned as a `BytesResult` carrying the JSON `Uint8List` plus `rowCount` counted in C):
 
 ```c
 int resqlite_query_bytes(resqlite_db* db, const char* sql, ...);
@@ -111,12 +113,12 @@ int resqlite_query_bytes(resqlite_db* db, const char* sql, ...);
 
 The C path handles string escaping, integer formatting, double formatting, null literals, and JSON structure. The result is one `Uint8List`, which is cheap to transfer and ready for HTTP responses or file export. This is the right API when the consumer wants JSON and the application does not need to inspect each row in Dart. See [Experiment 001](../../experiments/001-c-native-json-serialization.md).
 
-At 5,000 rows with six mixed columns:
+At 1,000 rows (Apple M1 Pro, Dart 3.14.1, 1.0.0 release suite):
 
-| Metric | select() | selectBytes() | sqlite3 | sqlite_async |
+| Metric | `select().get()` | `select().bytes()` | `sqlite3` | `sqlite_async` |
 |---|---|---|---|---|
-| Wall time | 2.25 ms | 3.14 ms | 4.20 ms | 4.10 ms |
-| Main-isolate time | 0.49 ms | 0.00 ms | 4.20 ms | 0.83 ms |
+| Wall time | 0.27 ms | 0.28 ms | 1.12 ms | 1.04 ms |
+| Main-isolate time | 0.06 ms | <0.01 ms | 1.12 ms | 0.10 ms |
 
 ## Write Path: execute(), executeBatch(), transaction()
 
@@ -172,7 +174,7 @@ final count = await db.transaction((tx) async {
 
 The callback does not run on the worker. That is intentional. Running a closure on another isolate would require every captured object to be sendable, which is easy to violate accidentally. Instead, the callback is ordinary Dart code on main, and `tx.execute()` or `tx.select()` sends request messages to the writer isolate.
 
-Transaction reads run on the writer connection, not the reader pool, because uncommitted writes are visible only on the connection that made them. Those results return through `SendPort.send()`, which is acceptable because transaction reads are usually small.
+Transaction reads run on the writer connection, not the reader pool, because uncommitted writes are visible only on the connection that made them. Both top-level `db.transaction()` and nested `tx.transaction()` savepoints enqueue `BeginRequest` fire-and-forget over the FIFO writer `SendPort` to avoid a control round trip before entering the body ([Experiment 296](../../experiments/296-fire-and-forget-begin-tx.md)), and `tx.select()` shares the same `schemaId` `RowSchema` mirror (`WireResultSet`) as the reader pool ([Experiment 297](../../experiments/297-writer-tx-select-schema-mirror.md)).
 
 ### Dirty table tracking
 
@@ -180,20 +182,21 @@ The writer connection installs `sqlite3_preupdate_hook`. Every INSERT, UPDATE, o
 
 Inside a transaction, dirty tables accumulate until commit. Individual statements return empty dirty sets, commit returns the accumulated set, and rollback clears the set without notifying streams.
 
-Representative write benchmarks:
+Representative write benchmarks (1.0.0 release suite, 5-repeat medians):
 
 | Workload | resqlite | sqlite3 | sqlite_async |
 |---|---:|---:|---:|
-| 100 sequential inserts | 1.73 ms | 5.19 ms | 4.10 ms |
-| 1,000-row batch insert | 0.48 ms | 0.57 ms | 0.63 ms |
-| Interactive transaction | 0.06 ms | n/a | 0.12 ms |
+| 100 sequential inserts | 1.98 ms | 1.27 ms | 3.47 ms |
+| 100 concurrent inserts | 1.08 ms | 1.20 ms | 3.36 ms |
+| 1,000-row batch insert | 0.43 ms | 0.47 ms | 0.55 ms |
+| Interactive transaction | 0.05 ms | n/a | 0.08 ms |
 
-## Reactive Streams: stream()
+## Reactive Streams: .stream()
 
-`stream()` turns a query into a live data source. It emits current results immediately, then re-emits when writes modify data the query can observe.
+Calling `.stream()` on any `SqlQuery` (`db.select(...)`) or multi-statement `Query` (`db.query(...)`) turns it into a live data source. It emits current results immediately, then re-emits when writes modify data the query can observe.
 
 ```dart
-final stream = db.stream('SELECT * FROM users WHERE active = ?', [1]);
+final stream = db.select('SELECT * FROM users WHERE active = ?', [1]).stream();
 stream.listen((rows) {
   setState(() => users = rows);
 });
@@ -241,12 +244,13 @@ When a write returns table dependencies, `database.dart` calls `streamEngine.onD
 
 If rapid writes dispatch multiple re-queries for the same stream, duplicate queue entries collapse before they reach the reader pool. A result hash suppresses no-op emissions when a table was dirtied but the query result did not actually change.
 
-Initial stream emission and invalidation benchmark:
+Initial stream emission and invalidation benchmark (1.0.0 release suite):
 
 | Metric | resqlite | sqlite_async |
 |---|---:|---:|
 | Initial emission | 0.03 ms | 0.10 ms |
-| Invalidation latency | 0.07 ms | 0.05 ms |
+| Invalidation latency | 0.05 ms | 0.08 ms |
+| Fan-out (10 streams) | 0.20 ms | 0.25 ms |
 
 In the many-stream writer-throughput benchmark, 50 streams watch selected columns on one wide table. On the April 30, 2026 MacBook Pro run, resqlite wrote to a disjoint column at **23,045 writes/sec** and to an overlapping column at **7,915 writes/sec**. That spread is the signature of column-level dispatch elision: disjoint writes skip stream re-query dispatch instead of paying table-level fanout cost.
 
@@ -340,10 +344,10 @@ Main: db.execute(sql, params)
       └─ Reader pool → select() → emit to subscribers
 ```
 
-## Data Flow: stream()
+## Data Flow: select().stream()
 
 ```
-Main: db.stream(sql, params)
+Main: db.select(sql, params).stream()
   │
   ├─ StreamEngine checks for existing entry with same key
   │   ├─ If exists: return new subscriber seeded with cached result
@@ -367,19 +371,25 @@ Main: db.stream(sql, params)
 
 ```
 lib/src/
-├── database.dart          — public API (Database, Transaction), subsystem init
-├── reader_pool.dart       — pool management (dispatch, slots, lifecycle)
-├── read_worker.dart       — read worker entrypoint + query execution + FFI
-├── write_worker.dart      — write worker entrypoint + request/response types + FFI
-├── stream_engine.dart     — reactive query lifecycle (StreamEngine, StreamEntry)
-├── row.dart               — ResultSet, Row, RowSchema
-├── exceptions.dart        — exception hierarchy
+├── database.dart              — public API (Database, Transaction, Reader)
+├── query.dart                 — Query<T>, SqlQuery, SnapshotQuery, MappedQuery
+├── stream_engine.dart         — reactive query lifecycle (StreamEngine, StreamEntry)
+├── row.dart                   — ResultSet, Row, RowSchema, WireResultSet
+├── table_dependencies.dart    — TableDependencies, column-level intersection
+├── diagnostics.dart           — Diagnostics snapshots
+├── exceptions.dart            — exception hierarchy
+├── reader/
+│   ├── reader_pool.dart       — pool management (dispatch, ReaderLease, lifecycle)
+│   └── read_worker.dart       — read worker entrypoint + query execution + FFI
+├── writer/
+│   ├── write_worker.dart      — write worker entrypoint + request/response types + FFI
+│   └── parameter_encoding.dart — native parameter arena packing
 └── native/
     └── resqlite_bindings.dart — C FFI bindings (connection, write, params)
 
 native/
-├── resqlite.c              — C implementation (pool, cache, serialization)
-└── resqlite.h              — C API declarations
+├── resqlite.c                 — C implementation (pool, dynamic-dep cache, serialization)
+└── resqlite.h                 — C API declarations
 ```
 
 ## Related Documents

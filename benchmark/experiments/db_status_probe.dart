@@ -38,7 +38,7 @@ Future<void> main() async {
     db,
     'Point lookups',
     2000,
-    (i) => db.select('SELECT * FROM items WHERE id = ?', [i % 20000]),
+    (i) => db.select('SELECT * FROM items WHERE id = ?', [i % 20000]).get(),
   );
 
   await _runWorkload(
@@ -48,14 +48,14 @@ Future<void> main() async {
     (i) => db.select(
       'SELECT * FROM items WHERE category = ? ORDER BY id DESC LIMIT 20',
       ['category_${i % 10}'],
-    ),
+    ).get(),
   );
 
   await _runWorkload(
     db,
     'Large result reads',
     80,
-    (_) => db.select('SELECT * FROM items LIMIT 5000'),
+    (_) => db.select('SELECT * FROM items LIMIT 5000').get(),
   );
 
   await _runWriteBurst(db, 1500);

@@ -149,7 +149,7 @@ Future<_Result> _runBurst(Database db, int concurrency) async {
 Future<void> _query(Database db) async {
   // A medium-cost read so workers stay busy long enough to force
   // backpressure when concurrency exceeds the pool size.
-  await db.select('SELECT v FROM items WHERE v >= ? AND v < ?', [0, 1000]);
+  await db.select('SELECT v FROM items WHERE v >= ? AND v < ?', [0, 1000]).get();
 }
 
 int _readerPoolSize() => (Platform.numberOfProcessors - 1).clamp(2, 4);

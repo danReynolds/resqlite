@@ -487,7 +487,7 @@
       <div class="quickstart-header">
         <div>
           <h2 id="quickstart-title">Install and run the first query</h2>
-          <p>resqlite is currently source-only, so use a path dependency while the package is under active development. Native assets compile automatically for Dart and Flutter targets.</p>
+          <p>Add <code>resqlite</code> from pub.dev. Native SQLite assets compile automatically for Dart and Flutter targets across iOS, Android, macOS, Linux, and Windows.</p>
         </div>
         <a href="api/resqlite/Database-class.html">Database API &rarr;</a>
       </div>
@@ -496,13 +496,12 @@
           <div class="quickstart-step">
             <span>1</span>
             <strong>Add the dependency</strong>
-            <p>Use a local path dependency until the package is published.</p>
+            <p>Add resqlite to <code>pubspec.yaml</code> or run <code>dart pub add resqlite</code>.</p>
           </div>
           <div class="quickstart-code-step">
-            <pre><span class="cm">// pubspec.yaml</span>
+            <pre><span class="cm"># pubspec.yaml</span>
 dependencies:
-  resqlite:
-    path: ../resqlite</pre>
+  resqlite: ^1.0.0</pre>
           </div>
         </div>
         <div class="quickstart-row">
@@ -530,7 +529,7 @@ dependencies:
           <div class="quickstart-step">
             <span>3</span>
             <strong>Read, write, stream</strong>
-            <p>Queries and writes run off the main isolate; streams re-query automatically.</p>
+            <p>Reusable queries run off the main isolate; streams re-query automatically.</p>
           </div>
           <div class="quickstart-code-step">
             <pre><span class="cm">// Insert, query, then subscribe</span>
@@ -539,12 +538,14 @@ dependencies:
   [<span class="str">'Ship a smooth local-first UI'</span>],
 );
 
-<span class="kw">final</span> openTodos = <span class="kw">await</span> db.<span class="fn">select</span>(
+<span class="kw">final</span> openTodos = db.<span class="fn">select</span>(
   <span class="str">'SELECT * FROM todos WHERE done = ?'</span>,
   [<span class="str">0</span>],
 );
 
-db.<span class="fn">stream</span>(<span class="str">'SELECT * FROM todos ORDER BY id DESC'</span>).<span class="fn">listen</span>((rows) {
+<span class="kw">final</span> rows = <span class="kw">await</span> openTodos.<span class="fn">get</span>();
+
+openTodos.<span class="fn">stream</span>().<span class="fn">listen</span>((rows) {
   <span class="fn">print</span>(<span class="str">'todos changed: </span>${rows.length}<span class="str">'</span>);
 });</pre>
           </div>
@@ -557,6 +558,7 @@ db.<span class="fn">stream</span>(<span class="str">'SELECT * FROM todos ORDER B
     <h3>Quick look</h3>
     <div class="code-tabs">
       <button class="code-tab active" data-tab="reads">Reading</button>
+      <button class="code-tab" data-tab="snapshots">Snapshots</button>
       <button class="code-tab" data-tab="writes">Writing</button>
       <button class="code-tab" data-tab="streams">Streaming</button>
       <button class="code-tab" data-tab="transactions">Transactions</button>
@@ -566,16 +568,32 @@ db.<span class="fn">stream</span>(<span class="str">'SELECT * FROM todos ORDER B
     <div class="code-panel active" id="tab-reads">
       <pre><span class="kw">final</span> db = <span class="kw">await</span> <span class="ty">Database</span>.<span class="fn">open</span>(<span class="str">'app.db'</span>);
 
-<span class="cm">// Queries run on background isolates — zero UI jank.</span>
-<span class="kw">final</span> users = <span class="kw">await</span> db.<span class="fn">select</span>(
+<span class="cm">// Reusable queries run on background isolates — zero UI jank.</span>
+<span class="kw">final</span> activeUsers = db.<span class="fn">select</span>(
   <span class="str">'SELECT * FROM users WHERE active = ?'</span>,
   [<span class="str">1</span>],
 );
+<span class="kw">final</span> users = <span class="kw">await</span> activeUsers.<span class="fn">get</span>();
 
 <span class="cm">// Row objects are lazy views — only accessed rows get materialized.</span>
 <span class="kw">for</span> (<span class="kw">final</span> user <span class="kw">in</span> users) {
   <span class="fn">print</span>(<span class="str">'</span>${user[<span class="str">'name'</span>]}: ${user[<span class="str">'email'</span>]}<span class="str">'</span>);
 }</pre>
+    </div>
+
+    <div class="code-panel" id="tab-snapshots">
+      <pre><span class="cm">// Multi-statement read snapshots — isolated WAL reads on the reader pool.</span>
+<span class="cm">// Never blocks behind writes; supports one-shot .get() or reactive .stream().</span>
+<span class="kw">final</span> dashboard = db.<span class="fn">query</span>((r) <span class="kw">async</span> {
+  <span class="kw">final</span> (users, tasks) = <span class="kw">await</span> (
+    r.<span class="fn">select</span>(<span class="str">'SELECT COUNT(*) AS c FROM users'</span>),
+    r.<span class="fn">select</span>(<span class="str">'SELECT COUNT(*) AS c FROM tasks WHERE done = 0'</span>),
+  ).<span class="fn">wait</span>;
+  <span class="kw">return</span> (users: users.first[<span class="str">'c'</span>] <span class="kw">as</span> <span class="ty">int</span>, openTasks: tasks.first[<span class="str">'c'</span>] <span class="kw">as</span> <span class="ty">int</span>);
+}, key: <span class="str">'dashboard'</span>);
+
+<span class="kw">final</span> snap = <span class="kw">await</span> dashboard.<span class="fn">get</span>();
+dashboard.<span class="fn">stream</span>().<span class="fn">listen</span>((d) =&gt; <span class="fn">print</span>(<span class="str">'</span>${d.users}<span class="str"> users, </span>${d.openTasks}<span class="str"> open'</span>));</pre>
     </div>
 
     <div class="code-panel" id="tab-writes">
@@ -595,13 +613,13 @@ db.<span class="fn">stream</span>(<span class="str">'SELECT * FROM todos ORDER B
 
     <div class="code-panel" id="tab-streams">
       <pre><span class="cm">// Turn any query into a live stream.</span>
-<span class="cm">// Table dependencies detected automatically — works with</span>
-<span class="cm">// JOINs, subqueries, views, and CTEs.</span>
-db.<span class="fn">stream</span>(
+<span class="cm">// Table and column dependencies detected automatically — works with</span>
+<span class="cm">// JOINs, subqueries, views, CTEs, and multi-statement db.query() blocks.</span>
+db.<span class="fn">select</span>(
   <span class="str">'SELECT * FROM users WHERE active = ?'</span>,
   [<span class="str">1</span>],
-).<span class="fn">listen</span>((users) {
-  <span class="fn">setState</span>(() => <span class="kw">this</span>.users = users);
+).<span class="fn">stream</span>().<span class="fn">listen</span>((users) {
+  <span class="fn">setState</span>(() =&gt; <span class="kw">this</span>.users = users);
 });
 
 <span class="cm">// Identical queries are deduplicated.</span>
@@ -628,14 +646,14 @@ db.<span class="fn">stream</span>(
     <div class="code-panel" id="tab-bytes">
       <pre><span class="cm">// JSON serialized entirely in C — zero Dart object allocation.</span>
 <span class="cm">// Perfect for HTTP server responses.</span>
-<span class="kw">final</span> bytes = <span class="kw">await</span> db.<span class="fn">selectBytes</span>(
+<span class="kw">final</span> result = <span class="kw">await</span> db.<span class="fn">select</span>(
   <span class="str">'SELECT id, name, price FROM products WHERE active = ?'</span>,
   [<span class="str">1</span>],
-);
+).<span class="fn">bytes</span>();
 
-<span class="cm">// bytes is a Uint8List of JSON — ready to write to a socket.</span>
+<span class="cm">// result.bytes is a Uint8List of JSON; result.rowCount is counted in C.</span>
 <span class="kw">return</span> <span class="ty">Response</span>.<span class="fn">ok</span>(
-  bytes,
+  result.bytes,
   headers: {<span class="str">'content-type'</span>: <span class="str">'application/json'</span>},
 );</pre>
     </div>

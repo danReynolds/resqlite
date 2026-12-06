@@ -29,7 +29,7 @@ Future<void> main() async {
 
       for (var i = 0; i < iterations; i++) {
         final sw = Stopwatch()..start();
-        final stream = db.stream('SELECT * FROM items ORDER BY id');
+        final stream = db.select('SELECT * FROM items ORDER BY id').stream();
         await stream.first;
         sw.stop();
         timings.add(sw.elapsedMicroseconds);
@@ -45,7 +45,7 @@ Future<void> main() async {
       final timings = <int>[];
       var counter = 1000;
 
-      final stream = db.stream('SELECT COUNT(*) as cnt FROM items');
+      final stream = db.select('SELECT COUNT(*) as cnt FROM items').stream();
       final initialCompleter = Completer<void>();
       var gotInitial = false;
 
@@ -102,9 +102,9 @@ Future<void> main() async {
           reEmitCompleters.add(reEmitC);
           var emitCount = 0;
 
-          final stream = db.stream(
+          final stream = db.select(
             "SELECT COUNT(*) as cnt, '$i' as sid FROM items",
-          );
+          ).stream();
           subs.add(
             stream.listen((_) {
               emitCount++;

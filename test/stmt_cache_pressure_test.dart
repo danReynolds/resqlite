@@ -40,9 +40,12 @@ void main() {
         value REAL NOT NULL
       )
     ''');
-    await db.executeBatch('INSERT INTO items(id, name, value) VALUES (?, ?, ?)', [
-      for (var i = 0; i < _overrun; i++) [i, 'name_$i', i * 1.5],
-    ]);
+    await db.executeBatch(
+      'INSERT INTO items(id, name, value) VALUES (?, ?, ?)',
+      [
+        for (var i = 0; i < _overrun; i++) [i, 'name_$i', i * 1.5],
+      ],
+    );
   });
 
   tearDown(() async {
@@ -50,60 +53,69 @@ void main() {
     await tempDir.delete(recursive: true);
   });
 
-  test('every statement in an over-capacity cycle returns its own row', () async {
-    // Each statement selects a different row by literal, so an entry served
-    // from the wrong slot yields the wrong id rather than an error. Three
-    // cycles: the first fills and overruns the caches, the next two run
-    // entirely in the evicting steady state.
-    for (var cycle = 0; cycle < 3; cycle++) {
-      for (var i = 0; i < _overrun; i++) {
-        final rows = await db.select('SELECT id, name FROM items WHERE id = $i');
-        expect(rows, hasLength(1), reason: 'statement $i, cycle $cycle');
-        expect(rows.single['id'], i, reason: 'statement $i, cycle $cycle');
-        expect(rows.single['name'], 'name_$i');
-      }
-    }
-  });
-
-  test('projections stay attached to their own statement under eviction', () async {
-    // Column count and names come from the Dart schema cache, keyed by the
-    // same SQL text; rotating two shapes means a stale schema shows up as the
-    // wrong columns on a result that is otherwise well-formed.
-    for (var cycle = 0; cycle < 2; cycle++) {
-      for (var i = 0; i < _overrun; i++) {
-        if (i.isEven) {
-          final rows = await db.select('SELECT id FROM items WHERE id = $i');
-          expect(rows.single.keys, ['id'], reason: 'narrow $i, cycle $cycle');
-        } else {
-          final rows = await db.select(
-            'SELECT id, name, value FROM items WHERE id = $i',
-          );
-          expect(
-            rows.single.keys,
-            ['id', 'name', 'value'],
-            reason: 'wide $i, cycle $cycle',
-          );
-          expect(rows.single['value'], i * 1.5);
+  test(
+    'every statement in an over-capacity cycle returns its own row',
+    () async {
+      // Each statement selects a different row by literal, so an entry served
+      // from the wrong slot yields the wrong id rather than an error. Three
+      // cycles: the first fills and overruns the caches, the next two run
+      // entirely in the evicting steady state.
+      for (var cycle = 0; cycle < 3; cycle++) {
+        for (var i = 0; i < _overrun; i++) {
+          final rows = await db
+              .select('SELECT id, name FROM items WHERE id = $i')
+              .get();
+          expect(rows, hasLength(1), reason: 'statement $i, cycle $cycle');
+          expect(rows.single['id'], i, reason: 'statement $i, cycle $cycle');
+          expect(rows.single['name'], 'name_$i');
         }
       }
-    }
-  });
+    },
+  );
+
+  test(
+    'projections stay attached to their own statement under eviction',
+    () async {
+      // Column count and names come from the Dart schema cache, keyed by the
+      // same SQL text; rotating two shapes means a stale schema shows up as the
+      // wrong columns on a result that is otherwise well-formed.
+      for (var cycle = 0; cycle < 2; cycle++) {
+        for (var i = 0; i < _overrun; i++) {
+          if (i.isEven) {
+            final rows = await db
+                .select('SELECT id FROM items WHERE id = $i')
+                .get();
+            expect(rows.single.keys, ['id'], reason: 'narrow $i, cycle $cycle');
+          } else {
+            final rows = await db
+                .select('SELECT id, name, value FROM items WHERE id = $i')
+                .get();
+            expect(rows.single.keys, [
+              'id',
+              'name',
+              'value',
+            ], reason: 'wide $i, cycle $cycle');
+            expect(rows.single['value'], i * 1.5);
+          }
+        }
+      }
+    },
+  );
 
   test('parameters still bind to the right statement under eviction', () async {
     // The cached entry carries `param_count`. A wrong entry with a different
     // arity would either throw or bind into the wrong statement, so rotating
     // one- and two-parameter shapes past capacity gates that field too.
     for (var i = 0; i < _overrun; i++) {
-      final one = await db.select(
-        'SELECT id FROM items WHERE id = ? -- p$i',
-        [i],
-      );
+      final one = await db.select('SELECT id FROM items WHERE id = ? -- p$i', [
+        i,
+      ]).get();
       expect(one.single['id'], i);
 
       final two = await db.select(
         'SELECT id FROM items WHERE id >= ? AND id < ? -- p$i',
         [i, i + 1],
-      );
+      ).get();
       expect(two.single['id'], i);
     }
   });
@@ -115,10 +127,10 @@ void main() {
     // slot, a stream would be registered against the wrong tables and would
     // silently stop updating.
     for (var i = 0; i < _overrun; i++) {
-      await db.select('SELECT id FROM items WHERE id = $i');
+      await db.select('SELECT id FROM items WHERE id = $i').get();
     }
 
-    final stream = db.stream('SELECT COUNT(*) AS n FROM items');
+    final stream = db.select('SELECT COUNT(*) AS n FROM items').stream();
     final seen = <int>[];
     final sub = stream.listen((rows) => seen.add(rows.single['n'] as int));
 
@@ -143,10 +155,12 @@ void main() {
     for (var i = 0; i < _overrun; i++) {
       await db.execute('UPDATE items SET name = ? WHERE id = $i', ['w_$i']);
     }
-    final rows = await db.select(
-      'SELECT id, name FROM items WHERE id IN (0, ${_overrun ~/ 2}, ${_overrun - 1}) '
-      'ORDER BY id',
-    );
+    final rows = await db
+        .select(
+          'SELECT id, name FROM items WHERE id IN (0, ${_overrun ~/ 2}, ${_overrun - 1}) '
+          'ORDER BY id',
+        )
+        .get();
     expect(rows.map((r) => r['name']), [
       'w_0',
       'w_${_overrun ~/ 2}',

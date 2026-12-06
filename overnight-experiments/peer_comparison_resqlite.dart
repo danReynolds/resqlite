@@ -47,7 +47,7 @@ Future<void> main() async {
     // Warmup.
     final warmupSw = Stopwatch()..start();
     for (var i = 0; i < _warmupLookups; i++) {
-      await db.select(sql, [(i % _seedRows) + 1]);
+      await db.select(sql, [(i % _seedRows) + 1]).get();
     }
     warmupSw.stop();
     results['warmup_total_us'] = warmupSw.elapsedMicroseconds;
@@ -57,7 +57,7 @@ Future<void> main() async {
     final totalSw = Stopwatch()..start();
     for (var i = 0; i < _lookups; i++) {
       final sw = Stopwatch()..start();
-      final rows = await db.select(sql, [(i % _seedRows) + 1]);
+      final rows = await db.select(sql, [(i % _seedRows) + 1]).get();
       sw.stop();
       // Verify we got exactly 1 row.
       assert(rows.length == 1, 'Expected 1 row, got ${rows.length}');

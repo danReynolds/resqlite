@@ -52,6 +52,11 @@ sealed class ReadRequest {
   /// only the executions routed to it, and too low a figure here under-sizes the
   /// buffer.
   int initialRowHint = 0;
+
+  /// When true, the worker executes `BEGIN DEFERRED` on its dedicated reader
+  /// connection immediately before running this request, piggybacking snapshot
+  /// startup onto the first read to avoid an extra isolate round-trip.
+  bool beginReadTx = false;
 }
 
 /// Standard row query — returns a [ResultSet].
@@ -69,9 +74,55 @@ final class SelectWithDepsRequest extends ReadRequest {
   });
 }
 
+/// Row query that captures read table/column dependencies without computing a
+/// per-row C result hash. Used by multi-query reactive snapshots where result
+/// equality is checked on the final Dart value `T`.
+final class SelectRowsWithDepsRequest extends ReadRequest {
+  SelectRowsWithDepsRequest(
+    super.sql,
+    super.parameters, {
+    this.knownDepsSeq = 0,
+    super.traceCorrelationId,
+  });
+
+  /// Last prepare sequence whose [TableDependencies] the caller cached for
+  /// this SQL on this worker slot. When it matches the worker's cached
+  /// statement sequence, the worker skips FFI dependency marshaling and
+  /// replies with `null` for the dependency payload.
+  final int knownDepsSeq;
+}
+
 /// JSON bytes query — serialized entirely in C, no Dart objects for result data.
 final class SelectBytesRequest extends ReadRequest {
   SelectBytesRequest(super.sql, super.parameters, {super.traceCorrelationId});
+}
+
+/// JSON bytes query that also captures read table/column dependencies.
+final class SelectBytesWithDepsRequest extends ReadRequest {
+  SelectBytesWithDepsRequest(
+    super.sql,
+    super.parameters, {
+    this.knownDepsSeq = 0,
+    super.traceCorrelationId,
+  });
+
+  final int knownDepsSeq;
+}
+
+/// Ends an active read-only snapshot transaction (`ROLLBACK`) on the worker.
+///
+/// By default [expectReply] is `false`: the worker rolls back immediately on
+/// its FIFO command port without sending a reply message, letting
+/// `ReaderLease.release()` return without waiting for a cross-isolate round
+/// trip. `ReaderPool.close()` passes `expectReply: true` to fence shutdown
+/// before freeing the native database handle.
+final class EndReadTransactionRequest extends ReadRequest {
+  EndReadTransactionRequest({
+    this.expectReply = false,
+    super.traceCorrelationId,
+  }) : super('ROLLBACK', const []);
+
+  final bool expectReply;
 }
 
 /// Stream re-query with worker-side hash comparison.
@@ -123,6 +174,9 @@ void readerEntrypoint(List<Object> args) {
   final receivePort = RawReceivePort();
   eventPort.send(receivePort.sendPort);
 
+  var inReadTransaction = false;
+  ResqliteTransactionException? failedReadTxError;
+
   receivePort.handler = (Object? message) {
     if (message == null) {
       receivePort.close();
@@ -130,6 +184,7 @@ void readerEntrypoint(List<Object> args) {
     }
 
     final request = message as ReadRequest;
+    final dbHandle = ffi.Pointer<ffi.Void>.fromAddress(dbHandleAddr);
 
     // Mark this worker's dedicated reader connection busy so
     // Database.diagnostics() (sqlite3_db_status from the main isolate)
@@ -137,11 +192,7 @@ void readerEntrypoint(List<Object> args) {
     // NOMUTEX, so a concurrent status read is a data race. Cleared in
     // `finally` below, and explicitly before Isolate.exit on the
     // sacrifice path (exit skips finally).
-    resqliteReaderSetBusy(
-      ffi.Pointer<ffi.Void>.fromAddress(dbHandleAddr),
-      readerId,
-      1,
-    );
+    resqliteReaderSetBusy(dbHandle, readerId, 1);
 
     // Timeline marker scopes the reader-isolate's per-message work so
     // external profilers can see the cross-isolate breakdown. Gated
@@ -160,6 +211,28 @@ void readerEntrypoint(List<Object> args) {
       );
     }
     try {
+      if (request is! EndReadTransactionRequest) {
+        if (failedReadTxError case final err?) {
+          // A prior beginReadTx on this lease failed; reject any pipelined or
+          // follow-up reads with the latched error rather than running them
+          // outside a snapshot or sacrificing the leased worker.
+          throw err;
+        }
+        if (request.beginReadTx && !inReadTransaction) {
+          final rc = resqliteReaderTxBegin(dbHandle, readerId);
+          if (rc != 0) {
+            final err = ResqliteTransactionException(
+              'BEGIN DEFERRED failed on reader $readerId (rc=$rc)',
+              operation: 'BEGIN DEFERRED',
+              sqliteCode: rc,
+            );
+            failedReadTxError = err;
+            throw err;
+          }
+          inReadTransaction = true;
+        }
+      }
+
       final Object? result;
       final bool sacrifice;
 
@@ -173,8 +246,8 @@ void readerEntrypoint(List<Object> args) {
             request.rowHint,
             request.initialRowHint,
           );
-          sacrifice = _shouldSacrifice(raw);
-          result = _toRows(raw);
+          sacrifice = !inReadTransaction && _shouldSacrifice(raw);
+          result = raw.toWireResultSet(sacrifice: sacrifice);
 
         case SelectWithDepsRequest(:final sql, :final parameters):
           // Initial stream query produces hash + row-count baselines
@@ -197,8 +270,34 @@ void readerEntrypoint(List<Object> args) {
             request.rowHint,
             request.initialRowHint,
           );
-          sacrifice = _shouldSacrifice(raw);
-          result = (_toRows(raw), dependencies, initialHash, initialRowCount);
+          sacrifice = !inReadTransaction && _shouldSacrifice(raw);
+          result = (
+            raw.toWireResultSet(sacrifice: sacrifice),
+            dependencies,
+            initialHash,
+            initialRowCount,
+          );
+
+        case SelectRowsWithDepsRequest(
+          :final sql,
+          :final parameters,
+          :final knownDepsSeq,
+        ):
+          final (raw, stmtSeq, dependencies) = executeQueryRowsWithDeps(
+            dbHandleAddr,
+            readerId,
+            sql,
+            parameters,
+            knownDepsSeq,
+            request.rowHint,
+            request.initialRowHint,
+          );
+          sacrifice = !inReadTransaction && _shouldSacrifice(raw);
+          result = (
+            raw.toWireResultSet(sacrifice: sacrifice),
+            stmtSeq,
+            dependencies,
+          );
 
         case SelectBytesRequest(:final sql, :final parameters):
           // Unlike select() (rows), selectBytes never sacrifices: the result
@@ -207,6 +306,50 @@ void readerEntrypoint(List<Object> args) {
           // (bytes view, rowCount) record is the one mandatory SendPort copy,
           // at any size; the rowCount rides along for free.
           result = executeQueryBytes(dbHandleAddr, readerId, sql, parameters);
+          sacrifice = false;
+
+        case SelectBytesWithDepsRequest(
+          :final sql,
+          :final parameters,
+          :final knownDepsSeq,
+        ):
+          final bytesResult = executeQueryBytes(
+            dbHandleAddr,
+            readerId,
+            sql,
+            parameters,
+          );
+          final stmtSeq = resqliteReaderLastStmtSeq(dbHandle, readerId);
+          final deps = (knownDepsSeq != 0 && stmtSeq == knownDepsSeq)
+              ? null
+              : getReadTableDependencies(dbHandle, readerId);
+          result = (bytesResult, stmtSeq, deps);
+          sacrifice = false;
+
+        case EndReadTransactionRequest(:final expectReply):
+          failedReadTxError = null;
+          if (inReadTransaction) {
+            inReadTransaction = false;
+            final rc = resqliteReaderTxRollback(dbHandle, readerId);
+            if (rc != 0) {
+              if (expectReply) {
+                throw ResqliteTransactionException(
+                  'ROLLBACK failed on reader $readerId (rc=$rc)',
+                  operation: 'ROLLBACK',
+                  sqliteCode: rc,
+                );
+              }
+              // Fire-and-forget rollback failed: exit so the pool respawns a
+              // clean worker instead of silently serving future reads in an
+              // unexpected transaction state.
+              receivePort.close();
+              return;
+            }
+          }
+          if (!expectReply) {
+            return;
+          }
+          result = null;
           sacrifice = false;
 
         case SelectIfChangedRequest(
@@ -229,8 +372,13 @@ void readerEntrypoint(List<Object> args) {
             request.rowHint,
             request.initialRowHint,
           );
-          sacrifice = raw != null && _shouldSacrifice(raw);
-          result = (raw == null ? null : _toRows(raw), newHash, newRowCount);
+          sacrifice =
+              !inReadTransaction && raw != null && _shouldSacrifice(raw);
+          result = (
+            raw?.toWireResultSet(sacrifice: sacrifice),
+            newHash,
+            newRowCount,
+          );
       }
 
       if (sacrifice) {
@@ -238,11 +386,7 @@ void readerEntrypoint(List<Object> args) {
         // Isolate.exit skips `finally`; release the busy bracket and
         // close the timeline span manually. The result is fully
         // materialized at this point — no further native reads occur.
-        resqliteReaderSetBusy(
-          ffi.Pointer<ffi.Void>.fromAddress(dbHandleAddr),
-          readerId,
-          0,
-        );
+        resqliteReaderSetBusy(dbHandle, readerId, 0);
         if (kProfileMode) {
           Timeline.finishSync();
           TraceliteProfile.end(
@@ -265,12 +409,23 @@ void readerEntrypoint(List<Object> args) {
       if (request is SelectBytesRequest &&
           result is ({Uint8List bytes, int rowCount})) {
         resqliteReaderMaybeShrinkJsonBuf(
-          ffi.Pointer<ffi.Void>.fromAddress(dbHandleAddr),
+          dbHandle,
           readerId,
           result.bytes.length,
         );
+      } else if (request is SelectBytesWithDepsRequest &&
+          result
+              is (({Uint8List bytes, int rowCount}), int, TableDependencies?)) {
+        resqliteReaderMaybeShrinkJsonBuf(
+          dbHandle,
+          readerId,
+          result.$1.bytes.length,
+        );
       }
     } catch (e) {
+      if (request is EndReadTransactionRequest && !request.expectReply) {
+        return;
+      }
       // Same-group isolates (Isolate.spawn) can send arbitrary objects
       // via SendPort — the VM deep-copies them. Wrap non-resqlite errors
       // with the request's SQL context so callers always get a typed
@@ -325,12 +480,6 @@ external ffi.Pointer<ffi.Void> _resqliteStmtAcquireOn(
 // ---------------------------------------------------------------------------
 // Query execution
 // ---------------------------------------------------------------------------
-
-/// Wrap a decoded result in a lazy `ResultSet` view and up-cast to the
-/// `List<Map<String, Object?>>` shape the pool / stream engine consumes.
-/// The cast is a type-system formality — `ResultSet implements List<Row>`
-/// and `Row implements Map<String, Object?>`, so it's always safe.
-List<Map<String, Object?>> _toRows(RawQueryResult raw) => raw.toResultSet();
 
 /// Acquire the stmt on the dedicated reader, run `body`, and release
 /// native params + SQL buffer. All `executeQuery*` helpers below share
@@ -405,6 +554,32 @@ RawQueryResult executeQuery(
     rowCount: result.rowCount,
   );
 }
+
+/// Execute a query and capture read table/column dependencies without computing
+/// a per-row C result hash. Skips FFI dependency marshaling when [knownDepsSeq]
+/// matches the cached statement's prepare sequence.
+(RawQueryResult, int, TableDependencies?) executeQueryRowsWithDeps(
+  int handleAddr,
+  int readerId,
+  String sql,
+  List<Object?> parameters, [
+  int knownDepsSeq = 0,
+  int rowHint = 0,
+  int initialRowHint = 0,
+]) =>
+    _withAcquiredStmt(handleAddr, readerId, sql, parameters, (dbHandle, stmt) {
+      final raw = decodeQuery(
+        stmt,
+        sql,
+        rowHint: rowHint,
+        initialRowHint: initialRowHint,
+      );
+      final stmtSeq = resqliteReaderLastStmtSeq(dbHandle, readerId);
+      if (knownDepsSeq != 0 && stmtSeq == knownDepsSeq) {
+        return (raw, stmtSeq, null);
+      }
+      return (raw, stmtSeq, getReadTableDependencies(dbHandle, readerId));
+    });
 
 /// Execute a stream's initial query.
 ///

@@ -25,7 +25,7 @@ Future<Map<String, double>> _bench(Database db, String label) async {
   ''');
 
   // Check if already seeded.
-  final existing = await db.select('SELECT COUNT(*) as cnt FROM items');
+  final existing = await db.select('SELECT COUNT(*) as cnt FROM items').get();
   if ((existing[0]['cnt'] as int) < 5000) {
     await db.executeBatch(
       'INSERT INTO items(name, description, value, category, created_at) VALUES (?, ?, ?, ?, ?)',
@@ -46,12 +46,12 @@ Future<Map<String, double>> _bench(Database db, String label) async {
 
   // select 5k
   for (var i = 0; i < _warmup; i++) {
-    await db.select(sql);
+    await db.select(sql).get();
   }
   final selectTimings = <int>[];
   for (var i = 0; i < _iterations; i++) {
     final sw = Stopwatch()..start();
-    await db.select(sql);
+    await db.select(sql).get();
     sw.stop();
     selectTimings.add(sw.elapsedMicroseconds);
   }
@@ -60,12 +60,12 @@ Future<Map<String, double>> _bench(Database db, String label) async {
 
   // selectBytes 5k
   for (var i = 0; i < _warmup; i++) {
-    await db.selectBytes(sql);
+    await db.select(sql).bytes();
   }
   final bytesTimings = <int>[];
   for (var i = 0; i < _iterations; i++) {
     final sw = Stopwatch()..start();
-    await db.selectBytes(sql);
+    await db.select(sql).bytes();
     sw.stop();
     bytesTimings.add(sw.elapsedMicroseconds);
   }

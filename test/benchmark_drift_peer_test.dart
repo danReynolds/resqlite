@@ -17,6 +17,7 @@
 /// a slow machine room to breathe, and a real invalidation regression
 /// still fails within the budget.
 library;
+
 import 'dart:async';
 import 'dart:io';
 
@@ -84,23 +85,26 @@ void main() {
     test('execute() on INSERT invalidates a watching stream', () async {
       final emissions = <List<Map<String, Object?>>>[];
       final sub = peer
-          .watch(
-            'SELECT * FROM items ORDER BY id',
-            readsFrom: {'items'},
-          )
+          .watch('SELECT * FROM items ORDER BY id', readsFrom: {'items'})
           .listen(emissions.add);
 
       // Wait for initial emission (target=1), then write, then wait
       // for post-invalidation emission (target=2). Polling tolerates
       // CI runner variance without hiding real regressions.
-      await _waitForEmission(emissions,
-          target: 1, description: 'initial emission');
+      await _waitForEmission(
+        emissions,
+        target: 1,
+        description: 'initial emission',
+      );
       await peer.execute(
         'INSERT INTO items (id, body, updated_at) VALUES (?, ?, ?)',
         [2, 'inserted', 10],
       );
-      await _waitForEmission(emissions,
-          target: 2, description: 'emission after INSERT');
+      await _waitForEmission(
+        emissions,
+        target: 2,
+        description: 'emission after INSERT',
+      );
       await sub.cancel();
 
       expect(emissions.last, hasLength(2));
@@ -117,14 +121,20 @@ void main() {
           )
           .listen(emissions.add);
 
-      await _waitForEmission(emissions,
-          target: 1, description: 'initial emission');
+      await _waitForEmission(
+        emissions,
+        target: 1,
+        description: 'initial emission',
+      );
       await peer.execute(
         'UPDATE items SET body = ?, updated_at = ? WHERE id = ?',
         ['updated', 20, 1],
       );
-      await _waitForEmission(emissions,
-          target: 2, description: 'emission after UPDATE');
+      await _waitForEmission(
+        emissions,
+        target: 2,
+        description: 'emission after UPDATE',
+      );
       await sub.cancel();
 
       expect(emissions.last.first['body'], 'updated');
@@ -136,11 +146,17 @@ void main() {
           .watch('SELECT * FROM items', readsFrom: {'items'})
           .listen(emissions.add);
 
-      await _waitForEmission(emissions,
-          target: 1, description: 'initial emission');
+      await _waitForEmission(
+        emissions,
+        target: 1,
+        description: 'initial emission',
+      );
       await peer.execute('DELETE FROM items WHERE id = ?', [1]);
-      await _waitForEmission(emissions,
-          target: 2, description: 'emission after DELETE');
+      await _waitForEmission(
+        emissions,
+        target: 2,
+        description: 'emission after DELETE',
+      );
       await sub.cancel();
 
       expect(emissions.last, isEmpty);
@@ -152,8 +168,11 @@ void main() {
           .watch('SELECT * FROM items ORDER BY id', readsFrom: {'items'})
           .listen(emissions.add);
 
-      await _waitForEmission(emissions,
-          target: 1, description: 'initial emission');
+      await _waitForEmission(
+        emissions,
+        target: 1,
+        description: 'initial emission',
+      );
       await peer.executeBatch(
         'INSERT INTO items (id, body, updated_at) VALUES (?, ?, ?)',
         [
@@ -164,8 +183,11 @@ void main() {
       );
       // Drift's batch commits once, so we expect a single post-batch
       // emission. Some drift versions may emit extras; accept ≥ 2.
-      await _waitForEmission(emissions,
-          target: 2, description: 'emission after batch');
+      await _waitForEmission(
+        emissions,
+        target: 2,
+        description: 'emission after batch',
+      );
       await sub.cancel();
 
       expect(emissions.last, hasLength(4));
@@ -187,14 +209,20 @@ void main() {
           .watch('SELECT * FROM items ORDER BY id', readsFrom: {'items'})
           .listen(emissions.add);
 
-      await _waitForEmission(emissions,
-          target: 1, description: 'initial emission');
+      await _waitForEmission(
+        emissions,
+        target: 1,
+        description: 'initial emission',
+      );
       await peer.execute(
         'INSERT OR REPLACE INTO items (id, body, updated_at) VALUES (?, ?, ?)',
         [1, 'replaced', 99],
       );
-      await _waitForEmission(emissions,
-          target: 2, description: 'emission after INSERT OR REPLACE');
+      await _waitForEmission(
+        emissions,
+        target: 2,
+        description: 'emission after INSERT OR REPLACE',
+      );
       await sub.cancel();
 
       expect(emissions.last.first['body'], 'replaced');

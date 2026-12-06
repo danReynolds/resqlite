@@ -283,10 +283,10 @@ Future<List<_Sample>> _runScenario(
         final partStart = idx * partWidth;
         final partEnd = partStart + partWidth;
         final sub = db
-            .stream(
+            .select(
               'SELECT id, a, b FROM wide WHERE id >= ? AND id < ? ORDER BY id',
               [partStart, partEnd],
-            )
+            ).stream()
             .listen((_) {
               if (!initial.isCompleted) {
                 initial.complete();

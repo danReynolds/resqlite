@@ -1,0 +1,7 @@
+{
+  "file": "293-reader-lease-fifo-pipelining.md",
+  "title": "Pipeline concurrent ReaderLease reads over worker FIFO SendPort",
+  "impact": "Replacing ReaderLease._serialized's per-query await chain with a lazy FIFO _pipelinedCompleters queue on _WorkerSlot (requestPipelined) and an _inFlight drain counter on release() lets concurrent (r.select(...), ...).wait reads inside db.query() pipeline in a single isolate wakeup: -20.1% on 4-select concurrent streams, -14.2% on 6-select .wait snapshots, -13.2% on 4-select .wait snapshots (all 7/7 wins), and -3.4% (6/7 wins) even on sequential await db.query() reads.",
+  "status": "accepted",
+  "link": ""
+}

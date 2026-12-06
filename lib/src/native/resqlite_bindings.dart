@@ -98,6 +98,18 @@ external int resqliteTxCommit(ffi.Pointer<ffi.Void> db);
 )
 external int resqliteTxRollback(ffi.Pointer<ffi.Void> db);
 
+@ffi.Native<ffi.Int Function(ffi.Pointer<ffi.Void>, ffi.Int)>(
+  symbol: 'resqlite_reader_tx_begin',
+  isLeaf: true,
+)
+external int resqliteReaderTxBegin(ffi.Pointer<ffi.Void> db, int readerId);
+
+@ffi.Native<ffi.Int Function(ffi.Pointer<ffi.Void>, ffi.Int)>(
+  symbol: 'resqlite_reader_tx_rollback',
+  isLeaf: true,
+)
+external int resqliteReaderTxRollback(ffi.Pointer<ffi.Void> db, int readerId);
+
 @ffi.Native<
   ffi.Int Function(
     ffi.Pointer<ffi.Void>,
@@ -364,6 +376,12 @@ external int resqliteGetReadTables(
   ffi.Pointer<ffi.Pointer<Utf8>> outTables,
   int maxTables,
 );
+
+@ffi.Native<ffi.Int64 Function(ffi.Pointer<ffi.Void>, ffi.Int)>(
+  symbol: 'resqlite_reader_last_stmt_seq',
+  isLeaf: true,
+)
+external int resqliteReaderLastStmtSeq(ffi.Pointer<ffi.Void> db, int readerId);
 
 // [EXP-106](../../../experiments/106-column-level-deps.md): column-level
 // dependency tracking. The C layer captures structured table/column pairs

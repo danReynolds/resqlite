@@ -54,9 +54,9 @@
 
     <section class="multi-line-signature">
       
-<span class="returntype"><a href="https://api.flutter.dev/flutter/dart-core/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter">void</span>&gt;</span></span>
-<span class="name ">executeBatch</span>(<wbr><ol class="parameter-list single-line"> <li><span class="parameter" id="executeBatch-param-sql"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a></span> <span class="parameter-name">sql</span>, </span></li>
-<li><span class="parameter" id="executeBatch-param-paramSets"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/List-class.html">List</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/List-class.html">List</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/Object-class.html">Object</a>?</span>&gt;</span></span>&gt;</span></span> <span class="parameter-name">paramSets</span></span></li>
+<span class="returntype"><a href="https://api.dart.dev/stable/3.14.1/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter">void</span>&gt;</span></span>
+<span class="name ">executeBatch</span>(<wbr><ol class="parameter-list single-line"> <li><span class="parameter" id="executeBatch-param-sql"><span class="type-annotation"><a href="https://api.dart.dev/stable/3.14.1/dart-core/String-class.html">String</a></span> <span class="parameter-name">sql</span>, </span></li>
+<li><span class="parameter" id="executeBatch-param-paramSets"><span class="type-annotation"><a href="https://api.dart.dev/stable/3.14.1/dart-core/List-class.html">List</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.dart.dev/stable/3.14.1/dart-core/List-class.html">List</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.dart.dev/stable/3.14.1/dart-core/Object-class.html">Object</a>?</span>&gt;</span></span>&gt;</span></span> <span class="parameter-name">paramSets</span></span></li>
 </ol>)
 
       
@@ -78,7 +78,7 @@ once, the statement is prepared (or fetched from the writer cache) once,
 and bind+step is looped entirely in C. The enclosing transaction provides
 atomicity — no inner BEGIN/COMMIT is issued. On error this throws, and
 the enclosing scope (top-level transaction or savepoint) rolls back.</p>
-<p>Throws <a href="https://api.flutter.dev/flutter/dart-core/StateError-class.html">StateError</a> if called after the enclosing transaction body
+<p>Throws <a href="https://api.dart.dev/stable/3.14.1/dart-core/StateError-class.html">StateError</a> if called after the enclosing transaction body
 has returned.</p>
 </section>
 
@@ -86,12 +86,35 @@ has returned.</p>
     
 <section class="summary source-code" id="source">
   <h2><span>Implementation</span></h2>
-  <pre class="language-dart"><code class="language-dart">Future&lt;void&gt; executeBatch(
-  String sql,
-  List&lt;List&lt;Object?&gt;&gt; paramSets,
-) async {
+  <pre class="language-dart"><code class="language-dart">Future&lt;void&gt; executeBatch(String sql, List&lt;List&lt;Object?&gt;&gt; paramSets) async {
   _ensureActive();
-  await _writer.executeBatch(sql, paramSets);
+  final correlationId = _traceCorrelationId;
+  if (correlationId == null || !(kProfileMode &amp;&amp; kTraceliteProfileMode)) {
+    final response = await _writer.executeBatchLocked(
+      sql,
+      paramSets,
+      traceCorrelationId: correlationId,
+    );
+    if (response != null) {
+      ProfileCounters.recordWriterSqlite(response.writerSqliteUs);
+    }
+    return;
+  }
+  final sqlId = TraceliteProfile.internString(sql);
+  final paramCount = paramSets.isEmpty ? 0 : paramSets.first.length;
+  final response = await TraceliteProfile.traceAsync(
+    TraceliteResqliteSpans.databaseExecuteBatch,
+    () =&gt; _writer.executeBatchLocked(
+      sql,
+      paramSets,
+      traceCorrelationId: correlationId,
+    ),
+    correlationId: correlationId,
+    beginArgs: [sqlId, paramCount, paramSets.length],
+  );
+  if (response != null) {
+    ProfileCounters.recordWriterSqlite(response.writerSqliteUs);
+  }
 }</code></pre>
 </section>
 
@@ -120,7 +143,7 @@ has returned.</p>
 <footer>
   <span class="no-break">
     resqlite
-      0.1.0
+      1.0.0
   </span>
   
 </footer>

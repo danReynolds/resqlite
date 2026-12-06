@@ -70,19 +70,28 @@ external int resqliteTestI64ToStr(int val, ffi.Pointer<ffi.Uint8> out);
   ffi.Int Function(ffi.Pointer<ffi.Int64>, ffi.Int, ffi.Pointer<ffi.Uint8>)
 >(symbol: 'resqlite_test_i64_array_scalar', isLeaf: true)
 external int resqliteTestI64ArrayScalar(
-    ffi.Pointer<ffi.Int64> vals, int n, ffi.Pointer<ffi.Uint8> out);
+  ffi.Pointer<ffi.Int64> vals,
+  int n,
+  ffi.Pointer<ffi.Uint8> out,
+);
 
 @ffi.Native<
   ffi.Int Function(ffi.Pointer<ffi.Int64>, ffi.Int, ffi.Pointer<ffi.Uint8>)
 >(symbol: 'resqlite_test_i64_array_pipe2', isLeaf: true)
 external int resqliteTestI64ArrayPipe2(
-    ffi.Pointer<ffi.Int64> vals, int n, ffi.Pointer<ffi.Uint8> out);
+  ffi.Pointer<ffi.Int64> vals,
+  int n,
+  ffi.Pointer<ffi.Uint8> out,
+);
 
 @ffi.Native<
   ffi.Int Function(ffi.Pointer<ffi.Int64>, ffi.Int, ffi.Pointer<ffi.Uint8>)
 >(symbol: 'resqlite_test_i64_array_neon', isLeaf: true)
 external int resqliteTestI64ArrayNeon(
-    ffi.Pointer<ffi.Int64> vals, int n, ffi.Pointer<ffi.Uint8> out);
+  ffi.Pointer<ffi.Int64> vals,
+  int n,
+  ffi.Pointer<ffi.Uint8> out,
+);
 
 // Test-support entry defined in native/resqlite.c (exp 259). Returns 1 when
 // every byte of `p[0..len)` is below 0x80. The row decoder turns a `1` into a
@@ -321,7 +330,9 @@ void main() {
           len,
           // Mostly ASCII so the sparse-high-byte case dominates, which is the
           // shape a single accented character inside a long value produces.
-          (_) => rng.nextInt(100) == 0 ? 0x80 + rng.nextInt(0x80) : rng.nextInt(0x80),
+          (_) => rng.nextInt(100) == 0
+              ? 0x80 + rng.nextInt(0x80)
+              : rng.nextInt(0x80),
         );
         check(bytes);
       }
@@ -336,20 +347,43 @@ void main() {
     // the neon path formats each value through the vector 8-digit kernel.
     void checkArray(List<int> vals) {
       final oracle = vals.join(',');
-      expect(_nativeI64Array(vals, resqliteTestI64ArrayScalar), oracle,
-          reason: 'scalar array encoder diverged: $vals');
-      expect(_nativeI64Array(vals, resqliteTestI64ArrayPipe2), oracle,
-          reason: 'pipe2 array encoder diverged: $vals');
-      expect(_nativeI64Array(vals, resqliteTestI64ArrayNeon), oracle,
-          reason: 'neon array encoder diverged: $vals');
+      expect(
+        _nativeI64Array(vals, resqliteTestI64ArrayScalar),
+        oracle,
+        reason: 'scalar array encoder diverged: $vals',
+      );
+      expect(
+        _nativeI64Array(vals, resqliteTestI64ArrayPipe2),
+        oracle,
+        reason: 'pipe2 array encoder diverged: $vals',
+      );
+      expect(
+        _nativeI64Array(vals, resqliteTestI64ArrayNeon),
+        oracle,
+        reason: 'neon array encoder diverged: $vals',
+      );
     }
 
     test('boundary shapes, mixed lengths, odd/even counts', () {
       const edges = <int>[
-        0, 1, -1, 9, 10, 99, 100, 999, 1000,
-        99999999, 100000000, 9999999999999999, 10000000000000000,
-        1020304050607080900, 9223372036854775807, -9223372036854775808,
-        4294967295, 4294967296,
+        0,
+        1,
+        -1,
+        9,
+        10,
+        99,
+        100,
+        999,
+        1000,
+        99999999,
+        100000000,
+        9999999999999999,
+        10000000000000000,
+        1020304050607080900,
+        9223372036854775807,
+        -9223372036854775808,
+        4294967295,
+        4294967296,
       ];
       // Every ordered pair (covers the pair path's intra-pair length mix), plus
       // odd-length arrays that force the scalar tail after a pipelined pair.
@@ -449,7 +483,7 @@ void main() {
       );
 
       const sql = 'SELECT id, i, d, s, b FROM t ORDER BY id';
-      final bytesResult = await db.selectBytes(sql);
+      final bytesResult = await db.select(sql).bytes();
       // A malformed escape would make this decode throw.
       final decoded = jsonDecode(utf8.decode(bytesResult.bytes)) as List;
 
@@ -541,7 +575,7 @@ void main() {
       ]);
 
       final actual = utf8.decode(
-        (await db.selectBytes('SELECT s FROM strings ORDER BY id')).bytes,
+        (await db.select('SELECT s FROM strings ORDER BY id').bytes()).bytes,
       );
       final expected = jsonEncode([
         for (final value in values) {'s': value},

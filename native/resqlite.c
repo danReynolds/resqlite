@@ -64,7 +64,10 @@ typedef struct {
     // 077). Stored here so bind_params can skip the FFI-internal call
     // on every query.
     int param_count;
-    char* read_tables[RESQLITE_MAX_READ_TABLES];
+    // Dynamically sized at prepare time to `read_table_count` (instead of a
+    // fixed 64-slot inline array) so `resqlite_cached_stmt` stays ~104 bytes
+    // and all 128 cache headers fit in L1d cache ([EXP-299]).
+    char** read_tables;
     int read_table_count;
     // [EXP-106](../experiments/106-column-level-deps.md) polish: 1 if
     // `read_tables[]` is the complete dependency set captured by the
@@ -80,7 +83,8 @@ typedef struct {
     // events; writer: SET columns from authorizer SQLITE_UPDATE events). For
     // writers, INSERT/DELETE leave a "*" column sentinel because the authorizer
     // fires SQLITE_INSERT / SQLITE_DELETE without a column.
-    resqlite_column_dep dep_columns[RESQLITE_MAX_DEP_COLUMNS];
+    // Dynamically sized at prepare time to `dep_column_count` ([EXP-299]).
+    resqlite_column_dep* dep_columns;
     int dep_column_count;
     // [EXP-106](../experiments/106-column-level-deps.md) polish: 1 if
     // `dep_columns[]` is the complete dependency set; 0 on any capture/copy
@@ -102,6 +106,10 @@ typedef struct {
     // at build time. The cached prepared stmt's column count never changes
     // across re-executions, so this also serves as a "tokens ready" flag.
     int json_name_tokens_col_count;
+    // Monotonic per-reader prepare sequence assigned on cache insert. Lets
+    // callers skip re-marshaling cached table/column dependencies across FFI
+    // and isolate boundaries when the same prepared statement is reused.
+    uint64_t prepare_seq;
 } resqlite_cached_stmt;
 
 typedef struct {
@@ -118,11 +126,23 @@ static void stmt_cache_init(resqlite_stmt_cache* c) {
 }
 
 static void stmt_cache_entry_clear_read_tables(resqlite_cached_stmt* entry) {
-    resqlite_string_array_clear(entry->read_tables, &entry->read_table_count);
+    if (entry->read_tables) {
+        resqlite_string_array_clear(entry->read_tables, &entry->read_table_count);
+        free(entry->read_tables);
+        entry->read_tables = NULL;
+    } else {
+        entry->read_table_count = 0;
+    }
 }
 
 static void stmt_cache_entry_clear_dep_columns(resqlite_cached_stmt* entry) {
-    resqlite_column_dep_array_clear(entry->dep_columns, &entry->dep_column_count);
+    if (entry->dep_columns) {
+        resqlite_column_dep_array_clear(entry->dep_columns, &entry->dep_column_count);
+        free(entry->dep_columns);
+        entry->dep_columns = NULL;
+    } else {
+        entry->dep_column_count = 0;
+    }
 }
 
 // [EXP-195] Free cached JSON column-name token buffers and reset the
@@ -234,12 +254,19 @@ static void stmt_cache_entry_set_read_tables(resqlite_cached_stmt* entry,
     // FFI getter will return RESQLITE_DEPENDENCY_COUNT_UNKNOWN so StreamEngine
     // routes the stream into the unknown-dependencies bucket.
     entry->read_tables_reliable = read_tables->reliable;
-    if (!read_tables->reliable) return;
+    if (!read_tables->reliable || read_tables->count <= 0) return;
 
-    if (resqlite_string_array_copy(entry->read_tables, RESQLITE_MAX_READ_TABLES,
+    char** copy = (char**)malloc((size_t)read_tables->count * sizeof(char*));
+    if (!copy) {
+        entry->read_tables_reliable = 0;
+        return;
+    }
+    entry->read_tables = copy;
+    if (resqlite_string_array_copy(entry->read_tables, read_tables->count,
                                    &entry->read_table_count,
                                    (char* const*)read_tables->names,
                                    read_tables->count) != 0) {
+        stmt_cache_entry_clear_read_tables(entry);
         entry->read_tables_reliable = 0;
     }
 }
@@ -252,12 +279,19 @@ static void stmt_cache_entry_set_dep_columns(resqlite_cached_stmt* entry,
     // If it is already 0, the cache entry exposes no column metadata
     // and dispatching consumers route to the conservative re-query path.
     entry->dep_columns_reliable = cols->reliable;
+    if (!cols->reliable || cols->count <= 0) return;
 
-    if (!cols->reliable) return;
-
+    resqlite_column_dep* copy = (resqlite_column_dep*)malloc(
+        (size_t)cols->count * sizeof(resqlite_column_dep));
+    if (!copy) {
+        entry->dep_columns_reliable = 0;
+        return;
+    }
+    entry->dep_columns = copy;
     if (resqlite_column_dep_array_copy_from_set(
-            entry->dep_columns, RESQLITE_MAX_DEP_COLUMNS,
+            entry->dep_columns, cols->count,
             &entry->dep_column_count, cols) != 0) {
+        stmt_cache_entry_clear_dep_columns(entry);
         entry->dep_columns_reliable = 0;
     }
 }
@@ -292,8 +326,13 @@ typedef struct {
     // directly from this entry's `read_tables` / `dep_columns` arrays,
     // so the read hot path pays no per-call strdup-into-scratch cost.
     resqlite_cached_stmt* last_entry;
+    uint64_t next_prepare_seq;
     resqlite_authz_ctx authz_ctx;
     resqlite_buf json_buf;  // persistent buffer for resqlite_query_bytes
+    // Pre-prepared BEGIN DEFERRED / ROLLBACK statements for read-only
+    // snapshots on this dedicated reader connection.
+    sqlite3_stmt* tx_begin_stmt;
+    sqlite3_stmt* tx_rollback_stmt;
     int in_use;
     // Set by the reader's worker isolate around each request
     // (resqlite_reader_set_busy) so resqlite_db_status_total never reads
@@ -675,6 +714,33 @@ static resqlite_db* resqlite_open_impl(const char* path, int max_readers,
         sqlite3_set_authorizer(rdb, authorizer_callback,
                                &db->readers[idx].authz_ctx);
 
+        if (sqlite3_prepare_v3(rdb, "BEGIN DEFERRED", -1,
+                               SQLITE_PREPARE_PERSISTENT,
+                               &db->readers[idx].tx_begin_stmt, NULL) !=
+                SQLITE_OK ||
+            sqlite3_prepare_v3(rdb, "ROLLBACK", -1,
+                               SQLITE_PREPARE_PERSISTENT,
+                               &db->readers[idx].tx_rollback_stmt, NULL) !=
+                SQLITE_OK) {
+            if (db->readers[idx].tx_begin_stmt) {
+                sqlite3_finalize(db->readers[idx].tx_begin_stmt);
+                db->readers[idx].tx_begin_stmt = NULL;
+            }
+            if (db->readers[idx].tx_rollback_stmt) {
+                sqlite3_finalize(db->readers[idx].tx_rollback_stmt);
+                db->readers[idx].tx_rollback_stmt = NULL;
+            }
+            if (db->readers[idx].json_buf.data) {
+                free(db->readers[idx].json_buf.data);
+                db->readers[idx].json_buf.data = NULL;
+                db->readers[idx].json_buf.cap = 0;
+                db->readers[idx].json_buf.len = 0;
+            }
+            sqlite3_close_v2(rdb);
+            db->readers[idx].db = NULL;
+            continue;
+        }
+
         db->reader_count++;
     }
 
@@ -765,6 +831,12 @@ void resqlite_close(resqlite_db* db) {
     // Close all readers.
     for (int i = 0; i < db->reader_count; i++) {
         stmt_cache_clear(&db->readers[i].cache);
+        if (db->readers[i].tx_begin_stmt) {
+            sqlite3_finalize(db->readers[i].tx_begin_stmt);
+        }
+        if (db->readers[i].tx_rollback_stmt) {
+            sqlite3_finalize(db->readers[i].tx_rollback_stmt);
+        }
         resqlite_read_set_free(&db->readers[i].read_tables);
         resqlite_column_set_free(&db->readers[i].read_columns);
         if (db->readers[i].json_buf.data) free(db->readers[i].json_buf.data);
@@ -955,6 +1027,26 @@ int resqlite_tx_rollback(resqlite_db* db) {
     int rc = run_cached_tx_stmt(db->tx_rollback_stmt);
     sqlite3_mutex_leave(db->writer_mutex);
     return rc;
+}
+
+int resqlite_reader_tx_begin(resqlite_db* db, int reader_id) {
+    if (!db || atomic_load_explicit(&db->closed, memory_order_acquire)) {
+        return SQLITE_MISUSE;
+    }
+    if (reader_id < 0 || reader_id >= db->reader_count) {
+        return SQLITE_MISUSE;
+    }
+    return run_cached_tx_stmt(db->readers[reader_id].tx_begin_stmt);
+}
+
+int resqlite_reader_tx_rollback(resqlite_db* db, int reader_id) {
+    if (!db || atomic_load_explicit(&db->closed, memory_order_acquire)) {
+        return SQLITE_MISUSE;
+    }
+    if (reader_id < 0 || reader_id >= db->reader_count) {
+        return SQLITE_MISUSE;
+    }
+    return run_cached_tx_stmt(db->readers[reader_id].tx_rollback_stmt);
 }
 
 // Returns the cached entry (which carries both the stmt pointer and
@@ -1527,9 +1619,19 @@ static resqlite_cached_stmt* get_or_prepare_reader(
     }
     stmt_cache_entry_set_read_tables(entry, &reader->read_tables);
     stmt_cache_entry_set_dep_columns(entry, &reader->read_columns);
+    entry->prepare_seq = ++reader->next_prepare_seq;
     reader->last_entry = entry;
     *out_rc = SQLITE_OK;
     return entry;
+}
+
+long long resqlite_reader_last_stmt_seq(resqlite_db* db, int reader_id) {
+    if (!db || atomic_load_explicit(&db->closed, memory_order_acquire)) {
+        return 0;
+    }
+    if (reader_id < 0 || reader_id >= db->reader_count) return 0;
+    resqlite_cached_stmt* entry = db->readers[reader_id].last_entry;
+    return entry ? (long long)entry->prepare_seq : 0;
 }
 
 // ---------------------------------------------------------------------------

@@ -52,6 +52,57 @@
   ],
   "versions": [
     {
+      "version": "1.0.0",
+      "date": "2026-12-06",
+      "metrics": {
+        "Select → Maps / 1000 rows / resqlite select()": {
+          "m": 0.274,
+          "thr": 10.0,
+          "stab": "moderate"
+        },
+        "Select → JSON Bytes / 1000 rows / resqlite selectBytes()": {
+          "m": 0.277,
+          "thr": 10.0,
+          "stab": "stable"
+        },
+        "Point Query Throughput / resqlite qps": {
+          "m": 174235.0,
+          "thr": 13.1,
+          "stab": "moderate"
+        },
+        "Write Performance / Single Inserts (100 sequential) / resqlite execute()": {
+          "m": 1.979,
+          "thr": 10.0,
+          "stab": "stable"
+        },
+        "Write Performance / Concurrent Single Inserts (100 concurrent) / resqlite concurrent execute()": {
+          "m": 1.078,
+          "thr": 10.0,
+          "stab": "stable"
+        },
+        "Write Performance / Batch Insert (1000 rows) / resqlite executeBatch()": {
+          "m": 0.431,
+          "thr": 10.0,
+          "stab": "stable"
+        },
+        "Streaming / Invalidation Latency / resqlite": {
+          "m": 0.053,
+          "thr": 17.0,
+          "stab": "moderate"
+        },
+        "Streaming / Fan-out (10 streams) / resqlite": {
+          "m": 0.205,
+          "thr": 22.0,
+          "stab": "moderate"
+        }
+      }
+    },
+    {
+      "version": "0.7.0",
+      "date": "2026-06-30",
+      "metrics": {}
+    },
+    {
       "version": "0.6.0",
       "date": "2026-06-18",
       "metrics": {

@@ -93,12 +93,12 @@ Future<void> main() async {
     // SQLs match the hot SQLs' byte length, so the scan cannot short-circuit
     // on `sql_len` before reaching them.
     for (var i = 0; i < shape.coldCacheFill; i++) {
-      await db.selectBytes(_coldSql(hotSqls.first.length, i));
+      await db.select(_coldSql(hotSqls.first.length, i)).bytes();
     }
 
     for (var i = 0; i < 16; i++) {
       for (final sql in hotSqls) {
-        await db.selectBytes(sql);
+        await db.select(sql).bytes();
       }
     }
 
@@ -106,7 +106,7 @@ Future<void> main() async {
     for (var s = 0; s < _samples; s++) {
       final sw = Stopwatch()..start();
       for (var i = 0; i < _callsPerSample; i++) {
-        await db.selectBytes(hotSqls[i % hotSqls.length]);
+        await db.select(hotSqls[i % hotSqls.length]).bytes();
       }
       sw.stop();
       perCall.add(sw.elapsedMicroseconds / _callsPerSample);

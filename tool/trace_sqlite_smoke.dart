@@ -41,7 +41,7 @@ Future<void> main() async {
     await db.execute('CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT)');
 
     final emissions = <List<Map<String, Object?>>>[];
-    final sub = db.stream('SELECT name FROM t ORDER BY id').listen(
+    final sub = db.select('SELECT name FROM t ORDER BY id').stream().listen(
       emissions.add,
     );
     await _waitFor(() => emissions.isNotEmpty, 'initial stream emission');
@@ -58,7 +58,7 @@ Future<void> main() async {
     });
     await _waitFor(() => emissions.length >= 3, 'transaction invalidation');
 
-    final rows = await db.select('SELECT name FROM t ORDER BY id');
+    final rows = await db.select('SELECT name FROM t ORDER BY id').get();
     if (rows.length != 3 || rows.first['name'] != 'trace') {
       throw StateError('unexpected rows: \$rows');
     }

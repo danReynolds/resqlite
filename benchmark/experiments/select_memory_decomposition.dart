@@ -216,7 +216,7 @@ Future<void> _runLane(
       // One trivial statement so the reader pool has actually spawned; the
       // pool is lazy and a floor measured before it exists is not the floor a
       // reading workload pays.
-      await db.select('SELECT id FROM items LIMIT 1');
+      await db.select('SELECT id FROM items LIMIT 1').get();
       final probe = MemoryProbe.start();
       probe.sample();
       final reading = probe.finish(laneIsolated: laneIsolated);
@@ -251,11 +251,11 @@ Future<void> _runLane(
     Object? live;
     Future<int> read() async {
       if (mode == _Mode.bytes) {
-        final r = await db.selectBytes(sql, params);
+        final r = await db.select(sql, params).bytes();
         live = r;
         return r.rowCount;
       }
-      final r = await db.select(sql, params);
+      final r = await db.select(sql, params).get();
       live = r;
       // Read a cell from every row so the lazy `Row` facade actually
       // materializes. The cell *values* are built by `decodeQuery` either way

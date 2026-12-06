@@ -331,7 +331,7 @@ Future<int> _sample(resqlite.Database db, _Lane lane) async {
       for (var n = 0; n < lane.repeats; n++) {
         _check(
           lane,
-          await db.select(lane.selectSql, lane.selectParams),
+          await db.select(lane.selectSql, lane.selectParams).get(),
           expect,
         );
       }
@@ -343,7 +343,7 @@ Future<int> _sample(resqlite.Database db, _Lane lane) async {
       for (var n = 0; n < lane.repeats; n++) {
         _check(
           lane,
-          await db.select(lane.selectSql, [17 + (n % _paramCycle)]),
+          await db.select(lane.selectSql, [17 + (n % _paramCycle)]).get(),
           expect,
         );
       }
@@ -358,7 +358,7 @@ Future<int> _sample(resqlite.Database db, _Lane lane) async {
         ]);
         _check(
           lane,
-          await db.select(lane.selectSql, lane.selectParams),
+          await db.select(lane.selectSql, lane.selectParams).get(),
           expect,
         );
       }
@@ -369,7 +369,7 @@ Future<int> _sample(resqlite.Database db, _Lane lane) async {
       final sw = Stopwatch()..start();
       for (var n = 0; n < lane.repeats; n++) {
         final sql = '${lane.selectSql} -- u${_churnSeq++}';
-        _check(lane, await db.select(sql, lane.selectParams), expect);
+        _check(lane, await db.select(sql, lane.selectParams).get(), expect);
       }
       sw.stop();
       return sw.elapsedMicroseconds;
@@ -387,7 +387,7 @@ Future<int> _sample(resqlite.Database db, _Lane lane) async {
         ]);
         final results = await Future.wait([
           for (var n = 0; n < _concurrentReads; n++)
-            db.select(lane.selectSql, lane.selectParams),
+            db.select(lane.selectSql, lane.selectParams).get(),
         ]);
         for (final result in results) {
           _check(lane, result, expect);

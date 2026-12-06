@@ -54,7 +54,7 @@
 
     <section class="multi-line-signature">
       
-<span class="returntype"><a href="https://api.flutter.dev/flutter/dart-core/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter">void</span>&gt;</span></span>
+<span class="returntype"><a href="https://api.dart.dev/stable/3.14.1/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter">void</span>&gt;</span></span>
 <span class="name ">close</span>(<wbr>)
 
       
@@ -77,13 +77,14 @@ throw a <a href="../../resqlite/ResqliteConnectionException-class.html">Resqlite
     return completer.future;
   }
 
-  final completer = _closedCompleter = Completer();
+  final completer = _closedCompleter = Completer&lt;void&gt;();
 
   try {
-    final (writer, readerPool) = await (_writer, _readerPool).wait;
+    final _DatabaseRuntime(:readerPool, :streamEngine, :writer) =
+        _resolvedRuntime ?? await _runtime;
+    _resolvedRuntime = null;
 
-    _streamEngine.close();
-
+    streamEngine.close();
     await readerPool.close();
     await writer.close();
 
@@ -122,7 +123,7 @@ throw a <a href="../../resqlite/ResqliteConnectionException-class.html">Resqlite
 <footer>
   <span class="no-break">
     resqlite
-      0.1.0
+      1.0.0
   </span>
   
 </footer>

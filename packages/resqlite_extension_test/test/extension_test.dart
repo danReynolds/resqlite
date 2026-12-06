@@ -25,7 +25,7 @@ void main() {
       addTearDown(plain.close);
 
       await expectLater(
-        plain.select('SELECT vector_version() AS version'),
+        plain.select('SELECT vector_version() AS version').get(),
         throwsA(isA<ResqliteQueryException>()),
       );
 
@@ -44,7 +44,9 @@ void main() {
       expect(firstVector, isNot(secondVector));
       expect(firstVector.debugName, 'sqlite_vector');
 
-      final version = await db.select('SELECT vector_version() AS version');
+      final version = await db
+          .select('SELECT vector_version() AS version')
+          .get();
       expect(version.single['version'], isA<String>());
 
       await db.execute('CREATE TABLE items (embedding BLOB)');
@@ -52,16 +54,16 @@ void main() {
         'INSERT INTO items (embedding) VALUES (vector_as_f32(?))',
         ['[1.0, 2.0, 3.0, 4.0]'],
       );
-      final stored = await db.select(
-        'SELECT typeof(embedding) AS type FROM items',
-      );
+      final stored = await db
+          .select('SELECT typeof(embedding) AS type FROM items')
+          .get();
       expect(stored.single['type'], 'blob');
 
       final stillPlain = await Database.open('${tempDir.path}/still_plain.db');
       addTearDown(stillPlain.close);
 
       await expectLater(
-        stillPlain.select('SELECT vector_version() AS version'),
+        stillPlain.select('SELECT vector_version() AS version').get(),
         throwsA(isA<ResqliteQueryException>()),
       );
     },
@@ -86,7 +88,7 @@ void main() {
       final rows = await db.select(
         "SELECT name FROM sqlite_temp_master WHERE type = 'table' AND name = ?",
         ['setup_all'],
-      );
+      ).get();
       expect(rows.single['name'], 'setup_all');
     }
   });
@@ -123,13 +125,13 @@ void main() {
       final readerRows = await db.select(
         "SELECT name FROM sqlite_temp_master WHERE type = 'table' AND name = ?",
         ['readers_only'],
-      );
+      ).get();
       expect(readerRows.single['name'], 'readers_only');
 
       final writerRows = await db.select(
         "SELECT name FROM sqlite_temp_master WHERE type = 'table' AND name = ?",
         ['writer_only'],
-      );
+      ).get();
       expect(writerRows, isEmpty);
     }
   });
@@ -153,7 +155,7 @@ void main() {
       final rows = await db.select(
         "SELECT name FROM sqlite_temp_master WHERE type = 'table' AND name = ?",
         [table],
-      );
+      ).get();
       expect(rows.single['name'], table);
     }
   });
@@ -302,8 +304,9 @@ void main() {
     await db.execute('INSERT INTO items(embedding) VALUES (vector_as_f32(?))', [
       '[1.0, 2.0, 3.0, 4.0]',
     ]);
-    final rows = await db.select(
-      '''
+    final rows = await db
+        .select(
+          '''
       SELECT i.id, v.distance
       FROM items AS i
       JOIN vector_full_scan(
@@ -313,8 +316,9 @@ void main() {
         1
       ) AS v ON i.rowid = v.rowid
       ''',
-      ['[1.0, 2.0, 3.0, 4.0]'],
-    );
+          ['[1.0, 2.0, 3.0, 4.0]'],
+        )
+        .get();
     expect(rows.single['id'], 1);
   });
 
@@ -341,8 +345,9 @@ void main() {
     await db.execute('INSERT INTO items(embedding) VALUES (vector_as_f32(?))', [
       '[1.0, 2.0, 3.0, 4.0]',
     ]);
-    final rows = await db.select(
-      '''
+    final rows = await db
+        .select(
+          '''
       SELECT i.id
       FROM items AS i
       JOIN vector_full_scan(
@@ -352,8 +357,9 @@ void main() {
         1
       ) AS v ON i.rowid = v.rowid
       ''',
-      ['[1.0, 2.0, 3.0, 4.0]'],
-    );
+          ['[1.0, 2.0, 3.0, 4.0]'],
+        )
+        .get();
     expect(rows.single['id'], 1);
   });
 
@@ -370,12 +376,12 @@ void main() {
     );
     addTearDown(db.close);
 
-    final rows = await db.select('SELECT js_version() AS version');
+    final rows = await db.select('SELECT js_version() AS version').get();
     expect(rows.single['version'], isA<String>());
 
     await db.execute('CREATE TABLE scripts (value TEXT)');
     await db.execute('INSERT INTO scripts (value) VALUES (js_version())');
-    final stored = await db.select('SELECT value FROM scripts');
+    final stored = await db.select('SELECT value FROM scripts').get();
     expect(stored.single['value'], isA<String>());
 
     await db.execute('INSERT INTO js_setup(value) VALUES (?)', ['writer']);
@@ -383,7 +389,7 @@ void main() {
       final setupRows = await db.select(
         "SELECT name FROM sqlite_temp_master WHERE type = 'table' AND name = ?",
         ['js_setup'],
-      );
+      ).get();
       expect(setupRows.single['name'], 'js_setup');
     }
   });
@@ -413,7 +419,7 @@ void main() {
     );
     addTearDown(db.close);
 
-    final version = await db.select('SELECT vector_version() AS version');
+    final version = await db.select('SELECT vector_version() AS version').get();
     expect(version.single['version'], isA<String>());
   });
 }

@@ -159,11 +159,11 @@ Future<List<BenchmarkTiming>> _benchmarkBytes(String dir, int rowCount) async {
     await seedResqlite(resqliteDb, rowCount);
     final t = BenchmarkTiming('resqlite selectBytes()');
     for (var i = 0; i < defaultWarmup; i++) {
-      await resqliteDb.selectBytes(standardSelectSql);
+      await resqliteDb.select(standardSelectSql).bytes();
     }
     for (var i = 0; i < defaultIterations; i++) {
       final sw = Stopwatch()..start();
-      await resqliteDb.selectBytes(standardSelectSql);
+      await resqliteDb.select(standardSelectSql).bytes();
       sw.stop();
       t.recordWallOnly(sw.elapsedMicroseconds);
     }

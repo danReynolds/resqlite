@@ -3,15 +3,25 @@ import 'dart:collection';
 import 'dart:ffi';
 import 'dart:isolate';
 
-import 'package:resqlite/resqlite.dart';
+import 'package:resqlite/src/blob_transfer.dart' show blobTransfer;
+import 'package:resqlite/src/database.dart'
+    show
+        Transaction,
+        closeTransaction,
+        createTransaction,
+        transactionZoneValues;
+import 'package:resqlite/src/exceptions.dart';
 import 'package:resqlite/src/mutex.dart';
 import 'package:resqlite/src/native/resqlite_bindings.dart';
 import 'package:resqlite/src/profile_counters.dart';
-import 'package:resqlite/src/blob_transfer.dart' show blobTransfer;
+import 'package:resqlite/src/row.dart' show RowSchema;
+import 'package:resqlite/src/stream_engine.dart';
 import 'package:resqlite/src/writer/write_worker.dart';
 
 final class Writer {
   final StreamEngine _streamEngine;
+  final Object _txZoneKey;
+  final Object _readerZoneKey;
 
   /// Worker SendPort, cached once [spawn]'s handshake completes so the
   /// request path never awaits an already-resolved future. `null` only
@@ -29,9 +39,17 @@ final class Writer {
   /// removing a port allocate/register/close cycle from every write.
   late final RawReceivePort _replyPort = RawReceivePort(_onReply);
 
+  /// Receives isolate exit/error notifications so an unexpected writer crash
+  /// fails all pending completers instead of hanging callers forever.
+  RawReceivePort? _lifecyclePort;
+
   /// Completers for in-flight requests, in send order.
   final ListQueue<Completer<Object?>> _pending =
       ListQueue<Completer<Object?>>();
+
+  /// Main-isolate mirror of the writer isolate's `schemaCache`, keyed by
+  /// monotonic `schemaId` (same protocol as `_WorkerSlot._schemas`).
+  final Map<int, RowSchema> _schemas = {};
 
   // Writer mutex — ensures concurrent db.execute() / db.transaction() calls
   // don't interleave on the writer isolate. Callers wait for the lock;
@@ -55,24 +73,58 @@ final class Writer {
   final List<_PendingWrite> _pendingWrites = <_PendingWrite>[];
   bool _draining = false;
 
-  Writer._(this._streamEngine);
+  Writer._(this._streamEngine, this._txZoneKey, this._readerZoneKey);
 
   static Future<Writer> spawn(
     StreamEngine streamEngine,
-    Pointer<void> handle,
-  ) async {
-    final writer = Writer._(streamEngine);
+    Pointer<void> handle, {
+    Object? txZoneKey,
+    Object? readerZoneKey,
+  }) async {
+    final writer = Writer._(
+      streamEngine,
+      txZoneKey ?? Object(),
+      readerZoneKey ?? Object(),
+    );
 
     final handshake = Completer<SendPort>();
     final receivePort = ReceivePort();
     receivePort.listen((message) {
       if (message is SendPort) {
-        handshake.complete(message);
+        if (!handshake.isCompleted) handshake.complete(message);
         receivePort.close();
       }
     });
 
-    Isolate.spawn(writerEntrypoint, [receivePort.sendPort, handle.address]);
+    final lifecyclePort = writer._lifecyclePort = RawReceivePort();
+    lifecyclePort.handler = (Object? msg) {
+      if (!handshake.isCompleted) {
+        handshake.completeError(
+          StateError('Writer isolate exited unexpectedly during startup: $msg'),
+        );
+        receivePort.close();
+      }
+      if (!writer._closed) {
+        writer._sendPort = null;
+        final err = ResqliteConnectionException(
+          'Writer isolate terminated unexpectedly${msg != null ? ': $msg' : ''}.',
+        );
+        while (writer._pending.isNotEmpty) {
+          writer._pending.removeFirst().completeError(err);
+        }
+      }
+      lifecyclePort.close();
+      if (identical(writer._lifecyclePort, lifecyclePort)) {
+        writer._lifecyclePort = null;
+      }
+    };
+
+    await Isolate.spawn(
+      writerEntrypoint,
+      [receivePort.sendPort, handle.address],
+      onExit: lifecyclePort.sendPort,
+      onError: lifecyclePort.sendPort,
+    );
 
     writer._sendPort = await handshake.future;
 
@@ -86,6 +138,14 @@ final class Writer {
     final completer = _pending.removeFirst();
     if (response is ResqliteException) {
       completer.completeError(response);
+    } else if (response is WireQueryResponse) {
+      // Materialize synchronously in FIFO reply order so `_schemas` updates
+      // remain strictly atomic with the worker's `schemaId` stream.
+      final rows = response.wire.materialize(_schemas);
+      blobTransfer.materializeCells(rows);
+      completer.complete(
+        QueryResponse(rows, writerSqliteUs: response.writerSqliteUs),
+      );
     } else {
       completer.complete(response);
     }
@@ -113,6 +173,14 @@ final class Writer {
     _pending.addLast(completer);
     sendPort.send(request);
     return completer.future;
+  }
+
+  void _sendNoReply(WriterRequest request) {
+    final sendPort = _sendPort;
+    if (sendPort == null) {
+      throw ResqliteConnectionException.databaseClosed();
+    }
+    sendPort.send(request);
   }
 
   void _ensureOpen() {
@@ -308,9 +376,9 @@ final class Writer {
     String sql, [
     List<Object?> parameters = const [],
     int? traceCorrelationId,
-  ]) async {
+  ]) {
     assert(_mutex.isLocked, 'selectLocked requires the writer lock to be held');
-    final response = await _request<QueryResponse>(
+    return _request<QueryResponse>(
       (replyPort) => QueryRequest(
         sql,
         parameters,
@@ -318,8 +386,6 @@ final class Writer {
         traceCorrelationId: traceCorrelationId,
       ),
     );
-    blobTransfer.materializeCells(response.rows);
-    return response;
   }
 
   /// Runs a transaction. Used by both [Database.transaction] and [Transaction.transaction].
@@ -336,23 +402,31 @@ final class Writer {
   ///    transaction or, worse, roll back some *other* enclosing scope.
   Future<T> transaction<T>(
     Future<T> Function(Transaction tx) body, {
+    bool isNested = false,
     int? traceCorrelationId,
   }) async {
-    await _request<bool>(
-      (replyPort) =>
-          BeginRequest(replyPort, traceCorrelationId: traceCorrelationId),
+    _sendNoReply(
+      BeginRequest(
+        _replyPort.sendPort,
+        expectReply: false,
+        traceCorrelationId: traceCorrelationId,
+      ),
     );
 
-    final tx = Transaction(this, traceCorrelationId: traceCorrelationId);
+    final tx = createTransaction(this, traceCorrelationId: traceCorrelationId);
     final T result;
     try {
       try {
         result = await runZoned(
           () => body(tx),
-          zoneValues: {Transaction.currentZoneKey: tx},
+          zoneValues: transactionZoneValues(
+            tx,
+            txZoneKey: _txZoneKey,
+            readerZoneKey: _readerZoneKey,
+          ),
         );
       } finally {
-        tx.close();
+        closeTransaction(tx);
       }
     } catch (_) {
       try {
@@ -381,7 +455,7 @@ final class Writer {
     );
     ProfileCounters.recordWriterSqlite(response.writerSqliteUs);
 
-    if (Transaction.current == null) {
+    if (!isNested) {
       _streamEngine.onDependencyChanges(
         response.modifications,
         traceCorrelationId: traceCorrelationId,
@@ -403,6 +477,9 @@ final class Writer {
       _sendPort = null;
       await done.future;
     });
+    _schemas.clear();
+    _lifecyclePort?.close();
+    _lifecyclePort = null;
     _replyPort.close();
   }
 }

@@ -55,15 +55,15 @@ Future<void> _smallOnlyShape() async {
   try {
     await _seed(db, _smallRows, _smallBodyLen);
     final sql = 'SELECT id, body FROM t ORDER BY id';
-    final probe = (await db.selectBytes(sql)).bytes;
+    final probe = (await db.select(sql).bytes()).bytes;
     print('## small-only (${_smallIters} x ~${probe.length}B selectBytes)');
     await _snap(db, 'open');
     for (var i = 0; i < 10; i++) {
-      await db.selectBytes(sql);
+      await db.select(sql).bytes();
     }
     await _snap(db, 'after warmup (10 small)');
     for (var i = 0; i < _smallIters; i++) {
-      await db.selectBytes(sql);
+      await db.select(sql).bytes();
     }
     await _snap(db, 'after $_smallIters small');
   } finally {
@@ -94,8 +94,8 @@ Future<void> _oneShotLargeShape() async {
 
     final smallSql = 'SELECT id, body FROM small ORDER BY id';
     final bigSql = 'SELECT id, body FROM big ORDER BY id';
-    final smallProbe = (await db.selectBytes(smallSql)).bytes;
-    final bigProbe = (await db.selectBytes(bigSql)).bytes;
+    final smallProbe = (await db.select(smallSql).bytes()).bytes;
+    final bigProbe = (await db.select(bigSql).bytes()).bytes;
 
     print(
       '\n## one-shot-large (small ~${smallProbe.length}B '
@@ -106,17 +106,17 @@ Future<void> _oneShotLargeShape() async {
     // the probes above already touched the readers, so we just continue
     // from there.
     for (var i = 0; i < 10; i++) {
-      await db.selectBytes(smallSql);
+      await db.select(smallSql).bytes();
     }
     await _snap(db, 'after 10 small warmup');
 
     // The one-off large burst — exercise the full pool by issuing
     // concurrent calls so multiple readers grow.
-    await Future.wait([for (var i = 0; i < 8; i++) db.selectBytes(bigSql)]);
+    await Future.wait([for (var i = 0; i < 8; i++) db.select(bigSql).bytes()]);
     await _snap(db, 'after concurrent burst of 8 large');
 
     for (var i = 0; i < _smallIters; i++) {
-      await db.selectBytes(smallSql);
+      await db.select(smallSql).bytes();
     }
     await _snap(db, 'after $_smallIters small (post-burst settle)');
   } finally {
@@ -153,9 +153,9 @@ Future<void> _recurringLargeShape() async {
     await _snap(db, 'after seed');
     for (var i = 0; i < _interleaveTotal; i++) {
       if (i % _interleaveLargeEvery == 0) {
-        await db.selectBytes(bigSql);
+        await db.select(bigSql).bytes();
       } else {
-        await db.selectBytes(smallSql);
+        await db.select(smallSql).bytes();
       }
     }
     await _snap(db, 'after $_interleaveTotal interleaved');

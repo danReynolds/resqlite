@@ -1,0 +1,22 @@
+{
+  "directions": [
+    "transaction-control-paths",
+    "stream-rerun-dispatch"
+  ],
+  "outcomeClass": "accepted",
+  "outcomeReason": "performance",
+  "changedBeliefs": [
+    "ReaderLease.release() does not need to await a cross-isolate ROLLBACK reply: Dart SendPort delivery to a single worker isolate is strictly FIFO, so enqueuing EndReadTransactionRequest(expectReply: false) guarantees ROLLBACK runs before the slot's next query while letting release() return null synchronously when idle.",
+    "Fire-and-forget ROLLBACK only requires a shutdown fence (_hasPendingRollback -> synchronous expectReply: true in _WorkerSlot.close()) so an immediate db.close() after db.query() never races resqliteClose."
+  ],
+  "claims": [
+    {
+      "id": "289.1",
+      "text": "Sending EndReadTransactionRequest fire-and-forget on ReaderLease.release() (with a synchronous close() fence when _hasPendingRollback is set) reduces 2-select db.query().get() by -10.9% (15.08 -> 13.44 us, 5/7 wins), 4-select db.query().get() by -6.7% (23.56 -> 21.97 us, 6/7 wins), and 4x parallel db.query() snapshots by -14.2% (71.98 -> 61.74 us, 6/7 wins), while keeping standalone point_select_1row neutral (-1.1%).",
+      "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · 7 alternating-order AB/BA pairs vs `v1-query-api` `ff45d03` · 2026-12"
+    }
+  ],
+  "nextSignals": [
+    "The same FIFO property on a leased worker SendPort applies to concurrent reads inside a db.query() body — pursued and shipped in exp 293."
+  ]
+}

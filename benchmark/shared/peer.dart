@@ -169,7 +169,7 @@ final class ResqlitePeer implements BenchmarkPeer {
     String sql, [
     List<Object?> params = const [],
   ]) async {
-    return _requireDb.select(sql, params);
+    return _requireDb.select(sql, params).get();
   }
 
   @override
@@ -178,7 +178,7 @@ final class ResqlitePeer implements BenchmarkPeer {
     List<Object?> params = const [],
     Set<String> readsFrom = const {}, // ignored — resqlite extracts from SQL.
   }) {
-    return _requireDb.stream(sql, params);
+    return _requireDb.select(sql, params).stream();
   }
 }
 

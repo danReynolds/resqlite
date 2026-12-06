@@ -1,0 +1,7 @@
+{
+  "file": "296-fire-and-forget-begin-tx.md",
+  "title": "Fire-and-forget FIFO BeginRequest on db.transaction()",
+  "impact": "Sending BeginRequest(expectReply: false) fire-and-forget onto the writer isolate's FIFO SendPort eliminates the BEGIN IMMEDIATE / SAVEPOINT round trip before entering db.transaction() and nested tx.transaction() bodies, latching any BEGIN failure on _WriterState to surface on the next statement or COMMIT. Across 7-pair AOT AB/BA: -29.0% on empty transactions, -19.6% on 5x nested savepoints, -10.1% on read-modify-write, -10.0% on 1-write tx, -9.2% on 3-write tx (6/7-7/7 wins), with standalone executes faster (-3.7%).",
+  "status": "accepted",
+  "link": ""
+}

@@ -20,7 +20,7 @@ void main() {
     addTearDown(plain.close);
 
     await expectLater(
-      plain.select('SELECT js_version() AS version'),
+      plain.select('SELECT js_version() AS version').get(),
       throwsA(isA<ResqliteQueryException>()),
     );
 
@@ -36,20 +36,20 @@ void main() {
     );
     addTearDown(db.close);
 
-    final rows = await db.select('SELECT js_version() AS version');
+    final rows = await db.select('SELECT js_version() AS version').get();
     expect(rows.single['version'], isA<String>());
 
     await db.execute('CREATE TABLE scripts(value TEXT)');
     await db.execute('INSERT INTO scripts(value) VALUES (js_version())');
 
-    final stored = await db.select('SELECT value FROM scripts');
+    final stored = await db.select('SELECT value FROM scripts').get();
     expect(stored.single['value'], rows.single['version']);
 
     await db.execute('INSERT INTO js_setup(value) VALUES (?)', ['writer']);
     final setupRows = await db.select(
       "SELECT name FROM sqlite_temp_master WHERE type = 'table' AND name = ?",
       ['js_setup'],
-    );
+    ).get();
     expect(setupRows.single['name'], 'js_setup');
   });
 }

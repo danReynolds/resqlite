@@ -70,9 +70,10 @@ Future<(int drainMs, int writeBurstMs)> _singleIteration(int iter) async {
   for (var i = 0; i < _streamCount; i++) {
     final idx = i;
     final sub = _db
-        .stream('SELECT id, value FROM items WHERE owner_id = ? ORDER BY id', [
+        .select('SELECT id, value FROM items WHERE owner_id = ? ORDER BY id', [
           i + 1,
         ])
+        .stream()
         .listen((_) => emitCounts[idx]++);
     subs.add(sub);
   }
