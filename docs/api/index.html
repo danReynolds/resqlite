@@ -43,38 +43,64 @@
   <div id="dartdoc-main-content" class="main-content">
       
 <section class="desc markdown">
-  <h1 id="resqlite">resqlite</h1>
-<p><a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
-<a href=""><img src="https://img.shields.io/badge/platforms-iOS%20%7C%20Android%20%7C%20macOS%20%7C%20Linux%20%7C%20Windows-brightgreen.svg" alt="Platforms"></a></p>
+  <h1 align="center">
+  <img src="docs/logo.png" alt="" width="180"><br>
+  resqlite
+</h1>
+<p><a href=""><img src="https://img.shields.io/badge/platforms-iOS%20%7C%20Android%20%7C%20macOS%20%7C%20Linux%20%7C%20Windows-brightgreen.svg" alt="Platforms"></a>
+<a href="https://danreynolds.github.io/resqlite/"><img src="https://img.shields.io/badge/docs-Homepage-58a6ff.svg" alt="Docs"></a>
+<a href="https://danreynolds.github.io/resqlite/api/resqlite/resqlite-library.html"><img src="https://img.shields.io/badge/docs-API%20Reference-blue.svg" alt="API Docs"></a>
+<a href="https://danreynolds.github.io/resqlite/benchmarks/"><img src="https://img.shields.io/badge/benchmarks-Interactive%20Dashboard-brightgreen.svg" alt="Benchmarks"></a></p>
 <p>High-performance, reactive SQLite for Dart and Flutter.</p>
 <p>Write plain SQL. Stream anything. No main isolate jank. No ORM. No codegen.</p>
 <pre class="language-dart"><code class="language-dart">final db = await Database.open('app.db');
 
-// Reads and writes stay off your UI thread.
-final users = await db.select('SELECT * FROM users WHERE active = ?', [1]);
+// Reusable single-statement queries — off your UI thread.
+final activeUsers = db.select('SELECT * FROM users WHERE active = ?', [1]);
+final users = await activeUsers.get();
 await db.execute('INSERT INTO users(name) VALUES (?)', ['Ada']);
 
-// Reactive queries — automatic table dependency detection using SQLite's
-// authorizer hook and the pre-update hook for invalidation.
-db.stream('SELECT * FROM users WHERE active = ?', [1]).listen((users) {
+// Reactive queries — automatic dependency detection using SQLite's
+// authorizer hook and the pre-update hook for column-aware invalidation.
+activeUsers.stream().listen((users) {
   setState(() =&gt; this.users = users);
 });
 
-// Transactions — reads inside see uncommitted writes.
+// Multi-statement read snapshots — isolated WAL reads on the reader pool,
+// never blocking behind writes, with one-shot .get() or reactive .stream().
+final dashboard = db.query((r) async {
+  final users = await r.select('SELECT COUNT(*) AS c FROM users');
+  final tasks = await r.select('SELECT COUNT(*) AS c FROM tasks WHERE done = 0');
+  return (users: users.first['c'] as int, openTasks: tasks.first['c'] as int);
+}, key: 'dashboard');
+
+final snap = await dashboard.get();
+dashboard.stream().listen((d) =&gt; print('${d.users} users, ${d.openTasks} open'));
+
+// Transactions — atomic writes; reads inside see uncommitted writes.
 await db.transaction((tx) async {
   await tx.execute('INSERT INTO users(name) VALUES (?)', ['Sonja']);
   final rows = await tx.select('SELECT COUNT(*) as c FROM users');
   print('total: ${rows.first['c']}');
 });
 </code></pre>
+<p>Visit the <a href="https://danreynolds.github.io/resqlite/">project site</a> to browse interactive experiments and benchmarks.</p>
 <h2 id="features">Features</h2>
 <ul>
-<li><strong>🚀 Zero main-isolate jank.</strong> Reads, writes, and reactive re-queries all run on persistent worker isolates. A 5,000-row query uses sub-millisecond main-isolate time.</li>
-<li><strong>⚡ Reactive SQL.</strong> <a href="./lib/src/database.dart"><code>db.stream(sql)</code></a> turns any query into a live stream. Table dependencies are detected automatically — works with JOINs, subqueries, views, CTEs. No table lists to maintain.</li>
-<li><strong>🔁 Smart invalidation.</strong> Identical queries are deduplicated. Unchanged results are suppressed. Re-queries fire immediately on write commit — sub-millisecond, no polling.</li>
-<li><strong>📦 Just SQL.</strong> <a href="./lib/src/database.dart"><code>select</code></a>, <a href="./lib/src/database.dart"><code>execute</code></a>, <a href="./lib/src/database.dart"><code>executeBatch</code></a>, <a href="./lib/src/database.dart"><code>transaction</code></a>, <a href="./lib/src/database.dart"><code>stream</code></a>. No ORM, no query builder, no code generation.</li>
-<li><strong>🔒 Encryption.</strong> Optional AES-256 encryption via SQLite3 Multiple Ciphers. Same API — just pass a key.</li>
+<li><strong>Zero main-isolate jank.</strong> Reads, writes, and reactive re-queries all run on persistent worker isolates. A 5,000-row query uses sub-millisecond main-isolate time.</li>
+<li><strong>Reactive SQL &amp; read snapshots.</strong> <a href="./lib/src/database.dart"><code>db.select(sql).stream()</code></a> and <a href="./lib/src/database.dart"><code>db.query((r) =&gt; ...).stream()</code></a> turn single statements or multi-query snapshots into live streams. Dependencies are detected automatically — works with JOINs, subqueries, views, CTEs, and conditional branches. No table lists to maintain.</li>
+<li><strong>Column-aware invalidation.</strong> Writes to unrelated columns do not wake streams that cannot change. Identical queries are deduplicated, unchanged results are suppressed, and uncertain metadata falls back safely to table-level invalidation.</li>
+<li><strong>Just SQL.</strong> <a href="./lib/src/database.dart"><code>select</code></a>, <a href="./lib/src/database.dart"><code>query</code></a>, <a href="./lib/src/database.dart"><code>execute</code></a>, <a href="./lib/src/database.dart"><code>executeBatch</code></a>, <a href="./lib/src/database.dart"><code>transaction</code></a>. No ORM, no query builder, no code generation.</li>
+<li><strong>Encryption.</strong> Optional AES-256 encryption via SQLite3 Multiple Ciphers. Same API — just pass a key.</li>
 </ul>
+<h2 id="getting-started">Getting Started</h2>
+<pre class="language-yaml"><code class="language-yaml">dependencies:
+  resqlite: ^1.0.0
+</code></pre>
+<p>Or via the CLI:</p>
+<pre class="language-sh"><code class="language-sh">dart pub add resqlite
+flutter pub add resqlite
+</code></pre>
 <h2 id="performance">Performance</h2>
 <p>resqlite is designed to work in the background and keep apps running smooth. Reads, writes, and stream queries all run on background worker isolates. The main isolate only receives finished results.</p>
 <table>
@@ -88,56 +114,75 @@ await db.transaction((tx) async {
 <tbody>
 <tr>
 <td>Point query (1 row)</td>
-<td align="right">0.010ms</td>
-<td align="right">0.010ms</td>
+<td align="right">0.006ms</td>
+<td align="right">0.006ms</td>
 </tr>
 <tr>
-<td>1,000-row read</td>
-<td align="right">0.38ms</td>
-<td align="right">0.10ms</td>
+<td>1,000-row <code>select().get()</code></td>
+<td align="right">0.27ms</td>
+<td align="right">0.06ms</td>
 </tr>
 <tr>
-<td>10,000-row read</td>
-<td align="right">4.9ms</td>
-<td align="right">1.0ms</td>
+<td>10,000-row <code>select().get()</code></td>
+<td align="right">3.13ms</td>
+<td align="right">0.57ms</td>
+</tr>
+<tr>
+<td>1,000-row <code>select().bytes()</code></td>
+<td align="right">0.28ms</td>
+<td align="right">&lt;0.01ms</td>
 </tr>
 <tr>
 <td>Batch insert (1,000 rows)</td>
-<td align="right">0.45ms</td>
-<td align="right">0.00ms</td>
+<td align="right">0.43ms</td>
+<td align="right">0.43ms</td>
 </tr>
 <tr>
 <td>Stream invalidation</td>
-<td align="right">0.04ms</td>
-<td align="right">0.04ms</td>
+<td align="right">0.05ms</td>
+<td align="right">0.05ms</td>
 </tr>
 </tbody>
 </table>
-<p>~105K point queries/sec. Sub-millisecond stream invalidation.</p>
-<p>Measured on a 10-core Apple M1 Pro, Dart 3.11, macOS 26.2. Results will vary by hardware.</p>
-<p>Run the benchmarks on your machine and <a href="./benchmark/HARDWARE_RESULTS.md">add your results</a> — let's see how resqlite performs across different devices.</p>
+<p>~174K point queries/sec. ~4x faster wall-clock reads and ~19x less main-isolate time at 1K rows compared to synchronous sqlite3. Sub-millisecond stream invalidation.</p>
+<p>Measured on a 10-core Apple M1 Pro, Dart 3.14.1, macOS 27.2.1 (5-repeat medians). Results will vary by hardware. The <a href="https://pub.dev/packages/sqlite3">sqlite3</a> package is a great choice for synchronous workloads; <a href="https://pub.dev/packages/sqlite_async">sqlite_async</a> (PowerSync) offers production-tested streaming with built-in throttling. resqlite is optimized for Flutter apps where main-isolate time is the critical constraint.</p>
+<p>See the full comparison in the <a href="https://danreynolds.github.io/resqlite/benchmarks/">interactive benchmark dashboard</a>, or run the benchmarks on your machine and <a href="https://github.com/danReynolds/resqlite/blob/main/benchmark/HARDWARE_RESULTS.md">add your results</a>.</p>
+<p>Pre-publish profiling now uses the trace-backed <a href="benchmark/run_tracelite.dart"><code>benchmark/run_tracelite.dart</code></a> gate, which preserves suite history, calibrated policy artifacts, and dashboard-ready graph data.</p>
 <h2 id="reactive-queries">Reactive Queries</h2>
-<pre class="language-dart"><code class="language-dart">db.stream('SELECT * FROM users WHERE active = ?', [1]).listen((users) {
+<pre class="language-dart"><code class="language-dart">db.select('SELECT * FROM users WHERE active = ?', [1]).stream().listen((users) {
   setState(() =&gt; this.users = users);
 });
 </code></pre>
 <p>That's the entire reactive API. Under the hood:</p>
 <ul>
 <li><strong>Automatic dependency tracking</strong> via SQLite's <a href="https://www.sqlite.org/c3ref/set_authorizer.html">authorizer hook</a> — no manual table lists</li>
+<li><strong>Column-aware dispatch</strong> — writes to columns outside a stream's projection are skipped when SQLite metadata is precise</li>
 <li><strong>Deduplication</strong> — 100 widgets watching the same query = 1 actual SQLite query per write</li>
 <li><strong>Unchanged suppression</strong> — writes that don't change your query's results are silently filtered</li>
 <li><strong>Immediate</strong> — re-queries fire on write commit, not on a timer</li>
 </ul>
+<p><strong>Virtual table limitation:</strong> SQLite's <a href="https://www.sqlite.org/c3ref/preupdate_blobwrite.html">preupdate hook</a> does not fire for virtual-table writes (FTS5, R-Tree, etc.), so streams over virtual tables do not auto-invalidate. For external-content FTS, join the real content table in the streamed query so normal table invalidation applies. For other cases, use <a href="./lib/src/database.dart"><code>select(...).get()</code></a> instead of <code>.stream()</code>.</p>
 <h2 id="api">API</h2>
 <pre class="language-dart"><code class="language-dart">final db = await Database.open('app.db');
 
-// Reads
-final rows = await db.select('SELECT * FROM users WHERE id = ?', [42]);
-final json = await db.selectBytes('SELECT * FROM users'); // Optimized for byte response use cases like HTTP servers.
+// Reusable single-statement queries
+final userQuery = db.select('SELECT * FROM users WHERE id = ?', [42]);
+final rows = await userQuery.get();
+final bytes = await db.select('SELECT * FROM users').bytes(); // JSON serialized in C — no Dart object allocation
+// bytes.bytes is the JSON Uint8List; bytes.rowCount is the row count (counted in C).
+
+// Multi-statement read snapshots (isolated WAL reads on the reader pool)
+final summaryQuery = db.query((r) async {
+  final u = await r.select('SELECT COUNT(*) AS c FROM users');
+  final p = await r.select('SELECT COUNT(*) AS c FROM posts');
+  return (users: u.first['c'] as int, posts: p.first['c'] as int);
+}, key: 'summary');
+final summary = await summaryQuery.get();
+summaryQuery.stream().listen((s) { ... });
 
 // Writes
 final result = await db.execute('INSERT INTO users(name) VALUES (?)', ['Ada']);
-await db.executeBatch('INSERT INTO users(name) VALUES (?)', [['Ada'], ['Grace']]); // Optimized for bulk inserts and atomic batch updates.
+await db.executeBatch('INSERT INTO users(name) VALUES (?)', [['Ada'], ['Grace']]); // bulk inserts in a single transaction
 
 // Transactions
 await db.transaction((tx) async {
@@ -147,19 +192,19 @@ await db.transaction((tx) async {
 });
 
 // Reactive streams
-db.stream('SELECT * FROM users ORDER BY id').listen((rows) { ... });
+db.select('SELECT * FROM users ORDER BY id').stream().listen((rows) { ... });
 
-// Out of the box encryption support.
+// Encryption
 final db = await Database.open('secure.db', encryptionKey: '0123...abcdef');
 
 await db.close();
 </code></pre>
 <h2 id="in-practice">In Practice</h2>
 <h3 id="large-reads-without-jank">Large reads without jank</h3>
-<p>Your UI renders at 60fps — 16ms per frame. A 5,000-row <a href="./lib/src/database.dart"><code>select</code></a> takes 2.5ms total, but only <strong>0.65ms on the main isolate:</strong></p>
-<pre class="language-dart"><code class="language-dart">final items = await db.select(
-  'SELECT id, name, price FROM products ORDER BY name',
-);
+<p>Your UI renders at 60fps — 16ms per frame. A 5,000-row <a href="./lib/src/database.dart"><code>select</code></a> takes 1.60ms total, but only <strong>0.28ms on the main isolate:</strong></p>
+<pre class="language-dart"><code class="language-dart">final items = await db
+    .select('SELECT id, name, price FROM products ORDER BY name')
+    .get();
 
 // Row objects are created lazily — only the rows you access get materialized.
 for (final item in items) {
@@ -173,13 +218,12 @@ for (final item in items) {
 
 class _TaskDashboardState extends State&lt;TaskDashboard&gt; {
   // Create streams once — not on every build.
-  late final _pendingCount = db.stream(
-    'SELECT COUNT(*) as c FROM tasks WHERE done = 0',
-  );
-  late final _myTasks = db.stream(
-    'SELECT * FROM tasks WHERE assigned_to = ? ORDER BY due',
-    [userId],
-  );
+  late final _pendingCount = db
+      .select('SELECT COUNT(*) as c FROM tasks WHERE done = 0')
+      .stream();
+  late final _myTasks = db
+      .select('SELECT * FROM tasks WHERE assigned_to = ? ORDER BY due', [userId])
+      .stream();
 
   @override
   Widget build(BuildContext context) =&gt; Column(children: [
@@ -197,21 +241,23 @@ class _TaskDashboardState extends State&lt;TaskDashboard&gt; {
 <p>When a write hits the <code>tasks</code> table:</p>
 <ol>
 <li>resqlite looks up affected streams via an inverted index — no scanning.</li>
-<li>Only those streams re-query. Streams on other tables don't wake up.</li>
+<li>If SQLite reported precise column metadata, streams whose selected columns are disjoint from the write do not wake up.</li>
+<li>Streams on other tables do not wake up; uncertain column metadata falls back to table-level re-query.</li>
 <li>The worker hashes the new result. If the data hasn't changed, nothing is sent back and no work is done on the main isolate.</li>
 <li>If it changed, the <a href="https://api.flutter.dev/flutter/widgets/StreamBuilder-class.html"><code>StreamBuilder</code></a> receives the new data and rebuilds.</li>
 </ol>
 <h3 id="json-bytes-for-http-responses">JSON bytes for HTTP responses</h3>
-<p><a href="./lib/src/database.dart"><code>selectBytes</code></a> produces JSON directly in C — no Dart object allocation for the result data:</p>
+<p><a href="./lib/src/database.dart"><code>select(...).bytes()</code></a> produces JSON directly in C — no Dart object allocation for the result data:</p>
 <pre class="language-dart"><code class="language-dart">Future&lt;Response&gt; handleProducts(Request request) async {
-  final bytes = await db.selectBytes(
-    'SELECT id, name, price FROM products WHERE active = ?',
-    [1],
-  );
-  return Response.ok(bytes, headers: {'content-type': 'application/json'});
+  final result = await db
+      .select('SELECT id, name, price FROM products WHERE active = ?', [1])
+      .bytes();
+  // result.rowCount is counted in C during serialization — no second COUNT(*)
+  // and no parse needed to build a paging envelope.
+  return Response.ok(result.bytes, headers: {'content-type': 'application/json'});
 }
 </code></pre>
-<p>String escaping, number formatting, and JSON structure are handled in native code. The result crosses to Dart as a single <a href="https://api.dart.dev/dart-typed_data/Uint8List-class.html"><code>Uint8List</code></a>. At 1,000 rows this is <strong>5× faster</strong> than building Dart maps and calling <a href="https://api.dart.dev/dart-convert/jsonEncode.html"><code>jsonEncode</code></a>, and uses <strong>0ms of main-isolate time.</strong></p>
+<p>String escaping, number formatting, and JSON structure are handled in native code. The result crosses to Dart as a <a href="./lib/src/database.dart"><code>BytesResult</code></a> — a single <a href="https://api.dart.dev/dart-typed_data/Uint8List-class.html"><code>Uint8List</code></a> of JSON plus the <code>rowCount</code> serialized into it. At 1,000 rows this is <strong>~10× faster</strong> than building Dart maps and calling <a href="https://api.dart.dev/dart-convert/jsonEncode.html"><code>jsonEncode</code></a>, and uses <strong>&lt;0.01ms of main-isolate time.</strong></p>
 <h3 id="bulk-sync">Bulk sync</h3>
 <p><a href="./lib/src/database.dart"><code>executeBatch</code></a> runs one prepared statement across many parameter sets in a single transaction — one prepare, one commit, no per-row overhead:</p>
 <pre class="language-dart"><code class="language-dart">await db.executeBatch(
@@ -219,41 +265,143 @@ class _TaskDashboardState extends State&lt;TaskDashboard&gt; {
   serverRows.map((r) =&gt; [r['id'], r['name'], r['price']]).toList(),
 );
 </code></pre>
-<p>1,000 rows in <strong>0.8ms</strong>. All-or-nothing atomicity — a crash mid-import leaves zero partial rows. Streams watching the table fire once on commit, not per row.</p>
-<h2 id="architecture-tldr">Architecture TLDR</h2>
-<ul>
-<li>
-<p><strong>Reads</strong> go through a <a href="./lib/src/reader_pool.dart">persistent reader pool</a> (2-4 workers with dedicated C connections)</p>
-</li>
-<li>
-<p><strong>Writes</strong> go through a single <a href="./lib/src/write_worker.dart">persistent writer isolate</a></p>
-</li>
-<li>
-<p><strong>Streams</strong> use SQLite's <a href="https://www.sqlite.org/c3ref/set_authorizer.html">authorizer hook</a> for <a href="./lib/src/stream_engine.dart">dependency tracking</a> and <a href="https://www.sqlite.org/c3ref/preupdate_count.html">preupdate hook</a> for write invalidation</p>
-</li>
-<li>
-<p><strong>Large results</strong> use hybrid transmission — <a href="https://api.dart.dev/dart-isolate/SendPort-class.html"><code>SendPort</code></a> for small, zero-copy <a href="https://api.dart.dev/dart-isolate/Isolate/exit.html"><code>Isolate.exit</code></a> for large</p>
-</li>
-<li>
-<p><a href="./docs/arch/architecture.md">Full Breakdown</a> — how the reader pool, writer isolate, and stream engine fit together</p>
-</li>
-</ul>
-<h2 id="getting-started">Getting Started</h2>
-<p>Currently source-only (<code>publish_to: none</code>):</p>
+<p>1,000 rows in <strong>~0.43ms</strong>. All-or-nothing atomicity — a crash mid-import leaves zero partial rows. Streams watching the table fire once on commit, not per row.</p>
+<h2 id="sqlite-extensions">SQLite Extensions</h2>
+<p>resqlite supports SQLite loadable extensions through small companion packages
+that expose native extension entrypoints as <code>ResqliteExtension</code> values. The
+extension list belongs to the database being opened, and resqlite registers
+each extension on the writer and reader connections in that database pool.</p>
 <pre class="language-yaml"><code class="language-yaml">dependencies:
-  resqlite:
-    path: ../resqlite
+  resqlite: ^1.0.0
+  resqlite_vector: ^0.1.0
+  resqlite_js: ^0.1.0
 </code></pre>
-<p>Requires native Dart/Flutter builds (not web). The C code compiles automatically via Dart's native asset hooks.</p>
-<p>resqlite does not include a migration framework — schema management is done with plain SQL:</p>
-<pre class="language-dart"><code class="language-dart">await db.execute('CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, name TEXT)');
+<pre class="language-dart"><code class="language-dart">import 'package:resqlite/resqlite.dart';
+import 'package:resqlite_js/resqlite_js.dart';
+import 'package:resqlite_vector/resqlite_vector.dart';
+
+final db = await Database.open(
+  'app.db',
+  extensions: [
+    SqliteVectorExtension(
+      indexes: [
+        SqliteVectorIndex(
+          table: 'items',
+          column: 'embedding',
+          dimension: 1536,
+        ),
+      ],
+    ),
+    SqliteJsExtension(),
+  ],
+);
+
+final vectorVersion = await db.select('SELECT vector_version() AS version').get();
+final jsVersion = await db.select('SELECT js_version() AS version').get();
 </code></pre>
-<p>For versioned migrations, track a schema version in a <code>PRAGMA user_version</code> or a metadata table and run your DDL accordingly. This is a deliberate choice — resqlite stays close to raw SQL and leaves schema tooling to your application.</p>
+<p>Available extension-related capabilities:</p>
+<table>
+<thead>
+<tr>
+<th>Category</th>
+<th>Capability</th>
+<th>Package</th>
+<th>What it adds</th>
+<th>How to enable</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Built in</td>
+<td>FTS5</td>
+<td><code>resqlite</code></td>
+<td>Full-text virtual tables, tokenizers, ranking helpers.</td>
+<td>Use <code>CREATE VIRTUAL TABLE ... USING fts5(...)</code>.</td>
+</tr>
+<tr>
+<td>Built in</td>
+<td>JSON functions</td>
+<td><code>resqlite</code></td>
+<td>JSON extraction, construction, and table-valued JSON traversal.</td>
+<td>Call functions such as <code>json_extract</code> and <code>json_each</code> from SQL.</td>
+</tr>
+<tr>
+<td>Built in</td>
+<td>Math functions</td>
+<td><code>resqlite</code></td>
+<td>SQLite scalar math functions for scoring and analytics.</td>
+<td>Call functions such as <code>sqrt</code>, <code>sin</code>, and <code>pow</code> from SQL.</td>
+</tr>
+<tr>
+<td>Companion package</td>
+<td>SQLite Vector</td>
+<td><code>resqlite_vector</code></td>
+<td>Vector conversion functions and vector search helpers.</td>
+<td>Add <code>SqliteVectorExtension(...)</code>; use <code>SqliteVectorIndex</code> for <code>vector_init</code> setup.</td>
+</tr>
+<tr>
+<td>Companion package</td>
+<td>SQLite JS</td>
+<td><code>resqlite_js</code></td>
+<td>JavaScript-backed SQLite functions, aggregates, window functions, and collations.</td>
+<td>Add <code>SqliteJsExtension(...)</code>.</td>
+</tr>
+<tr>
+<td>Custom package</td>
+<td>Native SQLite extension</td>
+<td><code>resqlite</code> plus your package</td>
+<td>Any SQLite ABI-compatible loadable extension.</td>
+<td>Expose a <code>ResqliteExtension</code> subclass, or use <code>ResqliteExtension.inLibrary(...)</code> / <code>fromAddress(...)</code>.</td>
+</tr>
+</tbody>
+</table>
+<p>The extension package pattern is intentionally small:</p>
+<ol>
+<li>Bundle or build the native SQLite extension with a <code>hook/build.dart</code>.</li>
+<li>Expose the extension init symbol with <code>@Native&lt;ResqliteExtensionInitNative&gt;</code>.</li>
+<li>Expose a small <code>ResqliteExtension</code> subclass for app code to pass around.</li>
+<li>Pass the extension to <code>Database.open(extensions: [...])</code>.</li>
+</ol>
+<p>Use <code>packages/resqlite_js</code> as the minimal package template; extension hooks are
+specific enough that resqlite documents the pattern instead of shipping a
+generic scaffold.</p>
+<p>Pass each native extension once per <code>Database.open</code>. If multiple app modules
+need the same extension, centralize their setup into one extension value; passing
+the same native entrypoint twice is rejected so setup order is explicit.</p>
+<p>Extensions that need per-connection SQL setup can record it during registration:</p>
+<pre class="language-dart"><code class="language-dart">final class SqliteExampleExtension extends ResqliteExtension {
+  SqliteExampleExtension()
+    : super(
+        Native.addressOf&lt;ResqliteExtensionEntrypoint&gt;(sqlite3ExampleInit),
+        name: 'sqlite_example',
+        onRegister: (ext) {
+          ext.execute('SELECT example_init(?)', parameters: ['items']);
+        },
+      );
+}
+</code></pre>
+<p>resqlite runs extension native load and setup during <code>Database.open</code>, before
+the database is returned and before normal reader/writer workers start.
+Companion packages should expose domain-specific options for common setup, like
+<code>SqliteVectorIndex</code>, and reserve raw <code>onRegister</code> setup for advanced escape
+hatches. See <a href="./doc/sqlite-extensions.md">SQLite extension authoring</a> for the
+package pattern and compatibility contract.</p>
+<h2 id="architecture">Architecture</h2>
+<ul>
+<li><strong>Reads</strong> go through a <a href="./lib/src/reader/reader_pool.dart">persistent reader pool</a> (2-4 workers with dedicated C connections)</li>
+<li><strong>Writes</strong> go through a single <a href="./lib/src/writer/write_worker.dart">persistent writer isolate</a></li>
+<li><strong>Streams</strong> use SQLite's <a href="https://www.sqlite.org/c3ref/set_authorizer.html">authorizer hook</a> for table/column <a href="./lib/src/stream_engine.dart">dependency tracking</a> and <a href="https://www.sqlite.org/c3ref/preupdate_blobwrite.html">preupdate hook</a> for column-aware write invalidation</li>
+<li><strong>Large results</strong> use hybrid transmission — <a href="https://api.dart.dev/dart-isolate/SendPort-class.html"><code>SendPort</code></a> for small, zero-copy <a href="https://api.dart.dev/dart-isolate/Isolate/exit.html"><code>Isolate.exit</code></a> for large</li>
+</ul>
+<p>See the <a href="./doc/arch/architecture.md">full architecture breakdown</a> for how the reader pool, writer isolate, and stream engine fit together.</p>
 <h2 id="learn-more">Learn More</h2>
 <ul>
-<li><a href="./docs/arch/architecture.md">Architecture overview</a> — how the reader pool, writer isolate, and stream engine fit together</li>
-<li><a href="./experiments/README.md">Experiment log</a> — 41 documented experiments with benchmarks and reasoning behind every design decision</li>
-<li><a href="./benchmark/README.md">Benchmark suite</a> — run the full suite yourself, or <a href="./benchmark/HARDWARE_RESULTS.md">see community results across hardware</a></li>
+<li><a href="https://danreynolds.github.io/resqlite/">Homepage</a> — project overview, architecture, and write-up</li>
+<li><a href="https://danreynolds.github.io/resqlite/benchmarks/">Interactive Benchmarks</a> — compare performance over time and across devices</li>
+<li><a href="https://danreynolds.github.io/resqlite/api/resqlite/resqlite-library.html">API Reference</a> — full Dart API docs</li>
+<li><a href="./doc/arch/architecture.md">Architecture overview</a> — how the reader pool, writer isolate, and stream engine fit together</li>
+<li><a href="https://github.com/danReynolds/resqlite/blob/main/experiments/README.md">Experiment log</a> — 290+ documented experiments with benchmarks and reasoning behind every design decision</li>
+<li><a href="https://github.com/danReynolds/resqlite/blob/main/benchmark/README.md">Benchmark suite</a> — run the full suite yourself, or <a href="https://github.com/danReynolds/resqlite/blob/main/benchmark/HARDWARE_RESULTS.md">see community results across hardware</a></li>
 </ul>
 </section>
 
@@ -295,7 +443,7 @@ class _TaskDashboardState extends State&lt;TaskDashboard&gt; {
 <footer>
   <span class="no-break">
     resqlite
-      0.1.0
+      1.0.0
   </span>
   
 </footer>

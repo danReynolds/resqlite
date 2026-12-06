@@ -39,7 +39,7 @@ final class UnknownTableDependencies extends TableDependencies {
 ///
 /// A plain [TableDependency] means column precision is unavailable or
 /// inapplicable. [TableColumnDependency] is the precise optimization case:
-/// only writes intersecting [columns] need re-query.
+/// only writes intersecting [TableColumnDependency.columns] need re-query.
 base class TableDependency {
   const TableDependency(this.table);
 

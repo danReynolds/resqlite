@@ -54,9 +54,9 @@
 
     <section class="multi-line-signature">
       
-<span class="returntype"><a href="https://api.flutter.dev/flutter/dart-core/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="../../resqlite/WriteResult-class.html">WriteResult</a></span>&gt;</span></span>
-<span class="name ">execute</span>(<wbr><ol class="parameter-list single-line"> <li><span class="parameter" id="execute-param-sql"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a></span> <span class="parameter-name">sql</span>, [</span></li>
-<li><span class="parameter" id="execute-param-parameters"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/List-class.html">List</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.flutter.dev/flutter/dart-core/Object-class.html">Object</a>?</span>&gt;</span></span> <span class="parameter-name">parameters</span> = <span class="default-value">const []</span></span></li>
+<span class="returntype"><a href="https://api.dart.dev/stable/3.14.1/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="../../resqlite/WriteResult-class.html">WriteResult</a></span>&gt;</span></span>
+<span class="name ">execute</span>(<wbr><ol class="parameter-list single-line"> <li><span class="parameter" id="execute-param-sql"><span class="type-annotation"><a href="https://api.dart.dev/stable/3.14.1/dart-core/String-class.html">String</a></span> <span class="parameter-name">sql</span>, [</span></li>
+<li><span class="parameter" id="execute-param-parameters"><span class="type-annotation"><a href="https://api.dart.dev/stable/3.14.1/dart-core/List-class.html">List</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.dart.dev/stable/3.14.1/dart-core/Object-class.html">Object</a>?</span>&gt;</span></span> <span class="parameter-name">parameters</span> = <span class="default-value">const []</span></span></li>
 </ol>])
 
       
@@ -73,11 +73,11 @@ print('Inserted row ${result.lastInsertId}');
 print('${result.affectedRows} row(s) affected');
 </code></pre>
 <p>The <code>parameters</code> list is bound positionally to <code>?</code> placeholders in
-<code>sql</code>. Each element must be a <a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a>, <a href="https://api.flutter.dev/flutter/dart-core/int-class.html">int</a>, <a href="https://api.flutter.dev/flutter/dart-core/double-class.html">double</a>, <a href="https://api.flutter.dev/flutter/dart-typed_data/Uint8List-class.html">Uint8List</a>
+<code>sql</code>. Each element must be a <a href="https://api.dart.dev/stable/3.14.1/dart-core/String-class.html">String</a>, <a href="https://api.dart.dev/stable/3.14.1/dart-core/int-class.html">int</a>, <a href="https://api.dart.dev/stable/3.14.1/dart-core/double-class.html">double</a>, <a href="https://api.dart.dev/stable/3.14.1/dart-typed_data/Uint8List-class.html">Uint8List</a>
 (for blobs), or <code>null</code>.</p>
 <p>Suitable for INSERT, UPDATE, DELETE, and DDL statements. For queries
 that return rows, use <a href="../../resqlite/Database/select.html">select</a> instead.</p>
-<p>Any active <a href="../../resqlite/Database/stream.html">stream</a> queries watching the affected tables are
+<p>Any active reactive <a href="../../resqlite/Query/stream.html">Query.stream</a> watching the affected tables is
 automatically re-queried after this write commits.</p>
 <p>Throws a <a href="../../resqlite/ResqliteQueryException-class.html">ResqliteQueryException</a> if the SQL is malformed or
 violates a constraint.</p>
@@ -98,10 +98,34 @@ violates a constraint.</p>
 
   _ensureOpen();
 
-  final writer = await _writer;
-  final response = await writer.locked(() =&gt; writer.execute(sql, parameters));
+  final _DatabaseRuntime(:streamEngine, :writer) =
+      _resolvedRuntime ?? await _runtime;
+  final int? correlationId = kProfileMode &amp;&amp; kTraceliteProfileMode
+      ? TraceliteProfile.nextCorrelationId()
+      : null;
 
-  _streamEngine.handleDirtyTables(response.dirtyTables);
+  Future&lt;ExecuteResponse&gt; write() =&gt;
+      writer.execute(sql, parameters, correlationId);
+
+  final ExecuteResponse response;
+  if (correlationId == null) {
+    response = await write();
+  } else {
+    final sqlId = TraceliteProfile.internString(sql);
+    response = await TraceliteProfile.traceAsync(
+      TraceliteResqliteSpans.databaseExecute,
+      write,
+      correlationId: correlationId,
+      beginArgs: [sqlId, parameters.length],
+      endArgs: (response) =&gt; [response.result.affectedRows],
+    );
+  }
+
+  ProfileCounters.recordWriterSqlite(response.writerSqliteUs);
+  streamEngine.onDependencyChanges(
+    response.modifications,
+    traceCorrelationId: correlationId,
+  );
 
   return response.result;
 }</code></pre>
@@ -132,7 +156,7 @@ violates a constraint.</p>
 <footer>
   <span class="no-break">
     resqlite
-      0.1.0
+      1.0.0
   </span>
   
 </footer>

@@ -54,8 +54,8 @@
 
     <section class="multi-line-signature">
       
-<span class="returntype"><a href="https://api.flutter.dev/flutter/dart-core/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter">T</span>&gt;</span></span>
-<span class="name ">transaction</span>&lt;<wbr><span class="type-parameter">T</span>&gt;(<wbr><ol class="parameter-list single-line"> <li><span class="parameter" id="transaction-param-body"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter">T</span>&gt;</span></span> <span class="parameter-name">body</span>(<ol class="parameter-list single-line"> <li><span class="parameter" id="param-tx"><span class="type-annotation"><a href="../../resqlite/Transaction-class.html">Transaction</a></span> <span class="parameter-name">tx</span></span></li>
+<span class="returntype"><a href="https://api.dart.dev/stable/3.14.1/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter">T</span>&gt;</span></span>
+<span class="name ">transaction</span>&lt;<wbr><span class="type-parameter">T</span>&gt;(<wbr><ol class="parameter-list single-line"> <li><span class="parameter" id="transaction-param-body"><span class="type-annotation"><a href="https://api.dart.dev/stable/3.14.1/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter">T</span>&gt;</span></span> <span class="parameter-name">body</span>(<ol class="parameter-list single-line"> <li><span class="parameter" id="param-tx"><span class="type-annotation"><a href="../../resqlite/Transaction-class.html">Transaction</a></span> <span class="parameter-name">tx</span></span></li>
 </ol>)</span></li>
 </ol>)
 
@@ -88,7 +88,7 @@ and the exception is rethrown.</p>
   <h2><span>Implementation</span></h2>
   <pre class="language-dart"><code class="language-dart">Future&lt;T&gt; transaction&lt;T&gt;(Future&lt;T&gt; Function(Transaction tx) body) {
   _ensureActive();
-  return _writer.transaction(body);
+  return _writer.transaction(body, traceCorrelationId: _traceCorrelationId);
 }</code></pre>
 </section>
 
@@ -117,7 +117,7 @@ and the exception is rethrown.</p>
 <footer>
   <span class="no-break">
     resqlite
-      0.1.0
+      1.0.0
   </span>
   
 </footer>

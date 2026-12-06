@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta http-equiv="X-UA-Compatible" content="IE=edge">
   <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1, user-scalable=no">
-  <meta name="description" content="API docs for the streamEngine property from the Database class, for the Dart programming language.">
-  <title>streamEngine property - Database class - resqlite library - Dart API</title>
+  <meta name="description" content="API docs for the hasWrappedCells property from the ResultSet class, for the Dart programming language.">
+  <title>hasWrappedCells property - ResultSet class - resqlite library - Dart API</title>
 
 
   
@@ -26,10 +26,10 @@
   <ol class="breadcrumbs gt-separated dark hidden-xs">
     <li><a href="../../index.html">resqlite</a></li>
     <li><a href="../../resqlite/">resqlite.dart</a></li>
-    <li><a href="../../resqlite/Database-class.html">Database</a></li>
-    <li class="self-crumb">streamEngine property</li>
+    <li><a href="../../resqlite/ResultSet-class.html">ResultSet</a></li>
+    <li class="self-crumb">hasWrappedCells property</li>
   </ol>
-  <div class="self-name">streamEngine</div>
+  <div class="self-name">hasWrappedCells</div>
   <form class="search navbar-right" role="search">
     <input type="text" id="search-box" autocomplete="off" disabled class="form-control typeahead" placeholder="Loading search...">
   </form>
@@ -46,41 +46,35 @@
 <div
     id="dartdoc-main-content"
     class="main-content"
-    data-above-sidebar="resqlite&#47;Database-class-sidebar.html"
+    data-above-sidebar="resqlite&#47;ResultSet-class-sidebar.html"
     data-below-sidebar="">
     <div>
-<h1><span class="kind-property">streamEngine</span> property 
+<h1><span class="kind-property">hasWrappedCells</span> property 
 </h1></div>
 
     
-
-    
+      <section class="multi-line-signature">
         
-  <section id="getter">
-    <section class="multi-line-signature">
-      
-      <span class="returntype"><a href="../../resqlite/StreamEngine-class.html">StreamEngine</a></span>
-      get
-      <span class="name ">streamEngine</span>
-      
+        <a href="https://api.dart.dev/stable/3.14.1/dart-core/bool-class.html">bool</a>
+        <span class="name ">hasWrappedCells</span>
+        <div class="features"><span class="feature">final</span></div>
 
-    </section>
-    
+      </section>
+      
 <section class="desc markdown">
-  <p>The reactive query engine.</p>
-<p>Exposed for testing stream cleanup behavior. Use <a href="../../resqlite/Database/stream.html">stream</a> for the
-public reactive query API.</p>
+  <p>Whether any cell crossed as <a href="https://api.dart.dev/stable/3.14.1/dart-isolate/TransferableTypedData-class.html">TransferableTypedData</a>; see
+<code>materializeTransferableBlobCells</code>. Decode-derived results must be built
+via <code>RawQueryResult.toResultSet</code>, which threads this correctly.</p>
 </section>
 
-    
+      
 <section class="summary source-code" id="source">
   <h2><span>Implementation</span></h2>
-  <pre class="language-dart"><code class="language-dart">StreamEngine get streamEngine =&gt; _streamEngine;</code></pre>
+  <pre class="language-dart"><code class="language-dart">final bool hasWrappedCells;</code></pre>
 </section>
 
-  </section>
 
-
+    
 </div> <!-- /.main-content -->
 <div id="dartdoc-sidebar-left" class="sidebar sidebar-offcanvas-left">
   <!-- The search input and breadcrumbs below are only responsively visible at low resolutions. -->
@@ -92,11 +86,11 @@ public reactive query API.</p>
 <ol class="breadcrumbs gt-separated dark hidden-l" id="sidebar-nav">
     <li><a href="../../index.html">resqlite</a></li>
     <li><a href="../../resqlite/">resqlite</a></li>
-    <li><a href="../../resqlite/Database-class.html">Database</a></li>
-    <li class="self-crumb">streamEngine property</li>
+    <li><a href="../../resqlite/ResultSet-class.html">ResultSet</a></li>
+    <li class="self-crumb">hasWrappedCells property</li>
 </ol>
 
-  <h5>Database class</h5>
+  <h5>ResultSet class</h5>
   <div id="dartdoc-sidebar-left-content"></div>
 </div><!--/.sidebar-offcanvas-->
 <div id="dartdoc-sidebar-right" class="sidebar sidebar-offcanvas-right">
@@ -105,7 +99,7 @@ public reactive query API.</p>
 <footer>
   <span class="no-break">
     resqlite
-      0.1.0
+      1.0.0
   </span>
   
 </footer>

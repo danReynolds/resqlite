@@ -14,7 +14,7 @@ final db = await Database.open(
   extensions: [SqliteJsExtension()],
 );
 
-final rows = await db.select('SELECT js_version() AS version');
+final rows = await db.select('SELECT js_version() AS version').get();
 ```
 
 Advanced per-connection setup can be added with `onRegister`:

@@ -228,10 +228,10 @@ const DIAGRAMS = {
 
     <rect x="24" y="40" width="230" height="150" class="dg-box"/>
     <text x="139" y="68" text-anchor="middle" class="dg-flow">Database</text>
-    <text x="139" y="96" text-anchor="middle" class="dg-cost">select() · selectBytes()</text>
+    <text x="139" y="96" text-anchor="middle" class="dg-cost">select() · query()</text>
     <text x="139" y="118" text-anchor="middle" class="dg-cost">execute() · executeBatch()</text>
     <text x="139" y="140" text-anchor="middle" class="dg-cost">transaction()</text>
-    <text x="139" y="162" text-anchor="middle" class="dg-cost">stream()</text>
+    <text x="139" y="162" text-anchor="middle" class="dg-cost">.get() · .bytes() · .stream()</text>
 
     <rect x="24" y="222" width="230" height="82" class="dg-box"/>
     <text x="139" y="250" text-anchor="middle" class="dg-flow">Stream engine</text>

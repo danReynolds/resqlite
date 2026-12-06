@@ -88,7 +88,7 @@ final class Diagnostics {
   /// Sum of every reader's persistent `json_buf` capacity in bytes
   /// ([EXP-183](../../experiments/183-json-buf-retention-audit.md)).
   ///
-  /// Each reader's `json_buf` backs [Database.selectBytes] and grows via
+  /// Each reader's `json_buf` backs `select(...).bytes()` and grows via
   /// `realloc`-doubling to fit the largest result the reader has
   /// produced. After exp 174 stopped sacrificing readers on the bytes
   /// path, the buffer never shrinks for the lifetime of the connection,

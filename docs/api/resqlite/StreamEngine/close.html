@@ -73,13 +73,17 @@ receive a done event and no new streams can be created.</p>
   <h2><span>Implementation</span></h2>
   <pre class="language-dart"><code class="language-dart">void close() {
   for (final entry in _entries.values) {
-    for (final sub in entry.subscribers) {
-      if (!sub.isClosed) sub.close();
-    }
-    entry.subscribers.clear();
+    entry.closeAllSubscribers();
   }
+  for (final entry in _queryEntries.values) {
+    entry.closeAllSubscribers();
+  }
+
   _entries.clear();
-  _tableToKeys.clear();
+  _queryEntries.clear();
+  _tableIndex.clear();
+  _unknownDepsEntries.clear();
+  _requeryQueue.clear();
 }</code></pre>
 </section>
 
@@ -108,7 +112,7 @@ receive a done event and no new streams can be created.</p>
 <footer>
   <span class="no-break">
     resqlite
-      0.1.0
+      1.0.0
   </span>
   
 </footer>

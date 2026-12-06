@@ -54,9 +54,10 @@
 
     <section class="multi-line-signature">
       
-<span class="returntype"><a href="https://api.flutter.dev/flutter/dart-core/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="../../resqlite/Database-class.html">Database</a></span>&gt;</span></span>
-<span class="name ">open</span>(<wbr><ol class="parameter-list"> <li><span class="parameter" id="open-param-path"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a></span> <span class="parameter-name">path</span>, {</span></li>
-<li><span class="parameter" id="open-param-encryptionKey"><span class="type-annotation"><a href="https://api.flutter.dev/flutter/dart-core/String-class.html">String</a>?</span> <span class="parameter-name">encryptionKey</span>, </span></li>
+<span class="returntype"><a href="https://api.dart.dev/stable/3.14.1/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="../../resqlite/Database-class.html">Database</a></span>&gt;</span></span>
+<span class="name ">open</span>(<wbr><ol class="parameter-list"> <li><span class="parameter" id="open-param-path"><span class="type-annotation"><a href="https://api.dart.dev/stable/3.14.1/dart-core/String-class.html">String</a></span> <span class="parameter-name">path</span>, {</span></li>
+<li><span class="parameter" id="open-param-encryptionKey"><span class="type-annotation"><a href="https://api.dart.dev/stable/3.14.1/dart-core/String-class.html">String</a>?</span> <span class="parameter-name">encryptionKey</span>, </span></li>
+<li><span class="parameter" id="open-param-extensions"><span class="type-annotation"><a href="https://api.dart.dev/stable/3.14.1/dart-core/Iterable-class.html">Iterable</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="../../resqlite/ResqliteExtension-class.html">ResqliteExtension</a></span>&gt;</span></span> <span class="parameter-name">extensions</span> = <span class="default-value">const []</span>, </span></li>
 </ol>})
 
       
@@ -68,8 +69,9 @@
 <pre class="language-dart"><code class="language-dart">final db = await Database.open('app.db');
 </code></pre>
 <p>If the file at <code>path</code> does not exist, a new database is created.
-Reader and writer isolates are spawned non-blocking during open —
-the first query awaits their readiness automatically.</p>
+Native open work runs on a temporary isolate. Reader and writer isolates
+are spawned non-blocking after that — the first query awaits their
+readiness automatically.</p>
 <p>If <code>encryptionKey</code> is provided, the database is encrypted using
 SQLite3 Multiple Ciphers (AES-256). The key must be a hex-encoded
 string (64 hex chars for a 256-bit key). All connections (writer +
@@ -90,32 +92,33 @@ needed to release native resources.</p>
     
 <section class="summary source-code" id="source">
   <h2><span>Implementation</span></h2>
-  <pre class="language-dart"><code class="language-dart">static Future&lt;Database&gt; open(String path, {String? encryptionKey}) async {
-  final pathNative = path.toNativeUtf8();
-  final keyNative = encryptionKey != null
-      ? encryptionKey.toNativeUtf8()
-      : ffi.nullptr.cast&lt;Utf8&gt;();
-  try {
-    &#47;&#47; Determine the number of reader isolates to spawn.
-    &#47;&#47; cores - 1: leave one core for the main isolate (UI thread in Flutter).
-    &#47;&#47; min 2: so one worker sacrifice doesn&#39;t leave zero capacity.
-    &#47;&#47; max 4: benchmarked 2&#47;4&#47;8 workers — concurrent query throughput plateaus
-    &#47;&#47;   at 4. Each idle worker costs ~30KB + one C reader connection.
-    final readerCount = (Platform.numberOfProcessors - 1).clamp(2, 4);
+  <pre class="language-dart"><code class="language-dart">static Future&lt;Database&gt; open(
+  String path, {
+  String? encryptionKey,
+  Iterable&lt;ResqliteExtension&gt; extensions = const [],
+}) async {
+  &#47;&#47; Determine the number of reader isolates to spawn.
+  &#47;&#47; cores - 1: leave one core for the main isolate (UI thread in Flutter).
+  &#47;&#47; min 2: so one worker sacrifice doesn&#39;t leave zero capacity.
+  &#47;&#47; max 4: benchmarked 2&#47;4&#47;8&#47;16 workers
+  &#47;&#47; ([EXP-105](..&#47;..&#47;experiments&#47;105-reader-pool-sizing.md)).
+  &#47;&#47; Concurrent query
+  &#47;&#47;   throughput plateaus at 4; raising past that regresses A11c
+  &#47;&#47;   many-streams-writer-throughput by ~55% and high-cardinality
+  &#47;&#47;   stream fan-out (A11b) by ~88% because each completed
+  &#47;&#47;   selectIfChanged reply queues another microtask ahead of the
+  &#47;&#47;   next pending write. Each idle worker costs ~30KB + one C
+  &#47;&#47;   reader connection.
+  final readerCount = (Platform.numberOfProcessors - 1).clamp(2, 4);
 
-    final handle = resqliteOpen(pathNative, readerCount, keyNative);
-    if (handle == ffi.nullptr) {
-      throw ResqliteConnectionException(
-        &#39;Failed to open database at &quot;$path&quot;&#39;
-        &#39;${encryptionKey != null ? &#39; (check encryption key)&#39; : &#39;&#39;}&#39;,
-      );
-    }
+  final handle = await _openNativeDatabase(
+    path: path,
+    encryptionKey: encryptionKey,
+    readerCount: readerCount,
+    extensions: extensions,
+  );
 
-    return Database._(handle, readerCount);
-  } finally {
-    calloc.free(pathNative);
-    if (encryptionKey != null) calloc.free(keyNative);
-  }
+  return Database._(handle, path, readerCount);
 }</code></pre>
 </section>
 
@@ -144,7 +147,7 @@ needed to release native resources.</p>
 <footer>
   <span class="no-break">
     resqlite
-      0.1.0
+      1.0.0
   </span>
   
 </footer>

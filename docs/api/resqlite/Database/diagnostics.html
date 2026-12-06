@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="X-UA-Compatible" content="IE=edge">
+  <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1, user-scalable=no">
+  <meta name="description" content="API docs for the diagnostics method from the Database class, for the Dart programming language.">
+  <title>diagnostics method - Database class - resqlite library - Dart API</title>
+
+
+  
+  <link rel="preconnect" href="https://fonts.gstatic.com">
+  <link href="https://fonts.googleapis.com/css2?family=Roboto+Mono:ital,wght@0,300;0,400;0,500;0,700;1,400&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0" rel="stylesheet">
+  
+  <link rel="stylesheet" href="../../static-assets/github.css?v1">
+  <link rel="stylesheet" href="../../static-assets/styles.css?v1">
+  <link rel="icon" href="../../static-assets/favicon.png?v1">
+  
+</head>
+
+<body data-base-href="../../" data-using-base-href="false" class="light-theme">
+<div id="overlay-under-drawer"></div>
+<header id="title">
+  <span id="sidenav-left-toggle" class="material-symbols-outlined" role="button" tabindex="0">menu</span>
+  <ol class="breadcrumbs gt-separated dark hidden-xs">
+    <li><a href="../../index.html">resqlite</a></li>
+    <li><a href="../../resqlite/">resqlite.dart</a></li>
+    <li><a href="../../resqlite/Database-class.html">Database</a></li>
+    <li class="self-crumb">diagnostics method</li>
+  </ol>
+  <div class="self-name">diagnostics</div>
+  <form class="search navbar-right" role="search">
+    <input type="text" id="search-box" autocomplete="off" disabled class="form-control typeahead" placeholder="Loading search...">
+  </form>
+  <button class="toggle" id="theme-button" title="Toggle between light and dark mode" aria-label="Light and dark mode toggle">
+    <span id="dark-theme-button" class="material-symbols-outlined" aria-hidden="true">
+      dark_mode
+    </span>
+    <span id="light-theme-button" class="material-symbols-outlined" aria-hidden="true">
+      light_mode
+    </span>
+  </button>
+</header>
+<main>
+<div
+    id="dartdoc-main-content"
+    class="main-content"
+    data-above-sidebar="resqlite&#47;Database-class-sidebar.html"
+    data-below-sidebar="">
+    <div>
+<h1><span class="kind-method">diagnostics</span> method 
+</h1></div>
+
+    <section class="multi-line-signature">
+      
+<span class="returntype"><a href="https://api.dart.dev/stable/3.14.1/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="../../resqlite/Diagnostics-class.html">Diagnostics</a></span>&gt;</span></span>
+<span class="name ">diagnostics</span>(<wbr>)
+
+      
+
+    </section>
+    
+<section class="desc markdown">
+  <p>Captures a per-connection diagnostic snapshot.</p>
+<p>Aggregates SQLite's <code>sqlite3_db_status</code> counters across the writer
+and any idle reader connections, plus a filesystem-level read of
+the <code>-wal</code> sidecar. Intended primarily for benchmark instrumentation
+and mobile memory reporting.</p>
+<pre class="language-dart"><code class="language-dart">final d = await db.diagnostics();
+print('page cache: ${d.sqlitePageCacheBytes} bytes');
+print('WAL size:   ${d.walBytes} bytes');
+</code></pre>
+<p>If one or more reader connections are busy at snapshot time, their
+byte counters are excluded from the totals and
+<a href="../../resqlite/Diagnostics/readersBusyAtSnapshot.html">Diagnostics.readersBusyAtSnapshot</a> is set to <code>true</code>. Taking
+snapshots between operations (when no concurrent work is in flight)
+produces clean totals.</p>
+<p>See <a href="../../resqlite/Diagnostics-class.html">Diagnostics</a> for field-level semantics.</p>
+</section>
+
+
+    
+<section class="summary source-code" id="source">
+  <h2><span>Implementation</span></h2>
+  <pre class="language-dart"><code class="language-dart">Future&lt;Diagnostics&gt; diagnostics() async {
+  _ensureOpen();
+
+  &#47;&#47; Read the three SQLite counters. Each call returns the aggregate
+  &#47;&#47; across writer + idle readers; if any reader was busy, the C
+  &#47;&#47; layer has still populated the idle-subset aggregate into the
+  &#47;&#47; out pointers. `getDbStatusTotalAllowBusy` surfaces those partial
+  &#47;&#47; numbers with a `partial: true` flag instead of discarding them.
+  var readersBusy = false;
+
+  int readCounter(int op) {
+    final r = getDbStatusTotalAllowBusy(_handle, op);
+    if (r.partial) readersBusy = true;
+    return r.current;
+  }
+
+  final pageCache = readCounter(SqliteDbStatusOp.cacheUsed);
+  final schema = readCounter(SqliteDbStatusOp.schemaUsed);
+  final stmt = readCounter(SqliteDbStatusOp.stmtUsed);
+
+  &#47;&#47; WAL sidecar — only meaningful for on-disk databases.
+  var walBytes = 0;
+  if (_path != &#39;:memory:&#39; &amp;&amp; !_path.startsWith(&#39;file::memory:&#39;)) {
+    try {
+      walBytes = await File(&#39;$_path-wal&#39;).length();
+    } on Object {
+      &#47;&#47; File may not exist yet (no writes since open, or fresh DB) or
+      &#47;&#47; path may be unreadable for some reason. Treat as zero; the
+      &#47;&#47; only caller is diagnostics, not a correctness path.
+      walBytes = 0;
+    }
+  }
+
+  final _DatabaseRuntime(:streamEngine) = await _runtime;
+  &#47;&#47; [EXP-183] Per-reader json_buf high-water. Safe to call concurrently
+  &#47;&#47; with reader activity: each reader&#39;s cap is an int and tearing only
+  &#47;&#47; widens an already-bounded summary number, fine for a diagnostic.
+  final jsonBufTotal = resqliteReaderJsonBufTotal(_handle);
+  return Diagnostics(
+    sqlitePageCacheBytes: pageCache,
+    sqliteSchemaBytes: schema,
+    sqliteStmtBytes: stmt,
+    walBytes: walBytes,
+    readersBusyAtSnapshot: readersBusy,
+    streamLength: streamEngine.length,
+    unknownDependencyFallbackCount:
+        streamEngine.unknownDependencyFallbackCount,
+    readerJsonBufHighWaterBytes: jsonBufTotal,
+  );
+}</code></pre>
+</section>
+
+
+  </div> <!-- /.main-content -->
+  <div id="dartdoc-sidebar-left" class="sidebar sidebar-offcanvas-left">
+    <!-- The search input and breadcrumbs below are only responsively visible at low resolutions. -->
+<header id="header-search-sidebar" class="hidden-l">
+  <form class="search-sidebar" role="search">
+    <input type="text" id="search-sidebar" autocomplete="off" disabled class="form-control typeahead" placeholder="Loading search...">
+  </form>
+</header>
+<ol class="breadcrumbs gt-separated dark hidden-l" id="sidebar-nav">
+    <li><a href="../../index.html">resqlite</a></li>
+    <li><a href="../../resqlite/">resqlite</a></li>
+    <li><a href="../../resqlite/Database-class.html">Database</a></li>
+    <li class="self-crumb">diagnostics method</li>
+</ol>
+
+    <h5>Database class</h5>
+    <div id="dartdoc-sidebar-left-content"></div>
+  </div><!--/.sidebar-offcanvas-->
+  <div id="dartdoc-sidebar-right" class="sidebar sidebar-offcanvas-right">
+</div><!--/.sidebar-offcanvas-->
+</main>
+<footer>
+  <span class="no-break">
+    resqlite
+      1.0.0
+  </span>
+  
+</footer>
+
+
+<script src="../../static-assets/highlight.pack.js?v1"></script>
+<script src="../../static-assets/docs.dart.js"></script>
+
+</body>
+</html>
+

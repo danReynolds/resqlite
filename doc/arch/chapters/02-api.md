@@ -17,7 +17,7 @@ Two read shapes exist because two different consumers exist. `select(...).get()`
 
 `select` does not return a list of maps. It returns a `ResultSet` over a single flat `List<Object?>` laid out row-major, with lightweight `Row` views created lazily on indexing. Callers get ordinary map ergonomics; the boundary gets a graph with almost no structural objects in it.
 
-That choice was made for transfer, not ergonomics. `Isolate.exit` validates the object graph it hands over, and a 20,000-row result built from per-row maps reaches hundreds of thousands of internal objects — measured at roughly 38% of total query time. The flat list collapses that to the values array, one schema, and a wrapper. The same property later became the basis of the sacrifice trigger itself: slot count is both what `send` copies and what the exit walk visits, and the trigger routes on it directly ([[code:sacrificeSlotThreshold=32768]]).
+That choice was made for transfer, not ergonomics. `Isolate.exit` validates the object graph it hands over, and a 20,000-row result built from per-row maps reaches hundreds of thousands of internal objects — measured at roughly 38% of total query time. The flat list collapses that to the values array, one schema, and a wrapper. On the main isolate, `RowSchema.indexOf` self-interns the caller's lookup literal on first `HashMap` hit so subsequent rows match by pointer identity (−67.4% / 3.07× faster column lookup) [[288.1]], and a per-worker `schemaId` mirror (`WireResultSet`) lets warm queries skip copying `RowSchema` across `SendPort` while keeping those interned literals alive across calls [[292.1]] [[292.2]] [[297.1]]. The same flat-list property also became the basis of the sacrifice trigger itself: slot count is both what `send` copies and what the exit walk visits, and the trigger routes on it directly ([[code:sacrificeSlotThreshold=32768]]).
 
 ## Streams: hashing, dispatch, and elision
 
@@ -29,7 +29,7 @@ Dispatch had one real pathology and it was not where it appeared to be. A large 
 
 What remains on the main isolate is worth naming precisely, because it is the next target if streams ever need more: the reader-reply port handler accounts for roughly 28% of burst wall on the heaviest overlap workload, while subscriber fan-out — the intuitive suspect — is under 1% [[136.1]]. On the writer side, SQLite-facing calls are a minority of burst wall; the residual request/response handling dominates [[147.1]].
 
-Column-level dependency intersection is what makes wide-table streams viable: writing to a column no stream watches skips the re-query dispatch entirely, which shows up as a 3× throughput spread between disjoint and overlapping writes on a 50-stream benchmark.
+Column-level dependency intersection is what makes wide-table streams viable: writing to a column no stream watches skips the re-query dispatch entirely, which shows up as a 3× throughput spread between disjoint and overlapping writes on a 50-stream benchmark. For multi-statement `db.query((r) async { ... }).stream()` blocks, each reader caches `TableDependencies` by monotonic native statement `prepare_seq` so warm re-runs skip re-reading authorizer arrays across FFI (−16.2% on view-heavy stream re-runs) [[290.1]], and `SnapshotReader` / `StreamEngine` detect unchanged dependency sequences in O(1) to skip merging and `_tableIndex` rebuilds (−4.1% on 8-table multi-query streams; −31.3% cumulative on view-heavy re-runs) [[295.1]] [[295.2]].
 
 ## Held in reserve
 

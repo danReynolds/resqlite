@@ -75,15 +75,16 @@ resqlite is designed to work in the background and keep apps running smooth. Rea
 
 | Metric | Wall time | Main isolate time |
 |---|---:|---:|
-| Point query (1 row) | 0.010ms | 0.010ms |
-| 1,000-row select() | 0.39ms | 0.09ms |
-| 10,000-row select() | 4.71ms | 0.90ms |
-| Batch insert (1,000 rows) | 0.41ms | 0.41ms |
-| Stream invalidation | 0.06ms | 0.06ms |
+| Point query (1 row) | 0.006ms | 0.006ms |
+| 1,000-row `select().get()` | 0.27ms | 0.06ms |
+| 10,000-row `select().get()` | 3.13ms | 0.57ms |
+| 1,000-row `select().bytes()` | 0.28ms | <0.01ms |
+| Batch insert (1,000 rows) | 0.43ms | 0.43ms |
+| Stream invalidation | 0.05ms | 0.05ms |
 
-~104K point queries/sec. 3x faster wall-clock reads and 13x less main-isolate time at 1K rows compared to synchronous alternatives. Sub-millisecond stream invalidation.
+~174K point queries/sec. ~4x faster wall-clock reads and ~19x less main-isolate time at 1K rows compared to synchronous sqlite3. Sub-millisecond stream invalidation.
 
-Measured on a 10-core Apple M1 Pro, Dart 3.11, macOS 26.2. Results will vary by hardware. The [sqlite3](https://pub.dev/packages/sqlite3) package is a great choice for synchronous workloads; [sqlite_async](https://pub.dev/packages/sqlite_async) (PowerSync) offers production-tested streaming with built-in throttling. resqlite is optimized for Flutter apps where main-isolate time is the critical constraint.
+Measured on a 10-core Apple M1 Pro, Dart 3.14.1, macOS 27.2.1 (5-repeat medians). Results will vary by hardware. The [sqlite3](https://pub.dev/packages/sqlite3) package is a great choice for synchronous workloads; [sqlite_async](https://pub.dev/packages/sqlite_async) (PowerSync) offers production-tested streaming with built-in throttling. resqlite is optimized for Flutter apps where main-isolate time is the critical constraint.
 
 See the full comparison in the [interactive benchmark dashboard](https://danreynolds.github.io/resqlite/benchmarks/), or run the benchmarks on your machine and [add your results](https://github.com/danReynolds/resqlite/blob/main/benchmark/HARDWARE_RESULTS.md).
 
@@ -151,7 +152,7 @@ await db.close();
 
 ### Large reads without jank
 
-Your UI renders at 60fps — 16ms per frame. A 5,000-row [`select`](./lib/src/database.dart) takes 2.5ms total, but only **0.65ms on the main isolate:**
+Your UI renders at 60fps — 16ms per frame. A 5,000-row [`select`](./lib/src/database.dart) takes 1.60ms total, but only **0.28ms on the main isolate:**
 
 ```dart
 final items = await db
@@ -219,7 +220,7 @@ Future<Response> handleProducts(Request request) async {
 }
 ```
 
-String escaping, number formatting, and JSON structure are handled in native code. The result crosses to Dart as a [`BytesResult`](./lib/src/database.dart) — a single [`Uint8List`](https://api.dart.dev/dart-typed_data/Uint8List-class.html) of JSON plus the `rowCount` serialized into it. At 1,000 rows this is **5× faster** than building Dart maps and calling [`jsonEncode`](https://api.dart.dev/dart-convert/jsonEncode.html), and uses **0ms of main-isolate time.**
+String escaping, number formatting, and JSON structure are handled in native code. The result crosses to Dart as a [`BytesResult`](./lib/src/database.dart) — a single [`Uint8List`](https://api.dart.dev/dart-typed_data/Uint8List-class.html) of JSON plus the `rowCount` serialized into it. At 1,000 rows this is **~10× faster** than building Dart maps and calling [`jsonEncode`](https://api.dart.dev/dart-convert/jsonEncode.html), and uses **<0.01ms of main-isolate time.**
 
 ### Bulk sync
 
@@ -232,7 +233,7 @@ await db.executeBatch(
 );
 ```
 
-1,000 rows in **~0.4ms**. All-or-nothing atomicity — a crash mid-import leaves zero partial rows. Streams watching the table fire once on commit, not per row.
+1,000 rows in **~0.43ms**. All-or-nothing atomicity — a crash mid-import leaves zero partial rows. Streams watching the table fire once on commit, not per row.
 
 ## SQLite Extensions
 
@@ -336,5 +337,5 @@ See the [full architecture breakdown](./doc/arch/architecture.md) for how the re
 - [Interactive Benchmarks](https://danreynolds.github.io/resqlite/benchmarks/) — compare performance over time and across devices
 - [API Reference](https://danreynolds.github.io/resqlite/api/resqlite/resqlite-library.html) — full Dart API docs
 - [Architecture overview](./doc/arch/architecture.md) — how the reader pool, writer isolate, and stream engine fit together
-- [Experiment log](https://github.com/danReynolds/resqlite/blob/main/experiments/README.md) — 110+ documented experiments with benchmarks and reasoning behind every design decision
+- [Experiment log](https://github.com/danReynolds/resqlite/blob/main/experiments/README.md) — 290+ documented experiments with benchmarks and reasoning behind every design decision
 - [Benchmark suite](https://github.com/danReynolds/resqlite/blob/main/benchmark/README.md) — run the full suite yourself, or [see community results across hardware](https://github.com/danReynolds/resqlite/blob/main/benchmark/HARDWARE_RESULTS.md)
