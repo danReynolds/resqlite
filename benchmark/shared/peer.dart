@@ -267,12 +267,10 @@ final class Sqlite3Peer implements BenchmarkPeer {
     String sql, [
     List<Object?> params = const [],
   ]) async {
-    final result = _requireDb.select(sql, params);
-    // sqlite3.dart returns ResultSet (Iterable<Map<String, dynamic>>).
-    // Cast to Object? shape for interface compatibility; values are
-    // runtime-identical (Dart dynamic and Object? differ only at compile
-    // time), so no runtime cost.
-    return [for (final row in result) Map<String, Object?>.from(row)];
+    // sqlite3.dart returns ResultSet (List<Row>, where Row implements
+    // Map<String, dynamic>). Return it directly without deep-copying
+    // each row into a fresh Map, matching how real sqlite3 users read rows.
+    return _requireDb.select(sql, params);
   }
 
   @override
@@ -338,8 +336,8 @@ final class SqliteAsyncPeer implements BenchmarkPeer {
     String sql, [
     List<Object?> params = const [],
   ]) async {
-    final result = await _requireDb.getAll(sql, params);
-    return [for (final row in result) Map<String, Object?>.from(row)];
+    // sqlite_async returns sqlite3.ResultSet directly — no per-row copy.
+    return await _requireDb.getAll(sql, params);
   }
 
   @override
@@ -350,9 +348,7 @@ final class SqliteAsyncPeer implements BenchmarkPeer {
         const {}, // ignored — sqlite_async extracts from SQL.
   }) {
     // Throttle disabled for fair comparison — see METHODOLOGY.md.
-    return _requireDb
-        .watch(sql, parameters: params, throttle: Duration.zero)
-        .map((rs) => [for (final row in rs) Map<String, Object?>.from(row)]);
+    return _requireDb.watch(sql, parameters: params, throttle: Duration.zero);
   }
 }
 
@@ -515,7 +511,9 @@ final class DriftPeer implements BenchmarkPeer {
     final rows = await _requireDb
         .customSelect(sql, variables: _toVariables(params))
         .get();
-    return [for (final r in rows) Map<String, Object?>.from(r.data)];
+    // QueryRow.data is already Map<String, Object?> — avoid deep-copying
+    // every row's map on the main isolate.
+    return [for (final r in rows) r.data];
   }
 
   @override
@@ -548,7 +546,7 @@ final class DriftPeer implements BenchmarkPeer {
     return _requireDb
         .customSelect(sql, variables: _toVariables(params), readsFrom: resolved)
         .watch()
-        .map((rs) => [for (final r in rs) Map<String, Object?>.from(r.data)]);
+        .map((rs) => [for (final r in rs) r.data]);
   }
 
   // --- SQL extraction helpers -----------------------------------------

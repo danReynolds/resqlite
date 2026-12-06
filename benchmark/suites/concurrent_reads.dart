@@ -58,16 +58,22 @@ Future<String> runConcurrentReadsBenchmark() async {
         for (final peer in peers.all) {
           // Warmup.
           for (var i = 0; i < defaultWarmup; i++) {
-            await Future.wait([
+            final results = await Future.wait([
               for (var j = 0; j < n; j++) peer.select(standardSelectSql),
             ]);
+            for (final rows in results) {
+              _consumeRows(rows);
+            }
           }
           final timing = BenchmarkTiming(peer.label);
           for (var i = 0; i < defaultIterations; i++) {
             final sw = Stopwatch()..start();
-            await Future.wait([
+            final results = await Future.wait([
               for (var j = 0; j < n; j++) peer.select(standardSelectSql),
             ]);
+            for (final rows in results) {
+              _consumeRows(rows);
+            }
             sw.stop();
             timing.recordWallOnly(sw.elapsedMicroseconds);
           }
@@ -94,6 +100,14 @@ Future<String> runConcurrentReadsBenchmark() async {
   }
 
   return markdown.toString();
+}
+
+void _consumeRows(List<Map<String, Object?>> rows) {
+  for (final row in rows) {
+    for (final v in row.values) {
+      if (identical(v, v)) continue;
+    }
+  }
 }
 
 Future<void> main() async {

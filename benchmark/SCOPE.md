@@ -12,9 +12,9 @@ The statistical and measurement rules that govern every test are in
 | Peer | Version | Role in comparison |
 |---|---|---|
 | **resqlite** | this repo (current commit) | Subject of benchmarks |
-| **sqlite3.dart** ([pub.dev](https://pub.dev/packages/sqlite3)) | `3.3.0` | Synchronous FFI baseline — the "raw sqlite" reference |
-| **sqlite_async** ([pub.dev](https://pub.dev/packages/sqlite_async)) | `0.14.0-wip.0` | Async, isolate-pool-backed, reactive peer |
-| **drift** ([pub.dev](https://pub.dev/packages/drift)) | `2.21.0` | Codegen-backed, isolate-backed, reactive. Most-used reactive Dart SQL library. |
+| **sqlite3.dart** ([pub.dev](https://pub.dev/packages/sqlite3)) | `3.9.3` | Synchronous FFI baseline — the "raw sqlite" reference |
+| **sqlite_async** ([pub.dev](https://pub.dev/packages/sqlite_async)) | `0.14.8` (`sqlite3_connection_pool 0.2.17`) | Async, isolate-pool-backed, reactive peer |
+| **drift** ([pub.dev](https://pub.dev/packages/drift)) | `2.35.4` | Codegen-backed, isolate-backed, reactive. Most-used reactive Dart SQL library. |
 
 Pins live in `pubspec.yaml`. Upgrading a peer is a deliberate PR with
 before/after benchmark runs attached — see

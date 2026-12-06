@@ -178,10 +178,11 @@ Future<void> main(List<String> args) async {
     ..writeln()
     ..writeln('Libraries compared:')
     ..writeln(
-      '- **resqlite** — raw FFI + C JSON/binary serialization + Isolate.exit zero-copy',
+      '- **resqlite** — raw FFI + C binary/JSON serialization + persistent worker isolates',
     )
-    ..writeln('- **sqlite3** — raw FFI, synchronous, per-cell column reads')
+    ..writeln('- **sqlite3** — raw FFI, synchronous')
     ..writeln('- **sqlite_async** — PowerSync, async connection pool')
+    ..writeln('- **drift** — codegen ORM via `NativeDatabase.createInBackground`')
     ..writeln()
     ..writeln('Run settings:')
     ..writeln('- Label: `${options.label}`')

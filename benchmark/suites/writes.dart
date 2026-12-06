@@ -407,9 +407,7 @@ Future<String> runWritesBenchmark() async {
           await tx.executeBatch(insertSql, paramSets);
         });
         await asyncDb.writeTransaction((tx) async {
-          for (final ps in paramSets) {
-            await tx.execute(insertSql, ps);
-          }
+          await tx.executeBatch(insertSql, paramSets);
         });
       }
       await resqliteDb.execute('DELETE FROM t');
@@ -424,6 +422,17 @@ Future<String> runWritesBenchmark() async {
         sw.stop();
         tResqliteBatch.recordWallOnly(sw.elapsedMicroseconds);
         await resqliteDb.execute('DELETE FROM t');
+      }
+
+      final tAsyncBatch = BenchmarkTiming('sqlite_async tx.executeBatch()');
+      for (var iter = 0; iter < defaultIterations; iter++) {
+        final sw = Stopwatch()..start();
+        await asyncDb.writeTransaction((tx) async {
+          await tx.executeBatch(insertSql, paramSets);
+        });
+        sw.stop();
+        tAsyncBatch.recordWallOnly(sw.elapsedMicroseconds);
+        await asyncDb.execute('DELETE FROM t');
       }
 
       final tResqliteLoop = BenchmarkTiming('resqlite tx.execute() loop');
@@ -454,11 +463,12 @@ Future<String> runWritesBenchmark() async {
 
       printComparisonTable(
         '=== Batched Write Inside Transaction ($batchSize rows) ===',
-        [tResqliteBatch, tResqliteLoop, tAsyncLoop],
+        [tResqliteBatch, tAsyncBatch, tResqliteLoop, tAsyncLoop],
       );
       markdown.write(
         markdownTable('Batched Write Inside Transaction ($batchSize rows)', [
           tResqliteBatch,
+          tAsyncBatch,
           tResqliteLoop,
           tAsyncLoop,
         ]),
@@ -517,8 +527,12 @@ Future<String> runWritesBenchmark() async {
         final sw = Stopwatch()..start();
         await resqliteDb.transaction((tx) async {
           final rows = await tx.select(selectSql);
-          // Touch data to prevent dead-code elimination.
           if (rows.length != rowCount) throw StateError('bad');
+          for (final row in rows) {
+            for (final v in row.values) {
+              if (identical(v, v)) continue;
+            }
+          }
         });
         sw.stop();
         tResqlite.recordWallOnly(sw.elapsedMicroseconds);
@@ -530,6 +544,11 @@ Future<String> runWritesBenchmark() async {
         await asyncDb.writeTransaction((tx) async {
           final rows = await tx.getAll(selectSql);
           if (rows.length != rowCount) throw StateError('bad');
+          for (final row in rows) {
+            for (final v in row.values) {
+              if (identical(v, v)) continue;
+            }
+          }
         });
         sw.stop();
         tAsync.recordWallOnly(sw.elapsedMicroseconds);

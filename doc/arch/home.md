@@ -13,7 +13,7 @@ You write plain SQL. There is no ORM, no query builder, and no code generation.
 ```dart file=test/samples/home_quickstart_test.dart#quickstart
 ```
 
-That is close to the entire public surface: `select`, `selectBytes`, `execute`, `executeBatch`, `stream`, and `transaction`. Everything in the pages that follow exists to make those six calls cheap.
+That is close to the entire public surface: `select` (with `.get()`, `.stream()`, `.bytes()`, and `.first()`), `query`, `execute`, `executeBatch`, and `transaction`. Everything in the pages that follow exists to make those calls cheap.
 
 ## The shape of the system
 

@@ -9,8 +9,8 @@ environment:
 resolution: workspace
 
 dependencies:
-  code_assets: ^1.0.0
-  hooks: ^1.0.0
+  code_assets: '>=1.0.0 <3.0.0'
+  hooks: '>=1.0.0 <3.0.0'
   path: ^1.9.0
   resqlite: ^1.0.0
 

@@ -215,6 +215,8 @@ Future<_StreamResult> _measurePeer({
   final subs = <StreamSubscription<List<Map<String, Object?>>>>[];
   var totalEmits = 0;
   final initials = <Completer<void>>[];
+  final sw = Stopwatch();
+  var lastActivityUs = 0;
 
   for (var i = 0; i < streamCount; i++) {
     final initialC = Completer<void>();
@@ -225,6 +227,9 @@ Future<_StreamResult> _measurePeer({
           initialC.complete();
         } else {
           totalEmits++;
+          if (sw.isRunning) {
+            lastActivityUs = sw.elapsedMicroseconds;
+          }
         }
       }),
     );
@@ -232,7 +237,7 @@ Future<_StreamResult> _measurePeer({
 
   await Future.wait(initials.map((c) => c.future));
 
-  final sw = Stopwatch()..start();
+  sw.start();
   for (var i = 0; i < writeCount; i++) {
     await peer.execute(updateSql, [newValueFor(i), i]);
     // Two event-queue yields. `Future.delayed(Duration.zero)` schedules
@@ -244,7 +249,11 @@ Future<_StreamResult> _measurePeer({
     await Future<void>.delayed(Duration.zero);
     await Future<void>.delayed(Duration.zero);
   }
-  // Wait for any trailing re-emits in flight.
+  final writesDoneUs = sw.elapsedMicroseconds;
+  if (writesDoneUs > lastActivityUs) lastActivityUs = writesDoneUs;
+
+  // Wait for any trailing re-emits in flight without padding `drainMs`
+  // with the fixed 50 ms settle sleep.
   await Future<void>.delayed(const Duration(milliseconds: 50));
   sw.stop();
 
@@ -254,7 +263,7 @@ Future<_StreamResult> _measurePeer({
 
   return _StreamResult(
     reemits: totalEmits,
-    drainMs: sw.elapsedMicroseconds / 1000.0,
+    drainMs: lastActivityUs / 1000.0,
   );
 }
 

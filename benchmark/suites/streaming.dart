@@ -69,7 +69,15 @@ Future<String> runStreamingBenchmark() async {
       final sqTiming = BenchmarkTiming('resqlite stream()');
       for (var i = 0; i < defaultIterations; i++) {
         final sw = Stopwatch()..start();
-        await resqliteDb.select('SELECT * FROM items ORDER BY id').stream().first;
+        final rows = await resqliteDb
+            .select('SELECT * FROM items ORDER BY id')
+            .stream()
+            .first;
+        for (final row in rows) {
+          for (final v in row.values) {
+            if (identical(v, v)) continue;
+          }
+        }
         sw.stop();
         sqTiming.wallUs.add(sw.elapsedMicroseconds);
         sqTiming.mainUs.add(sw.elapsedMicroseconds);
@@ -78,9 +86,14 @@ Future<String> runStreamingBenchmark() async {
       final asyncTiming = BenchmarkTiming('sqlite_async watch()');
       for (var i = 0; i < defaultIterations; i++) {
         final sw = Stopwatch()..start();
-        await asyncDb
+        final rows = await asyncDb
             .watch('SELECT * FROM items ORDER BY id', throttle: Duration.zero)
             .first;
+        for (final row in rows) {
+          for (final v in row.values) {
+            if (identical(v, v)) continue;
+          }
+        }
         sw.stop();
         asyncTiming.wallUs.add(sw.elapsedMicroseconds);
         asyncTiming.mainUs.add(sw.elapsedMicroseconds);
