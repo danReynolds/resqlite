@@ -187,7 +187,8 @@ StreamTransformer<T, T> _distinctResetOnError<T>(
 }
 
 /// Package-internal structural equality for SQL bind parameter lists, comparing
-/// `Uint8List` blobs by byte content (not exported publicly).
+/// `Uint8List` blobs by byte content and keeping `int` distinct from `double`
+/// (in Dart `1 == 1.0`, but SQLite binds them as `INTEGER` vs `REAL`).
 bool queryParamsEqual(List<Object?> a, List<Object?> b) {
   if (identical(a, b)) return true;
   if (a.length != b.length) return false;
@@ -197,7 +198,7 @@ bool queryParamsEqual(List<Object?> a, List<Object?> b) {
     if (identical(ai, bi)) continue;
     if (ai is Uint8List && bi is Uint8List) {
       if (!_bytesEqual(ai, bi)) return false;
-    } else if (ai != bi) {
+    } else if (ai != bi || (ai is double) != (bi is double)) {
       return false;
     }
   }
@@ -219,7 +220,11 @@ int queryParamsHash(List<Object?> params) {
   var hash = params.length;
   for (var i = 0; i < params.length; i++) {
     final value = params[i];
-    final itemHash = value is Uint8List ? _bytesHash(value) : value.hashCode;
+    final itemHash = value is Uint8List
+        ? _bytesHash(value)
+        : value is double
+        ? Object.hash(value, double)
+        : value.hashCode;
     hash = Object.hash(hash, itemHash);
   }
   return hash;

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:resqlite/resqlite.dart';
+import 'package:resqlite/src/database.dart' show queryParamsHash;
 import 'package:test/test.dart';
 
 String _hexUtf8(String value) => utf8
@@ -373,6 +374,64 @@ void main() {
       expect(result2, hasLength(1));
       expect(result1[0]['name'], 'alice');
       expect(result2[0]['name'], 'alice');
+    });
+
+    test(
+      'distinct queries whose dedup keys collide do not share a stream',
+      () async {
+        const sql = 'SELECT id, name, value FROM items WHERE id = ?';
+        final seenByKey = <int, int>{};
+        int? first;
+        int? second;
+        for (var id = 1; second == null; id++) {
+          final key = Object.hash(sql, queryParamsHash([id]));
+          final previous = seenByKey[key];
+          if (previous != null) {
+            first = previous;
+            second = id;
+          } else {
+            seenByKey[key] = id;
+          }
+        }
+
+        await db.executeBatch(
+          'INSERT INTO items(id, name, value) VALUES (?, ?, ?)',
+          [
+            [first, 'first', 1],
+            [second, 'second', 2],
+          ],
+        );
+
+        final firstProbe = _StreamProbe(db.select(sql, [first]).stream());
+        addTearDown(firstProbe.cancel);
+        final firstRows = await firstProbe.event(1);
+        final secondProbe = _StreamProbe(db.select(sql, [second]).stream());
+        addTearDown(secondProbe.cancel);
+        final secondRows = await secondProbe.event(1);
+
+        expect(firstRows.single['id'], first);
+        expect(secondRows.single['id'], second);
+        expect(secondRows.single['name'], 'second');
+        expect((await db.diagnostics()).streamLength, 2);
+      },
+    );
+
+    test('an int and a double parameter are distinct queries and streams', () async {
+      // `1 == 1.0` in Dart, but SQLite binds them as INTEGER vs REAL.
+      final intQuery = db.select('SELECT typeof(?) AS t', [1]);
+      final doubleQuery = db.select('SELECT typeof(?) AS t', [1.0]);
+      expect(intQuery == doubleQuery, isFalse);
+
+      final intProbe = _StreamProbe(intQuery.stream());
+      addTearDown(intProbe.cancel);
+      final intRows = await intProbe.event(1);
+      final doubleProbe = _StreamProbe(doubleQuery.stream());
+      addTearDown(doubleProbe.cancel);
+      final doubleRows = await doubleProbe.event(1);
+
+      expect(intRows.single['t'], 'integer');
+      expect(doubleRows.single['t'], 'real');
+      expect((await db.diagnostics()).streamLength, 2);
     });
 
     test('empty result stream', () async {
