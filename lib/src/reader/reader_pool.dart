@@ -15,7 +15,7 @@ import '../profile_counters.dart';
 import '../profile_mode.dart';
 import '../query_decoder.dart' show RowSizeMemory, initialResultRows;
 import '../reader.dart' show BytesResult;
-import '../row.dart' show ResultSet, RowSchema, WireResultSet;
+import '../row.dart' show RowSchema, WireResultSet;
 import '../blob_transfer.dart' show blobTransfer;
 import '../tracelite_profile.dart';
 import 'read_worker.dart';
@@ -492,36 +492,9 @@ class _WorkerSlot {
   /// self-interning across executions.
   final Map<int, RowSchema> _schemas = {};
 
-  ResultSet _resolveWireRows(WireResultSet wire) {
-    final evicted = wire.evictedSchemaIds;
-    if (evicted != null) {
-      if (evicted is int) {
-        _schemas.remove(evicted);
-      } else if (evicted is List<int>) {
-        for (var i = 0; i < evicted.length; i++) {
-          _schemas.remove(evicted[i]);
-        }
-      }
-    }
-    final names = wire.columnNames;
-    final RowSchema schema;
-    if (names != null) {
-      schema = RowSchema.owned(names);
-      if (wire.schemaId != 0) _schemas[wire.schemaId] = schema;
-    } else {
-      schema = _schemas[wire.schemaId]!;
-    }
-    return ResultSet(
-      wire.values,
-      schema,
-      wire.rowCount,
-      hasWrappedCells: wire.hasWrappedCells,
-    );
-  }
-
   Object? _materializeReply(Object? result) {
     if (result is WireResultSet) {
-      return _resolveWireRows(result);
+      return result.materialize(_schemas);
     }
     return switch (result) {
       (
@@ -530,15 +503,15 @@ class _WorkerSlot {
         final int hash,
         final int count,
       ) =>
-        (_resolveWireRows(wire), deps, hash, count),
+        (wire.materialize(_schemas), deps, hash, count),
       (
         final WireResultSet wire,
         final int seq,
         final TableDependencies? deps,
       ) =>
-        (_resolveWireRows(wire), seq, deps),
+        (wire.materialize(_schemas), seq, deps),
       (final WireResultSet wire, final int hash, final int count) => (
-        _resolveWireRows(wire),
+        wire.materialize(_schemas),
         hash,
         count,
       ),

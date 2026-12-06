@@ -33,6 +33,10 @@ final class Writer {
   final ListQueue<Completer<Object?>> _pending =
       ListQueue<Completer<Object?>>();
 
+  /// Main-isolate mirror of the writer isolate's `schemaCache`, keyed by
+  /// monotonic `schemaId` (same protocol as `_WorkerSlot._schemas`).
+  final Map<int, RowSchema> _schemas = {};
+
   // Writer mutex — ensures concurrent db.execute() / db.transaction() calls
   // don't interleave on the writer isolate. Callers wait for the lock;
   // the lock holder has exclusive write access until released.
@@ -318,7 +322,7 @@ final class Writer {
     int? traceCorrelationId,
   ]) async {
     assert(_mutex.isLocked, 'selectLocked requires the writer lock to be held');
-    final response = await _request<QueryResponse>(
+    final wireResponse = await _request<WireQueryResponse>(
       (replyPort) => QueryRequest(
         sql,
         parameters,
@@ -326,8 +330,9 @@ final class Writer {
         traceCorrelationId: traceCorrelationId,
       ),
     );
-    blobTransfer.materializeCells(response.rows);
-    return response;
+    final rows = wireResponse.wire.materialize(_schemas);
+    blobTransfer.materializeCells(rows);
+    return QueryResponse(rows, writerSqliteUs: wireResponse.writerSqliteUs);
   }
 
   /// Runs a transaction. Used by both [Database.transaction] and [Transaction.transaction].
@@ -417,6 +422,7 @@ final class Writer {
       _sendPort = null;
       await done.future;
     });
+    _schemas.clear();
     _replyPort.close();
   }
 }

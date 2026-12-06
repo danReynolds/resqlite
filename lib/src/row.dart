@@ -154,6 +154,35 @@ final class WireResultSet {
   /// `null` when nothing was evicted, an `int` when one schema was evicted,
   /// or a `List<int>` if multiple evictions queued before a successful reply.
   final Object? evictedSchemaIds;
+
+  /// Materializes this wire envelope into a [ResultSet] on the main isolate,
+  /// updating [schemas] with any newly-sent column names or evictions.
+  ResultSet materialize(Map<int, RowSchema> schemas) {
+    final evicted = evictedSchemaIds;
+    if (evicted != null) {
+      if (evicted is int) {
+        schemas.remove(evicted);
+      } else if (evicted is List<int>) {
+        for (var i = 0; i < evicted.length; i++) {
+          schemas.remove(evicted[i]);
+        }
+      }
+    }
+    final names = columnNames;
+    final RowSchema schema;
+    if (names != null) {
+      schema = RowSchema.owned(names);
+      if (schemaId != 0) schemas[schemaId] = schema;
+    } else {
+      schema = schemas[schemaId]!;
+    }
+    return ResultSet(
+      values,
+      schema,
+      rowCount,
+      hasWrappedCells: hasWrappedCells,
+    );
+  }
 }
 
 /// A single query result row.

@@ -19,6 +19,7 @@ import '../native/request_cache.dart';
 import '../native/resqlite_bindings.dart';
 import '../profile_mode.dart';
 import '../query_decoder.dart';
+import '../row.dart' show WireResultSet;
 import '../tracelite_profile.dart';
 import '../blob_transfer.dart';
 
@@ -140,7 +141,15 @@ final class MultiExecuteResponse {
   final List<Object> outcomes;
 }
 
-/// Response to [QueryRequest] (transaction reads).
+/// Wire response to [QueryRequest] carrying a compact [WireResultSet] so the
+/// writer isolate shares the same main-isolate `RowSchema` mirror as readers.
+final class WireQueryResponse {
+  const WireQueryResponse(this.wire, {this.writerSqliteUs = 0});
+  final WireResultSet wire;
+  final int writerSqliteUs;
+}
+
+/// Materialized response to [QueryRequest] (transaction reads).
 final class QueryResponse {
   const QueryResponse(this.rows, {this.writerSqliteUs = 0});
   final List<Map<String, Object?>> rows;
@@ -411,8 +420,8 @@ void _handleTxQuery(_WriterState state, QueryRequest msg) {
     }
     final raw = decodeQuery(stmt, msg.sql);
     msg.replyPort.send(
-      QueryResponse(
-        raw.toResultSet(),
+      WireQueryResponse(
+        raw.toWireResultSet(sacrifice: false),
         writerSqliteUs: _stopSqliteTimer(sqliteSw),
       ),
     );
