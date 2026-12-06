@@ -115,6 +115,14 @@ final class Writer {
     return completer.future;
   }
 
+  void _sendNoReply(WriterRequest request) {
+    final sendPort = _sendPort;
+    if (sendPort == null) {
+      throw ResqliteConnectionException.databaseClosed();
+    }
+    sendPort.send(request);
+  }
+
   void _ensureOpen() {
     if (_closed) throw ResqliteConnectionException.databaseClosed();
   }
@@ -338,9 +346,12 @@ final class Writer {
     Future<T> Function(Transaction tx) body, {
     int? traceCorrelationId,
   }) async {
-    await _request<bool>(
-      (replyPort) =>
-          BeginRequest(replyPort, traceCorrelationId: traceCorrelationId),
+    _sendNoReply(
+      BeginRequest(
+        _replyPort.sendPort,
+        expectReply: false,
+        traceCorrelationId: traceCorrelationId,
+      ),
     );
 
     final tx = Transaction(this, traceCorrelationId: traceCorrelationId);

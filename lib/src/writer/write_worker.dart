@@ -83,9 +83,21 @@ final class BatchRequest extends WriterRequest {
   final List<List<Object?>> paramSets;
 }
 
-/// Begin an interactive transaction (BEGIN IMMEDIATE).
+/// Begin an interactive transaction (BEGIN IMMEDIATE) or nested SAVEPOINT.
+///
+/// By default [expectReply] is `false`: the writer executes BEGIN/SAVEPOINT
+/// immediately on its FIFO command port without replying, so the first
+/// statement inside `db.transaction()` pipelines in the same isolate wakeup.
+/// Any BEGIN failure is latched on `_WriterState` and surfaced on the next
+/// statement or COMMIT (and cleared on ROLLBACK).
 final class BeginRequest extends WriterRequest {
-  BeginRequest(super.replyPort, {super.traceCorrelationId});
+  BeginRequest(
+    super.replyPort, {
+    this.expectReply = false,
+    super.traceCorrelationId,
+  });
+
+  final bool expectReply;
 }
 
 /// Commit the current transaction. Returns dirty tables for stream invalidation.
@@ -188,6 +200,13 @@ final class _WriterState {
   /// leaving both Dart's view and SQLite's savepoint stack in a consistent
   /// state so subsequent requests see predictable depth.
   int txDepth = 0;
+
+  /// When a fire-and-forget `BeginRequest` fails at depth `d`, records `d` and
+  /// the exception so subsequent statements / `CommitRequest` at depth >= `d`
+  /// fail with the exact `ResqliteTransactionException`, and `RollbackRequest`
+  /// / `CommitRequest` unwinding past `d` clears the latch cleanly.
+  int failedBeginDepth = 0;
+  ResqliteTransactionException? failedBeginError;
 }
 
 void writerEntrypoint(List<Object> args) {
@@ -289,6 +308,7 @@ void writerEntrypoint(List<Object> args) {
 // ---------------------------------------------------------------------------
 
 void _handleExecute(_WriterState state, ExecuteRequest msg) {
+  if (state.failedBeginError case final err?) throw err;
   final sqliteSw = kProfileMode ? (Stopwatch()..start()) : null;
   // [EXP-234] Materialize any TransferableTypedData blob params back to
   // Uint8List before binding. No-op (no allocation) when nothing was wrapped.
@@ -337,6 +357,7 @@ void _handleMultiExecute(_WriterState state, MultiExecuteRequest msg) {
 }
 
 void _handleBatch(_WriterState state, BatchRequest msg) {
+  if (state.failedBeginError case final err?) throw err;
   if (state.txDepth > 0) {
     // Inside an open transaction: skip the batch's own BEGIN/COMMIT and
     // let the dirty set accumulate until the outermost commit.
@@ -364,6 +385,7 @@ void _handleBatch(_WriterState state, BatchRequest msg) {
 /// Transaction-scoped read. Runs on the writer connection so uncommitted
 /// writes from earlier statements in the same transaction are visible.
 void _handleTxQuery(_WriterState state, QueryRequest msg) {
+  if (state.failedBeginError case final err?) throw err;
   final sqliteSw = kProfileMode ? (Stopwatch()..start()) : null;
   final sqlNative = cachedSqlUtf8(msg.sql);
   // [EXP-234] Materialize any TransferableTypedData blob params before
@@ -405,13 +427,23 @@ void _handleTxQuery(_WriterState state, QueryRequest msg) {
 void _handleBegin(_WriterState state, BeginRequest msg) {
   // BEGIN at depth 0, SAVEPOINT at depth > 0.
   //
-  // On failure, txDepth stays at its current value and the error
-  // propagates — _runTransaction on the main isolate will never have
-  // entered its body, so there is nothing to roll back.
+  // For fire-and-forget begins (expectReply == false), txDepth always advances
+  // to match the caller's logical transaction scope, and any SQLite failure is
+  // latched in `failedBeginError` to be surfaced on the next statement or
+  // COMMIT and cleared once the failed scope unwinds.
+  if (state.failedBeginError != null) {
+    if (!msg.expectReply) {
+      state.txDepth++;
+      return;
+    }
+    throw state.failedBeginError!;
+  }
+
+  ResqliteTransactionException? beginErr;
   if (state.txDepth == 0) {
     final rc = resqliteTxBeginImmediate(state.dbHandle);
     if (rc != 0) {
-      throw ResqliteTransactionException(
+      beginErr = ResqliteTransactionException(
         resqliteErrmsg(state.dbHandle).toDartString(),
         operation: 'begin',
         sqliteCode: rc,
@@ -422,7 +454,7 @@ void _handleBegin(_WriterState state, BeginRequest msg) {
     try {
       final rc = resqliteExec(state.dbHandle, sp);
       if (rc != 0) {
-        throw ResqliteTransactionException(
+        beginErr = ResqliteTransactionException(
           resqliteErrmsg(state.dbHandle).toDartString(),
           operation: 'savepoint',
           sqliteCode: rc,
@@ -432,8 +464,19 @@ void _handleBegin(_WriterState state, BeginRequest msg) {
       calloc.free(sp);
     }
   }
+
+  if (beginErr != null) {
+    if (msg.expectReply) throw beginErr;
+    state.txDepth++;
+    state.failedBeginDepth = state.txDepth;
+    state.failedBeginError = beginErr;
+    return;
+  }
+
   state.txDepth++;
-  msg.replyPort.send(true);
+  if (msg.expectReply) {
+    msg.replyPort.send(true);
+  }
 }
 
 void _handleCommit(_WriterState state, CommitRequest msg) {
@@ -441,6 +484,14 @@ void _handleCommit(_WriterState state, CommitRequest msg) {
   // is reduced by exactly one and the corresponding SQLite scope is no
   // longer active. The next request sees a predictable state.
   final newDepth = state.txDepth - 1;
+  if (state.failedBeginError case final err?) {
+    state.txDepth = newDepth;
+    if (newDepth < state.failedBeginDepth) {
+      state.failedBeginDepth = 0;
+      state.failedBeginError = null;
+    }
+    throw err;
+  }
   final sqliteSw = kProfileMode ? (Stopwatch()..start()) : null;
   if (newDepth == 0) {
     final rc = resqliteTxCommit(state.dbHandle);
@@ -521,6 +572,15 @@ void _handleRollback(_WriterState state, RollbackRequest msg) {
   // succeeded. That keeps the writer usable for the next caller even if
   // SQLite reports a rollback failure.
   final newDepth = state.txDepth - 1;
+  if (state.failedBeginError != null) {
+    state.txDepth = newDepth;
+    if (newDepth < state.failedBeginDepth) {
+      state.failedBeginDepth = 0;
+      state.failedBeginError = null;
+    }
+    msg.replyPort.send(true);
+    return;
+  }
   if (newDepth == 0) {
     final rc = resqliteTxRollback(state.dbHandle);
     // Clear the dirty sets — rolled-back changes don't count for stream

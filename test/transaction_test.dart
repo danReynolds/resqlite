@@ -1144,5 +1144,67 @@ void main() {
       expect(parents, hasLength(1));
       expect(parents[0]['id'], 2);
     });
+
+    test('fire-and-forget BEGIN IMMEDIATE failure surfaces on statement or commit and recovers cleanly', () async {
+      final path = '${tempDir.path}/begin_busy.db';
+      final holder = await Database.open(path);
+      final contender = await Database.open(path);
+      try {
+        await holder.execute('CREATE TABLE t(id INTEGER PRIMARY KEY, v INT)');
+        await contender.execute('PRAGMA busy_timeout = 0');
+
+        final lockAcquired = Completer<void>();
+        final releaseLock = Completer<void>();
+        final holderTx = holder.transaction((tx) async {
+          await tx.execute('INSERT INTO t VALUES (1, 10)');
+          lockAcquired.complete();
+          await releaseLock.future;
+        });
+        await lockAcquired.future;
+
+        // 1. Statement inside a tx whose fire-and-forget BEGIN failed must
+        //    surface ResqliteTransactionException(operation: 'begin').
+        await expectLater(
+          contender.transaction((tx) async {
+            await tx.execute('INSERT INTO t VALUES (2, 20)');
+          }),
+          throwsA(
+            isA<ResqliteTransactionException>().having(
+              (e) => e.operation,
+              'operation',
+              'begin',
+            ),
+          ),
+        );
+
+        // 2. Empty tx whose fire-and-forget BEGIN failed must also surface
+        //    the exact begin error on COMMIT.
+        await expectLater(
+          contender.transaction((tx) async {}),
+          throwsA(
+            isA<ResqliteTransactionException>().having(
+              (e) => e.operation,
+              'operation',
+              'begin',
+            ),
+          ),
+        );
+
+        releaseLock.complete();
+        await holderTx;
+
+        // 3. After the foreign lock releases, the next transaction on contender
+        //    starts at clean txDepth == 0 and commits normally.
+        await contender.transaction((tx) async {
+          await tx.execute('INSERT INTO t VALUES (3, 30)');
+        });
+
+        final rows = await contender.select('SELECT id, v FROM t ORDER BY id').get();
+        expect(rows.map((r) => r['id']), [1, 3]);
+      } finally {
+        await contender.close();
+        await holder.close();
+      }
+    });
   });
 }
