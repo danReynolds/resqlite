@@ -1,0 +1,26 @@
+{
+  "directions": [
+    "result-transfer-shape"
+  ],
+  "outcomeClass": "accepted",
+  "outcomeReason": "performance",
+  "changedBeliefs": [
+    "Sharing WireResultSet.materialize between ReaderPool and Writer gives tx.select() the same schemaId RowSchema mirror and cross-query literal self-interning persistence as ReaderPool with minimal code (net +17 lines across lib/)."
+  ],
+  "claims": [
+    {
+      "id": "297.1",
+      "text": "Extending exp 292's WireResultSet schema mirror to the writer isolate improves 15-col 1-row tx.select+consume by -13.4% (5.30 -> 4.59 us, 7/7 wins), 15-col 10-row tx.select+consume by -8.6% (9.29 -> 8.49 us, 7/7 wins), and 1-col tx.select guard by -3.5% (3.81 -> 3.67 us, 5/7 wins).",
+      "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · 7 alternating-order AB/BA pairs vs `v1-query-api` `8598470` · 2026-12",
+      "edges": [
+        {
+          "type": "dependsOn",
+          "target": "292.1"
+        }
+      ]
+    }
+  ],
+  "nextSignals": [
+    "All isolate-to-main row read paths (ReaderPool and Writer) now use WireResultSet schema mirroring."
+  ]
+}

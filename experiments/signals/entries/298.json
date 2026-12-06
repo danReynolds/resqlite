@@ -1,0 +1,20 @@
+{
+  "directions": [
+    "stream-rerun-dispatch"
+  ],
+  "outcomeClass": "rejected",
+  "outcomeReason": "below_signal",
+  "changedBeliefs": [
+    "Removing the async Future wrapper on StreamEngine.onDependencyChanges, the per-write dirtyEntries Set, and _flushQueue's temporary dequeued List produces <= 1.7% movement on 100-stream dirty writes and flat/noisy results on 0-stream and column-elided writes, confirming exp 121's bound that invalidation collection allocations are not a material bottleneck."
+  ],
+  "claims": [
+    {
+      "id": "298.1",
+      "text": "Converting StreamEngine.onDependencyChanges to synchronous void and eliminating dirtyEntries and _flushQueue list allocations moved 100-stream dirty writes by -1.7% (63.02 -> 61.92 us, 5/7 wins), col-elided 100-stream writes by +0.3%, 0-stream writes by -0.6%, and 1-stream emit by +2.3%; rejected below signal and reverted.",
+      "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · 7 alternating-order AB/BA pairs vs `v1-query-api` `6fb001c` · 2026-12"
+    }
+  ],
+  "nextSignals": [
+    "Do not reopen StreamEngine.onDependencyChanges / _flushQueue allocation trimming without a trace showing thousands of active streams dominating main-isolate write wall."
+  ]
+}

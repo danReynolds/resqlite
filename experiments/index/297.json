@@ -1,0 +1,7 @@
+{
+  "file": "297-writer-tx-select-schema-mirror.md",
+  "title": "Mirror writer RowSchema by schemaId via WireResultSet",
+  "impact": "Extending exp 292's WireResultSet schema mirror to the writer isolate (shared WireResultSet.materialize + Writer._schemas) eliminates SendPort RowSchema/HashMap deep-copies on tx.select() and persists exp 288's literal self-interning across calls: -13.4% (7/7 wins) on 15-col 1-row tx.select, -8.6% (7/7 wins) on 15-col 10-row tx.select, and -3.5% (5/7 wins) on 1-col guard.",
+  "status": "accepted",
+  "link": ""
+}

@@ -1,0 +1,27 @@
+{
+  "directions": [
+    "result-transfer-shape"
+  ],
+  "outcomeClass": "accepted",
+  "outcomeReason": "performance",
+  "changedBeliefs": [
+    "Replacing resqlite_cached_stmt's fixed inline read_tables[64] (512 B) and dep_columns[64] (1,024 B) arrays with prepare-time dynamic allocations shrinks each cache slot ~15x (1,632 B -> ~104 B), packing all 128 headers into ~13 KiB (L1d-resident) and eliminating ~1.58 MB of peak RSS across 5 warmed connections.",
+    "The ~15x smaller stride and promote-by-swap size (4,896 B -> ~312 B) delivers a reproduced -3.3% to -5.4% latency win on 16-128 rotating statement workloads while keeping churn-unique cold prepares within noise (+1.8%)."
+  ],
+  "claims": [
+    {
+      "id": "299.1",
+      "text": "Dynamically sizing read_tables and dep_columns on resqlite_cached_stmt cuts peak RSS across 5 warmed 128-statement connections by -1.58 MB (-5.6%, 28,656 -> 27,040 KiB, 5/5 wins) and improves rotating statement read latency by -3.3% / -5.2% at 64 statements (11/14 wins), -3.6% / -5.4% at 128 statements (9/14 wins), and -3.6% at 16 statements (5/7 wins), with point1 (-1.1%) and churn_unique (+1.8%) neutral.",
+      "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · two 7-pair AB/BA latency sweeps + 5-pair AB/BA peak-RSS sweep vs `v1-query-api` `6fb001c` · 2026-12",
+      "edges": [
+        {
+          "type": "dependsOn",
+          "target": "267.1"
+        }
+      ]
+    }
+  ],
+  "nextSignals": [
+    "With each resqlite_cached_stmt down to ~104 B (~13 KiB per 128-entry connection), raising STMT_CACHE_MAX further if a downstream trace exceeds 128 hot statements is now cheap in both RSS and L1/L2 cache stride."
+  ]
+}

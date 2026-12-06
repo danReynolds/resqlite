@@ -1,0 +1,7 @@
+{
+  "file": "299-dynamic-cached-stmt-deps.md",
+  "title": "Dynamically size resqlite_cached_stmt dependency arrays",
+  "impact": "Replacing fixed inline read_tables[64] (512 B) and dep_columns[64] (1,024 B) arrays in resqlite_cached_stmt with prepare-time dynamic allocations shrinks each cache slot ~15x (1,632 B -> ~104 B), packing all 128 headers into L1d cache (~13 KiB). Across AOT AB/BA sweeps: peak RSS across 5 warmed 128-stmt connections drops -1.58 MB (-5.6%, 5/5 wins), rotate64 improves -3.3% / -5.2% (11/14 wins), rotate128 improves -3.6% / -5.4% (9/14 wins), rotate16 improves -3.6% (5/7), with point1 (-1.1%) and churn_unique (+1.8%) within noise.",
+  "status": "accepted",
+  "link": ""
+}

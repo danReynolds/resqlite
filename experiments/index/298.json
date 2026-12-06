@@ -1,0 +1,7 @@
+{
+  "file": "298-stream-engine-zero-alloc-invalidation.md",
+  "title": "Zero-alloc sync StreamEngine.onDependencyChanges & _flushQueue (rejected)",
+  "impact": "Rejected (below_signal): making StreamEngine.onDependencyChanges synchronous void, dropping the per-write dirtyEntries Set outside profile mode, and popping directly from _requeryQueue moved 100-stream dirty writes by only -1.7% (5/7) with col-elided (+0.3%), 0-stream (-0.6%), and 1-stream emit (+2.3%) flat/noisy. Confirms exp 121; reverted cleanly.",
+  "status": "rejected",
+  "link": ""
+}
