@@ -56,44 +56,44 @@
       "date": "2026-12-06",
       "metrics": {
         "Select → Maps / 1000 rows / resqlite select()": {
-          "m": 0.274,
+          "m": 0.279,
           "thr": 10.0,
-          "stab": "moderate"
+          "stab": "stable"
         },
         "Select → JSON Bytes / 1000 rows / resqlite selectBytes()": {
-          "m": 0.277,
+          "m": 0.271,
           "thr": 10.0,
           "stab": "stable"
         },
         "Point Query Throughput / resqlite qps": {
-          "m": 174235.0,
-          "thr": 13.1,
-          "stab": "moderate"
-        },
-        "Write Performance / Single Inserts (100 sequential) / resqlite execute()": {
-          "m": 1.979,
+          "m": 191571.0,
           "thr": 10.0,
           "stab": "stable"
         },
+        "Write Performance / Single Inserts (100 sequential) / resqlite execute()": {
+          "m": 1.926,
+          "thr": 12.5,
+          "stab": "moderate"
+        },
         "Write Performance / Concurrent Single Inserts (100 concurrent) / resqlite concurrent execute()": {
-          "m": 1.078,
+          "m": 1.067,
           "thr": 10.0,
           "stab": "stable"
         },
         "Write Performance / Batch Insert (1000 rows) / resqlite executeBatch()": {
-          "m": 0.431,
+          "m": 0.421,
           "thr": 10.0,
           "stab": "stable"
         },
         "Streaming / Invalidation Latency / resqlite": {
-          "m": 0.053,
-          "thr": 17.0,
+          "m": 0.047,
+          "thr": 12.8,
           "stab": "moderate"
         },
         "Streaming / Fan-out (10 streams) / resqlite": {
-          "m": 0.205,
-          "thr": 22.0,
-          "stab": "moderate"
+          "m": 0.186,
+          "thr": 30.6,
+          "stab": "noisy"
         }
       }
     },
