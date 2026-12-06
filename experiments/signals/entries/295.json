@@ -1,0 +1,62 @@
+{
+  "directions": [
+    "stream-rerun-dispatch"
+  ],
+  "outcomeClass": "accepted",
+  "outcomeReason": "performance",
+  "changedBeliefs": [
+    "Because exp 290 caches pointer-identical TableDependencies on _WorkerSlot and exp 293 preserves FIFO completion order, warm db.query().stream() reruns can match their dependency sequence in O(1) by pointer identity inside SnapshotReader, avoiding _dependencies map allocation, column-set unions, and _tableIndex tear-down/re-insertion entirely.",
+    "Pairing prefix-replay fallback in SnapshotReader with a structural equality guard in StreamEngine._updateDependencies preserves exact dynamic-branch tracking with zero miss-path tax (-0.1% when flipping branches every write)."
+  ],
+  "claims": [
+    {
+      "id": "295.1",
+      "text": "Fast-matching expected cached TableDependencies by pointer identity in SnapshotReader (plus a structural equality guard in StreamEngine._updateDependencies) reduces 8-table multi-query db.query().stream() reruns by -4.1% (81.80 -> 78.44 us, 7/7 wins) and 32-stream fan-out by -2.0% (1396.60 -> 1368.20 us, 5/7 wins), while a dynamic-branching guard that flips tables every write stays neutral (-0.1%).",
+      "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · 7 alternating-order AB/BA pairs vs `v1-query-api` `a02c824` · 2026-12",
+      "edges": [
+        {
+          "type": "dependsOn",
+          "target": "290.1"
+        },
+        {
+          "type": "dependsOn",
+          "target": "293.1"
+        }
+      ]
+    },
+    {
+      "id": "295.2",
+      "text": "Combined across the 1.0.0 performance wave (Exps 288, 289, 290, 292, 293, 295; `669f50d` vs `ff45d03`), 7-pair AOT AB/BA improves 15-col 10k-row lookup by -67.7% (7/7), 8-view db.query().stream() reruns by -31.3% (7/7), 2-select db.query().get() by -25.2% (7/7), mixed reactive projection by -18.3% (7/7), 6-col 5k-row consume by -18.0% (7/7), 4-select db.query().get() by -17.9% (7/7), 4x parallel snapshots by -17.6% (7/7), and 2-select query stream reruns by -13.1% (6/7), with all guards neutral or faster.",
+      "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · 7 alternating-order AB/BA pairs (`669f50d` vs `ff45d03`) · 2026-12",
+      "edges": [
+        {
+          "type": "dependsOn",
+          "target": "288.1"
+        },
+        {
+          "type": "dependsOn",
+          "target": "289.1"
+        },
+        {
+          "type": "dependsOn",
+          "target": "290.1"
+        },
+        {
+          "type": "dependsOn",
+          "target": "292.1"
+        },
+        {
+          "type": "dependsOn",
+          "target": "293.1"
+        },
+        {
+          "type": "dependsOn",
+          "target": "295.1"
+        }
+      ]
+    }
+  ],
+  "nextSignals": [
+    "All six accepted 1.0.0 read/query/stream optimizations are now landed and covered by tests; next performance work should wait for post-1.0 real-world production traces before opening new micro-paths."
+  ]
+}

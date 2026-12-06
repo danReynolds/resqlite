@@ -1,0 +1,7 @@
+{
+  "file": "288-row-schema-literal-self-intern.md",
+  "title": "Self-intern literal column keys in RowSchema.indexOf",
+  "impact": "RowSchema.indexOf's identical() fast path never hit on native-decoded column names because sqlite3_column_name produces fresh String objects that are == but not identical to compile-time string literals. Copying names into a mutable fixed-length list and writing names[idx] = name on first HashMap hit (for <= 32 columns) turns rows 1..N into pure pointer-identity scans: -67.4% (3.07x) on 15-col 10k-row lookup, -19.7% on end-to-end 6-col 5k-row select+consume, -11.2% on multi-view reactive projection, and -14.9% on Loonie's real-world 20k-tx FX benchmark.",
+  "status": "accepted",
+  "link": ""
+}

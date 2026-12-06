@@ -1,0 +1,22 @@
+{
+  "directions": [
+    "stream-rerun-dispatch",
+    "result-transfer-shape"
+  ],
+  "outcomeClass": "accepted",
+  "outcomeReason": "performance",
+  "changedBeliefs": [
+    "Because native get_or_prepare_reader already serves cached read_tables and dep_columns straight from reader->last_entry on cache hits, a monotonic per-reader uint64_t prepare_seq assigned on cache insert has the exact lifetime and invalidation semantics of the C dependency cache.",
+    "Skipping FFI dependency marshaling and SendPort dep-graph copying when knownDepsSeq matches stmtSeq removes the bulk of per-rerun dependency overhead on view-heavy db.query().stream() blocks while preserving dynamic branch tracking."
+  ],
+  "claims": [
+    {
+      "id": "290.1",
+      "text": "Caching per-SQL TableDependencies on _WorkerSlot keyed by a monotonic native prepare_seq (resqlite_reader_last_stmt_seq) and skipping FFI/SendPort dependency transfer on warm SelectRowsWithDeps / SelectBytesWithDeps hits reduces view-heavy db.query().stream() reruns by -16.2% (159.85 -> 133.90 us, 7/7 wins) with standalone point reads neutral (+1.1%).",
+      "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · 7 alternating-order AB/BA pairs vs `v1-query-api` `ff45d03` · 2026-12"
+    }
+  ],
+  "nextSignals": [
+    "Because warm hits now return pointer-identical cached TableDependencies instances on the main isolate, SnapshotReader and StreamEngine can short-circuit unchanged dependency sets in O(1) — pursued and shipped in exp 295."
+  ]
+}

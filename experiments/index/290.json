@@ -1,0 +1,7 @@
+{
+  "file": "290-query-stream-cached-deps-seq.md",
+  "title": "Cached TableDependencies via monotonic statement prepare_seq",
+  "impact": "Every r.select and r.selectBytes inside a warm db.query().stream() rerun previously re-marshaled unchanged table and column dependencies across FFI and SendPort. Tagging each cached C statement with a monotonic per-reader uint64_t prepare_seq (resqlite_reader_last_stmt_seq, leaf FFI), caching (seq, TableDependencies) on _WorkerSlot, and skipping FFI/SendPort dep transfer on sequence match cuts view-heavy db.query().stream() reruns by -16.2% (7/7 wins) with zero regression on guards.",
+  "status": "accepted",
+  "link": ""
+}

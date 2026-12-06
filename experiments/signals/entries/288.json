@@ -1,0 +1,21 @@
+{
+  "directions": [
+    "result-transfer-shape"
+  ],
+  "outcomeClass": "accepted",
+  "outcomeReason": "performance",
+  "changedBeliefs": [
+    "RowSchema.indexOf's identical() scan for <= 32 columns was effectively dead on real SQLite queries: column names decoded from sqlite3_column_name and deep-copied across SendPort are == to caller string literals but never identical(), so every cell read in a multi-thousand-row loop missed the identity scan and fell through to HashMap lookup.",
+    "Self-interning names[idx] = name on the first HashMap hit (after ensuring RowSchema owns a mutable fixed-length names list) activates the identical() fast path for rows 1..N without changing any public Map/Row contract."
+  ],
+  "claims": [
+    {
+      "id": "288.1",
+      "text": "Self-interning the caller's lookup key into RowSchema.names on first HashMap hit for schemas of at most 32 columns reduces 15-column 10,000-row literal lookup time by -67.4% (2928 -> 954 us, 7/7 wins, 3.07x faster), full 6-column 5,000-row select-and-consume by -19.7% (1842 -> 1479 us, 7/7 wins), multi-view reactive projection by -11.2% (6/7 wins), and downstream Loonie 20k-tx fxbook_select_and_convert_20000 by -14.9% (272.07 -> 231.62 ms), with 1-row guards neutral.",
+      "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · 7 alternating-order AB/BA pairs vs `v1-query-api` `ff45d03` · 2026-12"
+    }
+  ],
+  "nextSignals": [
+    "Closed immediately by exp 292: persisting the same RowSchema instance per (worker, schemaId) on the main isolate carries exp 288's self-interned literals across queries so even row 0 of 1-row point reads hits identical()."
+  ]
+}
