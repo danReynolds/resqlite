@@ -238,6 +238,8 @@ Future<_IterResult> _singleIteration(
 
   final totalSw = Stopwatch()..start();
   final initialSw = Stopwatch()..start();
+  final writeSw = Stopwatch();
+  var lastWriteActivityUs = 0;
 
   for (var i = 0; i < streamCount; i++) {
     final idx = i;
@@ -253,6 +255,9 @@ Future<_IterResult> _singleIteration(
           emitCounts[idx]++;
           sw.stop();
           listenerUs += sw.elapsedMicroseconds;
+          if (writeSw.isRunning) {
+            lastWriteActivityUs = writeSw.elapsedMicroseconds;
+          }
         });
     subs.add(sub);
   }
@@ -269,13 +274,19 @@ Future<_IterResult> _singleIteration(
     final baseline = [...emitCounts];
     final baselineListenerUs = listenerUs;
 
-    final writeSw = Stopwatch()..start();
+    writeSw.start();
     for (var w = 0; w < writeCount; w++) {
       final id = prng.nextInt(_itemCount) + 1;
       await peer.execute('UPDATE items SET value = ? WHERE id = ?', [w, id]);
     }
+    final writesDoneUs = writeSw.elapsedMicroseconds;
+    if (writesDoneUs > lastWriteActivityUs) {
+      lastWriteActivityUs = writesDoneUs;
+    }
 
-    // Settle.
+    // Settle: wait until no more emissions arrive for a quiet window.
+    // Wall time is recorded up to `lastWriteActivityUs` so the quiet-window
+    // sleep itself never pads write-burst or total wall time.
     var lastSum = emitCounts.reduce((a, b) => a + b);
     const quietWindow = Duration(milliseconds: 200);
     final quietDeadline = DateTime.now().add(const Duration(seconds: 60));
@@ -294,9 +305,9 @@ Future<_IterResult> _singleIteration(
     }
 
     return _IterResult(
-      totalWallUs: totalSw.elapsedMicroseconds,
+      totalWallUs: initialDrainUs + lastWriteActivityUs,
       initialDrainUs: initialDrainUs,
-      writeBurstUs: writeSw.elapsedMicroseconds,
+      writeBurstUs: lastWriteActivityUs,
       listenerUs: listenerUs - baselineListenerUs,
       postBaselineEmissions: totalPost,
     );

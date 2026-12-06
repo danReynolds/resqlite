@@ -198,6 +198,8 @@ Future<_IterationResult> _singleIteration(
   // measurable separately from wall time.
   final emitCounts = List<int>.filled(_streamCount, 0);
   var listenerMicroseconds = 0;
+  final sw = Stopwatch();
+  var lastActivityUs = 0;
   final subs = <StreamSubscription<List<Map<String, Object?>>>>[];
   for (var i = 0; i < _streamCount; i++) {
     final idx = i; // Capture for closure.
@@ -208,10 +210,13 @@ Future<_IterationResult> _singleIteration(
           readsFrom: const {'items'},
         )
         .listen((_) {
-          final sw = Stopwatch()..start();
+          final lsw = Stopwatch()..start();
           emitCounts[idx]++;
-          sw.stop();
-          listenerMicroseconds += sw.elapsedMicroseconds;
+          lsw.stop();
+          listenerMicroseconds += lsw.elapsedMicroseconds;
+          if (sw.isRunning) {
+            lastActivityUs = sw.elapsedMicroseconds;
+          }
         });
     subs.add(sub);
   }
@@ -232,7 +237,7 @@ Future<_IterationResult> _singleIteration(
 
     final watchedSet = watchedIds.toSet();
     var observedHits = 0;
-    final sw = Stopwatch()..start();
+    sw.start();
 
     // Randomized writes over all 10K PKs. Target id and payload are
     // deterministic given the seed so peers see identical traffic.
@@ -244,8 +249,12 @@ Future<_IterationResult> _singleIteration(
         ['body_$w', w, pk],
       );
     }
+    final writesDoneUs = sw.elapsedMicroseconds;
+    if (writesDoneUs > lastActivityUs) lastActivityUs = writesDoneUs;
 
     // Settle: wait until no more emissions arrive for a quiet window.
+    // Wall time is recorded up to `lastActivityUs` so the quiet-window sleep
+    // itself never pads the measured duration.
     var lastSum = emitCounts.reduce((a, b) => a + b);
     const quietWindow = Duration(milliseconds: 200);
     final quietDeadline = DateTime.now().add(const Duration(seconds: 60));
@@ -264,7 +273,7 @@ Future<_IterationResult> _singleIteration(
     }
 
     return _IterationResult(
-      wallMicroseconds: sw.elapsedMicroseconds,
+      wallMicroseconds: lastActivityUs,
       listenerMicroseconds: listenerMicroseconds - baselineListenerUs,
       totalEmissions: totalPostBaseline,
       observedHits: observedHits,

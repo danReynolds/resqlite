@@ -72,13 +72,13 @@ Future<List<BenchmarkTiming>> _benchmark(String dir) async {
       final t = BenchmarkTiming(peer.label);
       for (var i = 0; i < defaultWarmup; i++) {
         for (var c = 0; c < 10; c++) {
-          await peer.select(sql, ['cat_$c']);
+          _consumeRows(await peer.select(sql, ['cat_$c']));
         }
       }
       for (var i = 0; i < defaultIterations; i++) {
         final sw = Stopwatch()..start();
         for (var c = 0; c < _queryIterations; c++) {
-          await peer.select(sql, ['cat_${c % 10}']);
+          _consumeRows(await peer.select(sql, ['cat_${c % 10}']));
         }
         sw.stop();
         t.recordWallOnly(sw.elapsedMicroseconds);
@@ -96,6 +96,7 @@ Future<List<BenchmarkTiming>> _benchmark(String dir) async {
   final sqlite3Db = sqlite3.sqlite3.open('$dir/sqlite3_param.db');
   try {
     sqlite3Db.execute('PRAGMA journal_mode = WAL');
+    sqlite3Db.execute('PRAGMA synchronous = NORMAL');
     _seedSqlite3(sqlite3Db);
     timings.addAll(_measureSqlite3Variants(sqlite3Db));
   } finally {
@@ -154,7 +155,7 @@ List<BenchmarkTiming> _measureSqlite3Variants(sqlite3.Database db) {
   for (var i = 0; i < defaultWarmup; i++) {
     for (var c = 0; c < 10; c++) {
       final stmt = db.prepare(sql);
-      stmt.select(['cat_$c']);
+      _consumeRows(stmt.select(['cat_$c']));
       stmt.close();
     }
   }
@@ -162,7 +163,7 @@ List<BenchmarkTiming> _measureSqlite3Variants(sqlite3.Database db) {
     final sw = Stopwatch()..start();
     for (var c = 0; c < _queryIterations; c++) {
       final stmt = db.prepare(sql);
-      stmt.select(['cat_${c % 10}']);
+      _consumeRows(stmt.select(['cat_${c % 10}']));
       stmt.close();
     }
     sw.stop();
@@ -174,13 +175,13 @@ List<BenchmarkTiming> _measureSqlite3Variants(sqlite3.Database db) {
   final cachedStmt = db.prepare(sql);
   for (var i = 0; i < defaultWarmup; i++) {
     for (var c = 0; c < 10; c++) {
-      cachedStmt.select(['cat_$c']);
+      _consumeRows(cachedStmt.select(['cat_$c']));
     }
   }
   for (var i = 0; i < defaultIterations; i++) {
     final sw = Stopwatch()..start();
     for (var c = 0; c < _queryIterations; c++) {
-      cachedStmt.select(['cat_${c % 10}']);
+      _consumeRows(cachedStmt.select(['cat_${c % 10}']));
     }
     sw.stop();
     tCached.recordWallOnly(sw.elapsedMicroseconds);
@@ -188,6 +189,14 @@ List<BenchmarkTiming> _measureSqlite3Variants(sqlite3.Database db) {
   cachedStmt.close();
 
   return [tNoCache, tCached];
+}
+
+void _consumeRows(List<Map<String, Object?>> rows) {
+  for (final row in rows) {
+    for (final v in row.values) {
+      if (identical(v, v)) continue;
+    }
+  }
 }
 
 Future<void> main() async {

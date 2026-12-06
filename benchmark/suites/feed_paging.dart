@@ -169,7 +169,6 @@ Future<_PagingReading> _measurePaging(BenchmarkPeer peer) async {
               'ORDER BY created_at DESC, id DESC LIMIT ?',
               [lastCreatedAt, lastId, _pageSize],
             );
-      final wallUs = swWall.elapsedMicroseconds;
       final swMain = Stopwatch()..start();
       _consume(result);
       swMain.stop();
@@ -188,7 +187,7 @@ Future<_PagingReading> _measurePaging(BenchmarkPeer peer) async {
           timing.recordWallOnly(swWall.elapsedMicroseconds);
         } else {
           timing.record(
-            wallMicroseconds: wallUs,
+            wallMicroseconds: swWall.elapsedMicroseconds,
             mainMicroseconds: swMain.elapsedMicroseconds,
           );
         }
@@ -267,6 +266,8 @@ Future<_ReactiveIterResult> _singleReactiveIteration(BenchmarkPeer peer) async {
 
   var emissions = 0;
   var listenerUs = 0;
+  final sw = Stopwatch();
+  var lastActivityUs = 0;
   final sub = peer
       .watch(
         'SELECT id, author_id, created_at, body, like_count FROM posts '
@@ -275,10 +276,13 @@ Future<_ReactiveIterResult> _singleReactiveIteration(BenchmarkPeer peer) async {
         readsFrom: const {'posts'},
       )
       .listen((_) {
-        final sw = Stopwatch()..start();
+        final lsw = Stopwatch()..start();
         emissions++;
-        sw.stop();
-        listenerUs += sw.elapsedMicroseconds;
+        lsw.stop();
+        listenerUs += lsw.elapsedMicroseconds;
+        if (sw.isRunning) {
+          lastActivityUs = sw.elapsedMicroseconds;
+        }
       });
 
   try {
@@ -291,7 +295,7 @@ Future<_ReactiveIterResult> _singleReactiveIteration(BenchmarkPeer peer) async {
     final baseline = emissions;
     final baselineListenerUs = listenerUs;
 
-    final sw = Stopwatch()..start();
+    sw.start();
     // 100 random like_count writes spread across the full 100K-post range.
     for (var i = 0; i < _likeWrites; i++) {
       final id = prng.nextInt(_postCount) + 1;
@@ -300,8 +304,13 @@ Future<_ReactiveIterResult> _singleReactiveIteration(BenchmarkPeer peer) async {
         [id],
       );
     }
+    final writesDoneUs = sw.elapsedMicroseconds;
+    if (writesDoneUs > lastActivityUs) lastActivityUs = writesDoneUs;
 
-    // Settle.
+    // Settle: wait until no more emissions arrive for a quiet window.
+    // Wall time is recorded up to `lastActivityUs` (the later of writes
+    // completing and the final settled emission) so the quiet-window sleep
+    // itself never pads the measured duration.
     var lastEmits = emissions;
     const quietWindow = Duration(milliseconds: 100);
     final quietDeadline = DateTime.now().add(const Duration(seconds: 20));
@@ -313,7 +322,7 @@ Future<_ReactiveIterResult> _singleReactiveIteration(BenchmarkPeer peer) async {
     sw.stop();
 
     return _ReactiveIterResult(
-      wallMicroseconds: sw.elapsedMicroseconds,
+      wallMicroseconds: lastActivityUs,
       listenerMicroseconds: listenerUs - baselineListenerUs,
       postBaselineEmissions: emissions - baseline,
     );

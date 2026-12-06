@@ -6,8 +6,8 @@ streaming over arbitrary multi-query read blocks on the reader pool. Contains
 breaking changes to `Database.select`, `Database.stream`, and
 `Database.selectBytes` — see the migration notes below.
 
-**Wins at a glance:** **~174K point queries/sec**, **0.27 ms** 1,000-row
-`select().get()` (**0.06 ms** main isolate), **0.28 ms** 1,000-row
+**Wins at a glance:** **~192K point queries/sec**, **0.28 ms** 1,000-row
+`select().get()` (**0.05 ms** main isolate), **0.27 ms** 1,000-row
 `select().bytes()`, **3.1× faster** `Row` column lookup, **−19.6%** nested
 savepoint latency, **−20.1%** concurrent multi-query snapshot streams, and
 **−1.58 MB (−5.6%)** peak RSS across warmed connections.

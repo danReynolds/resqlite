@@ -213,7 +213,12 @@ Future<_QpsResult> _measure(BenchmarkPeer peer) async {
     final sw = Stopwatch()..start();
     for (var batch = 0; batch < batchCount; batch++) {
       for (var i = 0; i < _queryCount; i++) {
-        await peer.select(sql, [nextId]);
+        final rows = await peer.select(sql, [nextId]);
+        for (final row in rows) {
+          for (final v in row.values) {
+            if (identical(v, v)) continue;
+          }
+        }
         nextId++;
         if (nextId > 1000) nextId = 1;
       }

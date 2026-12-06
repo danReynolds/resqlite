@@ -181,8 +181,13 @@
         para = [];
       };
       for (const raw of lines) {
+        const h = raw.match(/^(#{3,4})\s+(.*)$/);
         const m = raw.match(/^(\s*)-\s+(.*)$/);
-        if (m) {
+        if (h) {
+          flushPara(); closeLists(0);
+          const tag = h[1].length === 3 ? 'h3' : 'h4';
+          html += `<${tag} style="margin:14px 0 6px;font-size:0.95rem;color:var(--text)">${inline(h[2])}</${tag}>`;
+        } else if (m) {
           flushPara();
           const depth = Math.floor(m[1].length / 2) + 1;
           while (listStack.length < depth) { html += '<ul>'; listStack.push(1); }

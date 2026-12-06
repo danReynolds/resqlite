@@ -75,16 +75,16 @@ resqlite is designed to work in the background and keep apps running smooth. Rea
 
 | Metric | Wall time | Main isolate time |
 |---|---:|---:|
-| Point query (1 row) | 0.006ms | 0.006ms |
-| 1,000-row `select().get()` | 0.27ms | 0.06ms |
-| 10,000-row `select().get()` | 3.13ms | 0.57ms |
-| 1,000-row `select().bytes()` | 0.28ms | <0.01ms |
-| Batch insert (1,000 rows) | 0.43ms | 0.43ms |
+| Point query (1 row) | 0.005ms | 0.005ms |
+| 1,000-row `select().get()` | 0.28ms | 0.05ms |
+| 10,000-row `select().get()` | 3.06ms | 0.54ms |
+| 1,000-row `select().bytes()` | 0.27ms | <0.01ms |
+| Batch insert (1,000 rows) | 0.42ms | 0.42ms |
 | Stream invalidation | 0.05ms | 0.05ms |
 
-~174K point queries/sec. ~4x faster wall-clock reads and ~19x less main-isolate time at 1K rows compared to synchronous sqlite3. Sub-millisecond stream invalidation.
+~192K point queries/sec (~93% of synchronous `sqlite3` and 3.8x faster than `sqlite_async`). 2.2x–2.7x faster wall-clock reads and 14x less main-isolate time at 1K rows compared to synchronous `sqlite3`. 2.4x faster reactive fan-out than `sqlite_async` (and 34x faster than `drift`) with sub-millisecond stream invalidation.
 
-Measured on a 10-core Apple M1 Pro, Dart 3.14.1, macOS 27.2.1 (5-repeat medians). Results will vary by hardware. The [sqlite3](https://pub.dev/packages/sqlite3) package is a great choice for synchronous workloads; [sqlite_async](https://pub.dev/packages/sqlite_async) (PowerSync) offers production-tested streaming with built-in throttling. resqlite is optimized for Flutter apps where main-isolate time is the critical constraint.
+Measured on a 10-core Apple M1 Pro, Dart 3.14.0, macOS 27.2.1 (5-repeat medians) against `sqlite3 3.9.3`, `sqlite_async 0.14.8`, and `drift 2.35.4`. Results will vary by hardware. The [sqlite3](https://pub.dev/packages/sqlite3) package is a great choice for synchronous workloads; [sqlite_async](https://pub.dev/packages/sqlite_async) (PowerSync) offers production-tested streaming with built-in throttling; [drift](https://pub.dev/packages/drift) provides a full type-safe ORM and code generator. resqlite is optimized for Dart and Flutter apps where main-isolate time and reactive SQL throughput are the critical constraints.
 
 See the full comparison in the [interactive benchmark dashboard](https://danreynolds.github.io/resqlite/benchmarks/), or run the benchmarks on your machine and [add your results](https://github.com/danReynolds/resqlite/blob/main/benchmark/HARDWARE_RESULTS.md).
 
@@ -233,7 +233,7 @@ await db.executeBatch(
 );
 ```
 
-1,000 rows in **~0.43ms**. All-or-nothing atomicity — a crash mid-import leaves zero partial rows. Streams watching the table fire once on commit, not per row.
+1,000 rows in **~0.42ms**. All-or-nothing atomicity — a crash mid-import leaves zero partial rows. Streams watching the table fire once on commit, not per row.
 
 ## SQLite Extensions
 
