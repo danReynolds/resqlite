@@ -121,8 +121,16 @@ final class StreamEngine {
       return _subscribeSql(entry);
     }
 
-    // Otherwise, create the stream and execute its initial query.
-    return _createSqlStream(key, sql, parameters);
+    // Otherwise, create the stream and execute its initial query. Copy
+    // caller-owned parameter lists so later mutations cannot alter the key
+    // stored in `_entries` or what future re-runs bind.
+    final ownedParams = parameters.isEmpty
+        ? const <Object?>[]
+        : List<Object?>.of(parameters, growable: false);
+    final ownedKey = identical(ownedParams, parameters)
+        ? key
+        : _SqlStreamKey(sql, ownedParams);
+    return _createSqlStream(ownedKey, sql, ownedParams);
   }
 
   /// Create a reactive stream for a multi-statement read-snapshot callback.

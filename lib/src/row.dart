@@ -35,25 +35,48 @@ ResultSet createResultSet(
   bool hasWrappedCells = false,
 }) => ResultSet._(values, schema, rowCount, hasWrappedCells: hasWrappedCells);
 
+/// Whether [rows] arrived carrying — or has since built — a name index.
+///
+/// Used by unit tests to verify that delivered results cross the isolate
+/// boundary without an eagerly built `HashMap` ([RowSchema] builds it lazily
+/// on first non-identical name lookup). Not exported publicly.
+bool resultSetHasNameIndex(List<Map<String, Object?>> rows) =>
+    rows is ResultSet && rows._schema._indexByName != null;
+
 /// Column metadata shared across all rows in a [ResultSet].
 ///
-/// Created once per query and reused by every [Row]. Contains the column
-/// names and a precomputed name-to-index map for O(1) lookups.
+/// Created once per query and reused by every [Row]. Holds the column names
+/// and, once needed by a name lookup, a lazily built name-to-index map.
 final class RowSchema {
   RowSchema(List<String> names)
     : this._owned(List<String>.of(names, growable: false));
 
-  RowSchema._owned(this.names) : _indexByName = HashMap<String, int>() {
-    for (var i = 0; i < names.length; i++) {
-      _indexByName[names[i]] = i;
-    }
-    _hasDuplicates = _indexByName.length != names.length;
-  }
+  RowSchema._owned(this.names) : _hasDuplicates = _checkDuplicates(names);
 
   /// Column names in query order, matching the SELECT clause.
   final List<String> names;
-  final Map<String, int> _indexByName;
-  late final bool _hasDuplicates;
+
+  /// Name-to-index map, built lazily on the first lookup the identity scan
+  /// cannot answer so the map never crosses `SendPort.send`.
+  ///
+  /// Typed as concrete `HashMap` so steady-state probes keep a monomorphic
+  /// receiver type.
+  HashMap<String, int>? _indexByName;
+  final bool _hasDuplicates;
+
+  static bool _checkDuplicates(List<String> names) {
+    final len = names.length;
+    // Only needed for the identity-scan range (<= _identityLookupMaxColumns);
+    // wider schemas always use `_indexByName`, where last-column-wins naturally.
+    if (len <= 1 || len > _identityLookupMaxColumns) return false;
+    for (var i = 1; i < len; i++) {
+      final candidate = names[i];
+      for (var j = 0; j < i; j++) {
+        if (names[j] == candidate) return true;
+      }
+    }
+    return false;
+  }
 
   /// The number of columns in this schema.
   int get columnCount => names.length;
@@ -65,17 +88,30 @@ final class RowSchema {
       for (var i = 0; i < len; i++) {
         if (identical(names[i], name)) return i;
       }
-      final idx = _indexByName[name];
-      if (idx != null) {
+      final index = _indexByName;
+      final idx = index == null
+          ? _buildIndexAndLookUp(name)
+          : (index[name] ?? -1);
+      if (idx >= 0) {
         // Self-intern the caller's lookup key (typically a compile-time string
         // literal) into `names` so rows 1..N hit the `identical()` fast path
         // instead of re-hashing every row after native UTF-8 column decoding.
         names[idx] = name;
-        return idx;
       }
-      return -1;
+      return idx;
     }
-    return _indexByName[name] ?? -1;
+    final index = _indexByName;
+    if (index == null) return _buildIndexAndLookUp(name);
+    return index[name] ?? -1;
+  }
+
+  @pragma('vm:never-inline')
+  int _buildIndexAndLookUp(String name) {
+    final index = _indexByName = HashMap<String, int>();
+    for (var i = 0; i < names.length; i++) {
+      index[names[i]] = i;
+    }
+    return index[name] ?? -1;
   }
 
   /// Whether [name] is one of this schema's columns.
