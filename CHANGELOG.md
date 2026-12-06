@@ -46,10 +46,20 @@ multi-query read blocks on the reader pool.
 
 - `RowSchema.indexOf` self-interns the caller's lookup key on first HashMap hit
   for schemas up to 32 columns, paired with a per-worker `schemaId` `RowSchema`
-  mirror on the main isolate (`WireResultSet`) that skips `RowSchema` /
-  `HashMap` `SendPort` deep-copies on warm queries and persists literal
-  self-interning across queries (**−67.9% / 3.1× faster** column lookup,
-  **−19.2%** end-to-end 5k-row consume, **−9% to −13%** on 15-col 1-row reads).
+  mirror on the main isolate (`WireResultSet`) for both reader workers and the
+  writer isolate (`tx.select`) that skips `RowSchema` / `HashMap` `SendPort`
+  deep-copies on warm queries and persists literal self-interning across queries
+  (**−67.9% / 3.1× faster** column lookup, **−19.2%** end-to-end 5k-row
+  consume, **−9% to −13%** on 15-col 1-row reads and `tx.select`).
+- Fire-and-forget FIFO `BeginRequest` on `db.transaction()` and nested
+  `tx.transaction()` savepoints eliminates the `BEGIN IMMEDIATE` / `SAVEPOINT`
+  round trip before entering the transaction body (**−19.6%** on 5× nested
+  savepoints, **−29.0%** on empty transactions, **−9.2% to −10.1%** on 1–3
+  write and read-modify-write transactions).
+- Dynamically sized `read_tables` and `dep_columns` arrays on native
+  `resqlite_cached_stmt` shrink each statement cache slot ~15× (1,632 B → ~104 B),
+  cutting peak RSS by **−1.58 MB (−5.6%)** across warmed connections and
+  speeding up 16–128 rotating statement workloads by **−3.3% to −5.4%**.
 - Pre-prepared `BEGIN DEFERRED` and `ROLLBACK` statements on every native
   reader connection (`native/resqlite.c`), with `beginReadTx` piggybacked onto
   the first read request, FIFO pipelining on `ReaderLease` for concurrent
