@@ -1,5 +1,5 @@
 {
-  "generated": "2026-09-09T11:33:23.278478",
+  "generated": "2026-12-06T19:25:10.290553",
   "metricGroups": [
     "Reads",
     "Writes",
@@ -7,10 +7,835 @@
   ],
   "releases": [
     {
+      "version": "1.0.0",
+      "date": "2026-12-06",
+      "bodyMarkdown": "First stable release introducing the unified `Query<T>` API for reusable,\ncomposable single-statement and multi-statement read snapshots, with reactive\nstreaming over arbitrary multi-query read blocks on the reader pool. Contains\nbreaking changes to `Database.select`, `Database.stream`, and\n`Database.selectBytes` — see the migration notes below.\n\n**Wins at a glance:** **~174K point queries/sec**, **0.27 ms** 1,000-row\n`select().get()` (**0.06 ms** main isolate), **0.28 ms** 1,000-row\n`select().bytes()`, **3.1× faster** `Row` column lookup, **−19.6%** nested\nsavepoint latency, **−20.1%** concurrent multi-query snapshot streams, and\n**−1.58 MB (−5.6%)** peak RSS across warmed connections.\n\n### Breaking\n\n- **`Database.select(sql, [params])`** now returns a cold, reusable `SqlQuery`\n  (implementing `Query<List<Map<String, Object?>>>`) instead of a `Future`.\n  - `await db.select(sql, params)` → `await db.select(sql, params).get()`\n  - `db.stream(sql, params)` → `db.select(sql, params).stream()`\n  - `await db.selectBytes(sql, params)` → `await db.select(sql, params).bytes()`\n- Removed top-level `Database.stream` and `Database.selectBytes` in favor of\n  `.stream()` and `.bytes()` on `SqlQuery`.\n- `Transaction` now implements `Reader` (calling `selectBytes` inside a write\n  transaction throws `StateError`).\n\n### New\n\n- **`Database.query<T>((Reader r) async { ... }, {key, equals})`** — builds a\n  reusable multi-statement read-snapshot `Query<T>` that executes inside an\n  isolated WAL read transaction (`BEGIN DEFERRED` … `ROLLBACK`) on a leased\n  worker from `ReaderPool`, never taking the write lock.\n  - `.get()` runs a consistent point-in-time snapshot without blocking behind\n    in-flight writes (up to **59× faster** than read-only `db.transaction`\n    during concurrent writes, and **~2× faster** across parallel multi-query\n    snapshots).\n  - `.stream()` automatically tracks table and column dependencies across every\n    `r.select`, `r.selectBytes`, `db.select(...).get()`, and nested\n    `db.query(...).get()` executed inside the block — with dynamic branch\n    dependency refresh, column-level elision, optional `key:` subscription\n    deduplication, and optional `equals:` duplicate suppression.\n- **`Query<T>.map(transform, {equals})`** — derives a transformed reusable\n  query while preserving C-side hash elision on `SqlQuery.stream()`.\n- **`Query` value equality (`==` / `hashCode`)** — `SqlQuery`, keyed\n  `db.query(...)` snapshots, and static-tear-off mapped queries compare by value so\n  Flutter widgets can construct queries safely without tearing down streams on\n  rebuild.\n- **`Reader` interface & `Reader.current`** — shared read-only interface\n  implemented by both `SnapshotReader` and `Transaction`, with ambient zone\n  routing so helper functions work uniformly in both `db.query` and\n  `db.transaction`.\n\n### Performance\n\n- **`RowSchema` literal self-interning & per-worker `schemaId` mirroring** —\n  `RowSchema.indexOf` self-interns the caller's lookup key on first HashMap hit\n  for schemas up to 32 columns, paired with a per-worker `schemaId` `RowSchema`\n  mirror on the main isolate (`WireResultSet`) for both `ReaderPool` workers and\n  the writer isolate (`tx.select`). Warm queries skip `RowSchema` / `HashMap`\n  `SendPort` deep-copies and keep interned column literals warm across queries:\n  **−67.4% (3.07× faster)** column lookup, **−19.7%** 5k-row consume,\n  **−8.7% to −12.9%** on 15-column `select().get()`, and **−8.6% to −13.4%** on\n  15-column `tx.select()`\n  ([exp 288](https://github.com/danReynolds/resqlite/blob/main/experiments/288-row-schema-literal-self-intern.md),\n  [exp 292](https://github.com/danReynolds/resqlite/blob/main/experiments/292-main-isolate-row-schema-cache.md),\n  [exp 297](https://github.com/danReynolds/resqlite/blob/main/experiments/297-writer-tx-select-schema-mirror.md)).\n- **Fire-and-forget FIFO `BeginRequest` on transactions & nested savepoints** —\n  `db.transaction()` and nested `tx.transaction()` savepoints enqueue\n  `BEGIN IMMEDIATE` / `SAVEPOINT` over the FIFO writer `SendPort` without\n  awaiting a round-trip ack before entering the body (with synchronized rollback\n  and error propagation on failure): **−29.0%** on empty transactions,\n  **−19.6%** on 5× nested savepoints, and **−9.2% to −10.1%** on 1–3 write and\n  read-modify-write transactions\n  ([exp 296](https://github.com/danReynolds/resqlite/blob/main/experiments/296-fire-and-forget-begin-tx.md)).\n- **`ReaderLease` FIFO pipelining & fire-and-forget `ROLLBACK`** — pre-prepared\n  `BEGIN DEFERRED` and `ROLLBACK` statements on every native reader connection\n  with `beginReadTx` piggybacked onto the first read, concurrent\n  `Future.wait` / `(r.select(...), ...).wait` pipelining over the worker's FIFO\n  `SendPort`, and fire-and-forget `ROLLBACK` on `ReaderLease.release()` (with a\n  synchronous shutdown fence in `ReaderPool.close()`): **−10.9% to −14.2%** on\n  read-snapshot release, **−14.2% to −20.1%** on concurrent multi-select\n  snapshots and streams, and **−3.4%** even on sequential `db.query`\n  ([exp 289](https://github.com/danReynolds/resqlite/blob/main/experiments/289-lease-rollback-fire-and-forget.md),\n  [exp 293](https://github.com/danReynolds/resqlite/blob/main/experiments/293-reader-lease-fifo-pipelining.md)).\n- **Cached query-stream dependencies & O(1) unchanged-deps skip** — monotonic\n  per-reader statement `prepare_seq` caches `TableDependencies` across\n  `SelectRowsWithDeps` / `SelectBytesWithDeps`, while `SnapshotReader` and\n  `StreamEngine` detect unchanged dependency sequences in O(1) to skip\n  dependency merging and `_tableIndex` rebuilds: **−16.2%** on 8-view\n  `db.query().stream()` re-runs and another **−4.1%** on 8-table multi-query\n  streams (**−31.3%** cumulative on view-heavy stream re-runs across 1.0.0)\n  ([exp 290](https://github.com/danReynolds/resqlite/blob/main/experiments/290-query-stream-cached-deps-seq.md),\n  [exp 295](https://github.com/danReynolds/resqlite/blob/main/experiments/295-query-stream-unchanged-deps-skip.md)).\n- **Dynamically sized native statement-cache dependency arrays** —\n  `resqlite_cached_stmt` allocates `read_tables` and `dep_columns` to exact\n  captured counts instead of fixed worst-case inline arrays, shrinking each\n  cache slot ~15× (1,632 B → ~104 B): **−1.58 MB (−5.6%)** peak RSS across 5\n  warmed connections and **−3.3% to −5.4%** wall time across 16–128 rotating\n  statements\n  ([exp 299](https://github.com/danReynolds/resqlite/blob/main/experiments/299-dynamic-cached-stmt-deps.md)).\n- **Non-`async` warm fast paths** on `Database` keep single-statement\n  `select().get()`, `select().bytes()`, and `select().stream()` at parity or\n  faster than 0.7.0.",
+      "experiments": [
+        {
+          "id": "299",
+          "title": "Dynamically size resqlite_cached_stmt dependency arrays",
+          "date": "2026-12-05",
+          "status": "accepted",
+          "summary": "Replacing fixed inline read_tables[64] (512 B) and dep_columns[64] (1,024 B) arrays in resqlite_cached_stmt with prepare-time dynamic allocations shrinks each cache slot ~15x (1,632 B -> ~104 B), packing all 128 headers into L1d cache (~13 KiB). Across AOT AB/BA sweeps: peak RSS across 5 warmed 128-stmt connections drops -1.58 MB (-5.6%, 5/5 wins), rotate64 improves -3.3% / -5.2% (11/14 wins), rotate128 improves -3.6% / -5.4% (9/14 wins), rotate16 improves -3.6% (5/7), with point1 (-1.1%) and churn_unique (+1.8%) within noise.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/299-dynamic-cached-stmt-deps.md"
+        },
+        {
+          "id": "298",
+          "title": "Zero-alloc sync StreamEngine.onDependencyChanges & _flushQueue (rejected)",
+          "date": "2026-12-05",
+          "status": "rejected",
+          "summary": "Rejected (below_signal): making StreamEngine.onDependencyChanges synchronous void, dropping the per-write dirtyEntries Set outside profile mode, and popping directly from _requeryQueue moved 100-stream dirty writes by only -1.7% (5/7) with col-elided (+0.3%), 0-stream (-0.6%), and 1-stream emit (+2.3%) flat/noisy. Confirms exp 121; reverted cleanly.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/298-stream-engine-zero-alloc-invalidation.md"
+        },
+        {
+          "id": "297",
+          "title": "Mirror writer RowSchema by schemaId via WireResultSet",
+          "date": "2026-12-05",
+          "status": "accepted",
+          "summary": "Extending exp 292's WireResultSet schema mirror to the writer isolate (shared WireResultSet.materialize + Writer._schemas) eliminates SendPort RowSchema/HashMap deep-copies on tx.select() and persists exp 288's literal self-interning across calls: -13.4% (7/7 wins) on 15-col 1-row tx.select, -8.6% (7/7 wins) on 15-col 10-row tx.select, and -3.5% (5/7 wins) on 1-col guard.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/297-writer-tx-select-schema-mirror.md"
+        },
+        {
+          "id": "296",
+          "title": "Fire-and-forget FIFO BeginRequest on db.transaction()",
+          "date": "2026-12-05",
+          "status": "accepted",
+          "summary": "Sending BeginRequest(expectReply: false) fire-and-forget onto the writer isolate's FIFO SendPort eliminates the BEGIN IMMEDIATE / SAVEPOINT round trip before entering db.transaction() and nested tx.transaction() bodies, latching any BEGIN failure on _WriterState to surface on the next statement or COMMIT. Across 7-pair AOT AB/BA: -29.0% on empty transactions, -19.6% on 5x nested savepoints, -10.1% on read-modify-write, -10.0% on 1-write tx, -9.2% on 3-write tx (6/7-7/7 wins), with standalone executes faster (-3.7%).",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/296-fire-and-forget-begin-tx.md"
+        },
+        {
+          "id": "295",
+          "title": "Skip SnapshotReader dep merging and _tableIndex churn on unchanged db.query().stream() reruns",
+          "date": "2026-12-05",
+          "status": "accepted",
+          "summary": "Passing _QueryStreamEntry's previous List<TableDependencies> sequence into SnapshotReader enables O(1) pointer-identity matching on warm db.query().stream() reruns (skipping _dependencies map allocation, column-set unions, and _tableIndex rebuilds), backed by a structural equality fallback in StreamEngine._updateDependencies across worker switches: -4.1% (7/7 wins) on 8-table multi-query streams, -2.0% (5/7 wins) on 32-stream fan-out, and -0.1% (zero miss tax) on dynamic-branching queries.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/295-query-stream-unchanged-deps-skip.md"
+        },
+        {
+          "id": "294",
+          "title": "Pack short ASCII cells into a native scratch view in resqlite_step_row (rejected)",
+          "date": "2026-12-05",
+          "status": "rejected",
+          "summary": "Rejected (regression): fusing exp 259's ASCII check with copying short (<= 256 B) TEXT cells into a persistent 4 KiB native scratch view won -4.6% on ascii_8col_3k but regressed +4.8% (0/7 wins) on short 3-16 B ASCII (ascii_6col_5k) and leaned +2.2% slower on UTF-8. Dart's 3-arg String.fromCharCodes(buf, start, end) slice path plus speculative C copies lost to the 0-offset asTypedList fast path on short strings. Reverted cleanly.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/294-packed-ascii-scratch-decode.md"
+        },
+        {
+          "id": "293",
+          "title": "Pipeline concurrent ReaderLease reads over worker FIFO SendPort",
+          "date": "2026-12-05",
+          "status": "accepted",
+          "summary": "Replacing ReaderLease._serialized's per-query await chain with a lazy FIFO _pipelinedCompleters queue on _WorkerSlot (requestPipelined) and an _inFlight drain counter on release() lets concurrent (r.select(...), ...).wait reads inside db.query() pipeline in a single isolate wakeup: -20.1% on 4-select concurrent streams, -14.2% on 6-select .wait snapshots, -13.2% on 4-select .wait snapshots (all 7/7 wins), and -3.4% (6/7 wins) even on sequential await db.query() reads.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/293-reader-lease-fifo-pipelining.md"
+        },
+        {
+          "id": "292",
+          "title": "Mirror RowSchema by schemaId on the main isolate",
+          "date": "2026-12-05",
+          "status": "accepted",
+          "summary": "Assigning a monotonic per-worker schemaId to CachedSchema, sending compact WireResultSet envelopes without columnNames on warm hits, and mirroring Map<int, RowSchema> on _WorkerSlot eliminates SendPort RowSchema/HashMap deep-copies on every warm read and persists exp 288's literal self-interning across queries. Across two independent 7-pair AOT sweeps: -12.9% / -8.7% on 15-col 1-row reads (reducing 15 literal row-0 lookups from +0.72 us to +0.01 us), -5.4% / -2.6% (14/14 wins) on 15-col 10-row reads, -12.4% / -2.3% on 4-select db.query(), with 1-col, 5k-row, and sacrifice guards faster or neutral.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/292-main-isolate-row-schema-cache.md"
+        },
+        {
+          "id": "291",
+          "title": "Pre-size reader json_buf from cached statement byte hint (rejected)",
+          "date": "2026-12-05",
+          "status": "rejected",
+          "summary": "Rejected (below_signal): storing a two-execution minimum byte hint on resqlite_cached_stmt to pre-reserve reader->json_buf after exp 183 shrinks it to 16 KiB saved only -1.3% to -1.5% (~50-60 us out of ~4.2 ms) on post-shrink 2 MB selectBytes() calls. JSON serialization dominates and macOS libmalloc extends large regions cheaply; not worth persistent native cache state. Reverted cleanly.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/291-json-buf-presize-selectbytes.md"
+        },
+        {
+          "id": "290",
+          "title": "Cached TableDependencies via monotonic statement prepare_seq",
+          "date": "2026-12-05",
+          "status": "accepted",
+          "summary": "Every r.select and r.selectBytes inside a warm db.query().stream() rerun previously re-marshaled unchanged table and column dependencies across FFI and SendPort. Tagging each cached C statement with a monotonic per-reader uint64_t prepare_seq (resqlite_reader_last_stmt_seq, leaf FFI), caching (seq, TableDependencies) on _WorkerSlot, and skipping FFI/SendPort dep transfer on sequence match cuts view-heavy db.query().stream() reruns by -16.2% (7/7 wins) with zero regression on guards.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/290-query-stream-cached-deps-seq.md"
+        },
+        {
+          "id": "289",
+          "title": "Fire-and-forget FIFO ROLLBACK on ReaderLease.release()",
+          "date": "2026-12-05",
+          "status": "accepted",
+          "summary": "ReaderLease.release() previously awaited a full cross-isolate round trip for EndReadTransactionRequest (ROLLBACK) after every db.query() snapshot. Sending ROLLBACK fire-and-forget onto the worker's FIFO SendPort (with a synchronous expectReply: true fence in _WorkerSlot.close() when _hasPendingRollback is set) lets release() return null synchronously when idle: -10.9% on 2-select db.query().get(), -6.7% on 4-select, -14.2% on 4x parallel snapshots, with point_select_1row neutral (-1.1%).",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/289-lease-rollback-fire-and-forget.md"
+        },
+        {
+          "id": "288",
+          "title": "Self-intern literal column keys in RowSchema.indexOf",
+          "date": "2026-12-05",
+          "status": "accepted",
+          "summary": "RowSchema.indexOf's identical() fast path never hit on native-decoded column names because sqlite3_column_name produces fresh String objects that are == but not identical to compile-time string literals. Copying names into a mutable fixed-length list and writing names[idx] = name on first HashMap hit (for <= 32 columns) turns rows 1..N into pure pointer-identity scans: -67.4% (3.07x) on 15-col 10k-row lookup, -19.7% on end-to-end 6-col 5k-row select+consume, -11.2% on multi-view reactive projection, and -14.9% on Loonie's real-world 20k-tx FX benchmark.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/288-row-schema-literal-self-intern.md"
+        },
+        {
+          "id": "287",
+          "title": "The reply exp 249 never sent",
+          "date": "2026-09-09",
+          "status": "rejected",
+          "summary": "Moonshot: rejected, and it closes a family. Exp 249 packed a fan-out's stream reruns into one message per reader worker and was rejected because single-write emission latency got 22% (homogeneous) and 66% (heterogeneous) worse; its decision named the cause — a batched reply is indivisible, so the one stream a subscriber is waiting on is delivered only when its two dozen batch-mates finish — and dismissed the fix in one clause: streaming each member back as it finishes 'removes most of the message-amortization the idea rests on'. That clause is checkable now. Exp 284 priced a message to a parked isolate at 0.737 us against 0.445 us to a busy one, exp 136 put the main-isolate completion handler at ~18 us per reply, and exp 283's census found 44% of fan-out reruns and 99.7% of keyed-PK reruns unchanged — and an unchanged member's whole reply is information the main isolate can read from its silence. So the amortization lives in the request send, the worker wake, and the replies that never needed to exist, all of which a streaming-reply batch keeps. Built, and it works: over one 26-burst collection the candidate turned 10,400 rerun request messages into 432 and deleted 7,905 of the replies. Backlog drain, measured on exp 283's sentinel against a zero-ceiling control, moved +2.0% pooled with the sign flipping across the order flip, inside a ±5% floor. A 24:1 cut in messaging is worth nothing, which bounds per-rerun dispatch overhead far more tightly than a counter could and answers exp 283's open question about whether the reader pool is the fan-out constraint. The gate that killed exp 249 also reverses: heterogeneous p50 goes from +66% to −9% to −52% in 4/4 passes, confirming exp 249's own diagnosis of its failure. Tail latency did not resolve and the verdict does not rest on it. Runtime reverted; prototype at `archive/exp-287`. Two protocol hazards recorded for any future multi-reply worker: an unchanged member re-dirtied mid-batch is invisible to invalidation and leaves the stream permanently stale, and re-queueing from inside a partial handler double-dispatches an entry that is both queued and in-flight.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/287-streaming-batch-reruns.md"
+        },
+        {
+          "id": "285",
+          "title": "The worker that never sleeps",
+          "date": "2026-09-08",
+          "status": "rejected",
+          "summary": "Moonshot: rejected, and the mechanism works — which is what makes the rejection worth reading. Exp 284 closed nine experiments by measuring that 5.30 us of the 6.28 us write hop is the isolate boundary rather than resqlite (claim 284.1), and left one number unexplained inside it: the identical `executeWrite` costs 7.612 us on a running isolate and 9.380 us on a worker parked until the message arrived. Nobody had asked whether a worker has to idle. Dart gives a library one way to keep an isolate runnable — leave something in its event loop — and microtasks are disqualified because a microtask loop starves the receive port the request arrives on. Both remaining primitives were built on exp 284's floor writer and priced in CPU as well as wall time. The tax is real and recoverable: a worker circulating a token through its own port runs the identical C call at 8.974 us against a parked worker's 9.606 us, and with the calling isolate warmed too the isolate boundary drops from 5.117 to 4.225 us — 17% of what claim 284.1 prices. Recovering it costs more than it is worth. Warming the worker alone is +5.7% on the floor lane and +6.2% to +9.6% in the shipping path with CPU up 13-17%, at every window from 5 to 200 us across nine passes, because a request arriving mid-spin waits behind a token turn that costs 1.85 us to buy back 0.9 us; a zero-duration `Timer` loop is worse still at 6.50 us a turn and +25.0%. The only lane that wins needs the *caller* spinning, and the caller is a Flutter app's UI isolate — the main-isolate blocking exp 280 rejected a candidate for. Two findings outlive it. The boundary is substantially scheduling rather than transport, so the direction reopens only on a VM-side spin-before-park or thread-affinity knob, not on a smarter library. And the release suite's `Single Inserts (100 sequential)` row — the one public lane resqlite loses — parks its caller between writes, charging resqlite for a caller-side wake worth about a sixth of the boundary that an application issuing the same writes from a live isolate never pays. Runtime reverted; prototype at `archive/exp-285`; four lanes retained as `benchmark/experiments/worker_keep_warm.dart`.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/285-worker-keep-warm.md"
+        },
+        {
+          "id": "284",
+          "title": "The isolate, not the library",
+          "date": "2026-09-07",
+          "status": "rejected",
+          "summary": "Measurement + performance: rejected, and it closes a family that has eaten nine experiments. One row in the public release suite has resqlite losing to a peer -- `Single Inserts (100 sequential)` at 15.8 us per write against raw `sqlite3`'s 9.3 us on the same schema, journal mode and `synchronous` setting -- and exps 151, 170, 171, 182, 197, 214, 215, 257 and 271 each proposed a mechanism for that 6.4 us without first measuring where it goes. Three instruments, all AOT and lane-alternating in one process: eleven Stopwatch marks in the shipping path on both sides of the writer boundary, an `inline` reference running the identical `executeWrite` on the calling isolate, and -- the piece the previous nine did not have -- a `floor` lane that runs the same insert through a hand-rolled isolate writer with none of resqlite's machinery, so the isolate architecture can be priced on its own instead of being charged to the library. `db.execute` is 13.90 us, the floor is 12.92 us, inline is 7.61 us: 5.30 us of the 6.28 us hop is the isolate boundary and 0.98 us is everything resqlite does. The in-situ decomposition agrees independently at 1.21 us, spread over five items whose largest is 0.348 us -- 2.5% of a write. The boundary is not the object-graph copy: the same message costs 0.27 us to a port in the sending isolate, 0.45 us to an isolate draining a backlog and 0.74 us to a parked one, and the identical `executeWrite` costs 7.61 us inline against 9.38 us on a just-woken worker, so ~1.8 us of it is the woken side running cold. That refines claim 279.1's 1.46 us round trip, which was measured against an echo isolate that never goes cold. The candidate the decomposition named -- dropping the per-request reply `SendPort` from all eight writer request types, redundant since exp 159's persistent reply port -- was implemented and rejected: the `send` slice it targets reads 1.471-1.484 us against 1.469-1.521 us. Runtime reverted; prototype and probes at `archive/exp-284`; harness retained as `benchmark/experiments/write_hop_decomposition.dart`, whose `--part=floor` lane is the gate any future write-path candidate should be sized against.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/284-write-hop-decomposition.md"
+        },
+        {
+          "id": "283",
+          "title": "The second walk over the same rows",
+          "date": "2026-09-06",
+          "status": "rejected",
+          "summary": "Performance: rejected, and the reason is the finding. A stream rerun hashes its result to decide whether to emit and re-steps the whole statement a second time whenever the hash moved -- a walk there since exp 075 that nobody had measured. Exp 097's one-pass decoder already folds the identical canonical digest while building the result, and a census supplied the missing predictor: per-stream coalescing means the high-cardinality fan-out lane issues 847 reruns rather than the 20,000 its arithmetic implies, 56% of them change, and they change in runs, so one bool on `StreamEntry` predicts the next rerun. Isolated, the removed pass is 35-45% of a changed rerun at every width from 1 to 1,000 rows; end to end it is a reproduced -11.3% on 20 streams over 1,000-row partitions and nothing measurable on 100 streams over 100-row partitions, with both change-free guard lanes neutral. Two corrections came out of review and the release suite. The harness's first sentinel was a stream the burst could also change, which ended each sample on a race and reported -12.5% on the narrow lane; those figures are withdrawn (claim 283.8). And the release suite flagged the same fan-out lane at +91.4%, which turned out to be one 200 ms settle window -- the lane is quantized and bimodal (claim 283.7, issue #318) -- triggered because the candidate emits about 12% MORE during a write burst. `resqlite_query_hash` resets on exit, so the hash-first path's second pass opens a *fresh* WAL snapshot: the rows a stream emits are fresher than the digest stored beside them, and it converges in fewer emissions. The second walk was buying emission freshness, not wasting time. Trading ~12% more emissions for a win confined to wide results is a semantic-shaped trade in the dimension the library advertises, so the runtime is archived at `archive/exp-283` rather than shipped.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/283-stream-rerun-one-pass.md"
+        },
+        {
+          "id": "282",
+          "title": "The missing half of the hop",
+          "date": "2026-09-05",
+          "status": "rejected",
+          "summary": "Measurement + performance: rejected, and both halves of the thing it set out to attack turned out not to exist. Exp 279 split claim 265.1's 6.3 us read hop into 3.22 us of transport and ~3.1 us of \"resqlite's own per-request work\" (claim 279.3), named seven items and asked for a decomposition. Measured individually and AOT, those seven plus two more sum to 78.8 ns -- the largest is a `Completer.sync()` at 38.6 ns -- and the hop they were subtracted from is 3.27 us on current main, not 6.3, with the inline arm measured cheaper than exp 265's so the gap is a floor. There is no residual. The transport ladder built to price it then produced a candidate that looked unconditional: every lane whose message held a record cost ~1 us more than the same message built from ordinary objects, a `List` and a record of identical values differing by 1.08 us, with no scaling in field count and a second record free. Every reader reply travelled in a `(result, sacrificed, error)` record and three of the four request types nested a second one inside it, so removing them predicted -17% to -27% of a point read, most of all on `selectBytes`. The prediction was hardened against five artifacts -- pre-built vs fresh payloads, canonical vs freshly-decoded strings, a canonical vs a run-time-built schema, nesting, and a worker busy 2.3 us before replying -- and held at +0.85 to +1.59 us every time. End to end it is worth nothing: -0.84% on `point1` against a zero-ceiling write control at -0.42%, and +1.24% on `bytes1`, the lane that loses two records. A temporary Stopwatch around the real worker's own `eventPort.send`, in both worktrees over 5,800 reads each, says why: 1416.8 ns for the record against 1457.3 ns for the class. The ladder's own tell was visible all along -- its most faithful one-way reply lane prices at 3.92 us, more than the entire 3.27 us round trip it models. The lesson is the deliverable: an echo-isolate harness answers relative questions inside itself and cannot size a shipping message, and twenty lines of in-situ instrumentation settled in one run what four harness variations could not. Runtime reverted; prototype at `archive/exp-282`; harnesses retained as `benchmark/experiments/read_request_residual.dart` and `reader_reply_envelope_ab.dart`.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/282-read-request-residual.md"
+        },
+        {
+          "id": "280",
+          "title": "Who should pack the parameters",
+          "date": "2026-09-02",
+          "status": "rejected",
+          "summary": "Moonshot: rejected, but the mechanism works and the reason it still loses is the useful part. `executeBatch` sends the writer a `List<List<Object?>>` — 200,000 slots for the Wide Batch Insert shape — which the VM copies before the writer packs the rebuilt graph into a native arena. Packing that arena on the isolate that issued the write and sending its address instead removes the copy entirely, and it is faster on every batch shape measured: -23.6%/-21.9% on a 10k x 8 integer matrix, -13.6%/-13.1% on 10k x 4 ASCII, -7.8%/-7.6% on the 10k x 20 mixed release shape, -19.4%/-18.8% inside `db.transaction`, across two order-flipped collections from separate AOT bundles. It is rejected on where the saving comes from. The price harness shows `SendPort.send` alone is 91-99% of the whole graph copy, so the parameter hop is already paid almost entirely by the sending isolate — in a Flutter app, the UI isolate. The candidate does not remove main-isolate work, it exchanges serialize for pack, and the exchange rate is 0.81x for a fixed-width numeric matrix but 4-5x for anything holding text. Measured as event-loop blocking, a 10k x 20 batch takes the main isolate from 1.2 ms to 5.7 ms of continuous unavailability (+371%), against a library whose contract is zero main-isolate jank. The numeric matrix is the one shape that wins both metrics and it has no representative incidence: both release batch lanes bind text in every row. Two findings outlive the rejection — the parameter graph copy is 5.6-17.0% of a batch write and the sender pays essentially all of it, so any proposal to change what crosses the writer boundary is trading main-isolate time and can be costed in minutes; and event-loop blocking, which no release lane reports, is the metric this library's contract is actually about. Runtime reverted; prototype at `archive/exp-280`; both harnesses retained as `benchmark/experiments/batch_param_transport_price.dart` and `batch_param_arena_ab.dart`.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/280-caller-side-param-arena.md"
+        },
+        {
+          "id": "279",
+          "title": "Does the reader have to be a Dart isolate?",
+          "date": "2026-08-28",
+          "status": "rejected",
+          "summary": "Moonshot: rejected, and the vehicle question is now closed rather than open. Exps 265, 269, 270 and 275 each tried to collect claim 265.1's 6.3 us round trip by removing the worker, and each was rejected for a consequence of doing so — unbounded caller work, unbounded opaque SQLite work, foreign-writer staleness, zero incidence. None asked whether the worker has to be a Dart isolate: a POSIX thread keeps SQLite off the caller just as completely, and `Dart_PostCObject_DL` can deliver its completion. It is slower. A Dart isolate round trip costs 1.46 us; the same handoff to a native worker thread costs 4.28 us parked on a condvar and 3.18 us with the worker spinning on the queue and burning a core, so the primitive cannot be blamed. A native post issued from the calling thread, where nothing has to be woken, costs 0.67 us — the whole 2-3 us gap is the cross-thread wake, which the VM's same-group message path does in both directions for less. End to end a one-row `selectBytes` through the native thread is +17.3%, a 1,000-row one +1.1%, and 5,000 rows inside the noise floor: never faster at any size. Two findings outlive the rejection. A point read's entire transport is 3.22 us, about half of the 6.3 us hop, so the other half is resqlite's own per-request work on the two sides of the messages and that is where the remaining headroom lives. And the VM charges for a payload's backing rather than its size: 256 KB as a view over malloc'd memory sends in 9.01 us, the identical 256 KB as a heap `Uint8List` in 43.06 us — 4.8x, the number behind exp 174's view-send and a standing constraint on any path that would assemble bytes on the Dart heap first. Zero-copy external-typed-data handoff is the one lane where native dispatch leads (5.63 vs 9.01 us), but realizing it means handing `json_buf` over and forfeiting the reuse exp 174 found decisive, for 1.4% of a 1,000-row read. Runtime reverted; prototype at `archive/exp-279`; the isolate-only lanes are retained as `benchmark/experiments/isolate_transport_price.dart`.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/279-native-thread-dispatch.md"
+        },
+        {
+          "id": "278",
+          "title": "What the async prologue on a read is worth",
+          "date": "2026-08-25",
+          "status": "rejected",
+          "summary": "Performance: rejected, and this time the ceiling is priced rather than searched for. Every `db.select()` on an open database crossed three `async` frames and an `await` on the long-resolved `_runtime` future before reaching `SendPort.send`; exp 275's census (claim 275.1) showed 99.9% of the 335,221 dispatches in a release pass never reach the parking loop `ReaderPool._dispatch` is a coroutine for. The candidate made `Database.select`, `Database.selectBytes` and the first-scan half of `_dispatch` non-async, keeping every failure path and the parking loop on their original async siblings. A new no-SQLite, no-isolate harness (`benchmark/experiments/async_prologue_price.dart`) prices what that removes at ~108 ns per call, and the full prologue including the resolved-future await at ~143 ns — against ~5.5 us for the repo's canonical point read, a hard ceiling of ~2.0% on the smallest read the suite has and ~0.05% on a 1,000-row one. Twelve alternating-order lane-isolated AOT passes over `reader_dispatch_stickiness.dart` confirm it end to end: every lane sign-flips inside a ~2% floor, primary and guard alike. The durable result is the price. Exp 171 rejected the same family in June after estimating the `_runtime` hop at 1-2 us per call and deriving 6-12% of headroom from it; that hop measures ~71 ns, so the estimate was 14-28x too large and the headroom never existed. Runtime reverted; the pricing harness is kept.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/278-sync-read-prologue.md"
+        },
+        {
+          "id": "275",
+          "title": "Which read gets the next free worker",
+          "date": "2026-08-19",
+          "status": "rejected",
+          "summary": "Moonshot: rejected on incidence, not mechanism. Exp 265 measured a point read behind four 1,000-row reads at 533-1169 us against 37-52 us inline (claim 265.2) and named that the admission half of the round-trip price; exps 265, 269 and 270 each tried to collect it by removing the worker and were rejected for unbounded caller work, unbounded opaque SQLite work, and foreign-writer staleness. `ReaderPool._dispatch` never scheduled it at all — first free worker, one FIFO park queue, and nothing in the path knowing that one parked request returns a row in 8 us and the one ahead of it ten thousand in a millisecond. The cost signal exp 239's rejection demanded (`a reliable private cost signal`) has existed since exps 260/264 built `RowSizeMemory.highWater` for buffer sizing, one line above the worker scan. Two arms, three AOT binaries, two collections of order-flipped lane-isolated pairs. Priority waiter queues alone move eight point reads queued behind eight large ones -37 to -42% with every control neutral and the starvation guard reproducibly FASTER (-3 to -9%), because serving short jobs first empties the queue sooner. Adding a last-free-worker reservation — safe without any per-request denial cap because a slot is only ever refused while another worker is busy, so a wake is always still coming — takes a point read into a saturated pool from 256-374 us to 52-65 us (-75 to -86%, against ~20 us on an idle pool), which is most of exp 265's inline win with no SQLite on the calling isolate, no staleness contract and no starvation. Both are rejected. A temporary counter over one full release-suite pass found 335,221 dispatches, 325,909 of them cheap, 312 cheap reads that parked at all, and ZERO parked behind a costly waiter — the entire population the reordering acts on, measured with the reservation ON so the zero is an upper bound. The reservation additionally costs a reproduced +47 to +63% on four concurrent large reads whenever cheap reads are recent, which is the same hidden latency-for-throughput trade exps 197, 213, 239 and 249 were each rejected for. Also corrects exp 265's `point-under-load` lane: sticky dispatch (exp 266) puts reads two through ten on an already-free worker, so summing ten reads diluted this candidate to -13%. Runtime reverted, prototype with 162 passing tests at `archive/exp-275`, harness retained. The bound to carry forward is that a four-worker pool parks a cheap read three times in a thousand across every workload the repo can run.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/275-cost-aware-read-admission.md"
+        },
+        {
+          "id": "273",
+          "title": "Recheck continuous profile-guided optimization",
+          "date": "2026-08-16",
+          "status": "rejected",
+          "summary": "Performance: rejected under a predeclared important-lane guard despite broad positive evidence. Apple Clang 21 continuous counter profiles retire exp 054's dylib-exit blocker, and a strict macOS arm64 PGO-use build improved 65 release wall/QPS lanes by a combined 5.65%, improved the 44 native/floor-filtered lanes by 7.54%, reproduced about 5.5% higher focused point QPS, left focused transaction checks neutral-to-faster, and reduced dylib size 15.04%. The decisive fixed-binary homogeneous stream adjudication regressed by at least 3% and 0.02 ms in three of five 300-trial pairs (2, 4, and 5), triggering the exact rejection rule. Pooled homogeneous p50 was only +1.53%/+0.017 ms and its bootstrap interval crossed zero, so the record does not claim a stable intrinsic slowdown; pooling cannot replace the declared adjacent-pair rule. Shipping also requires hidden LLVM controls, atomic training, cross-worktree proof, and source/compiler/target-specific profiles or fallbacks. Exact prototype/profile go to `archive/exp-273`; publication keeps only generalized stream measurement support and evidence.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/273-continuous-pgo-recheck.md"
+        },
+        {
+          "id": "272",
+          "title": "Trace the SQL UTF-8 cache boundary",
+          "date": "2026-08-15",
+          "status": "rejected",
+          "summary": "Measurement: rejected, premise refuted. Exp 267 raised the native statement, worker schema, and pool row-hint SQL-keyed caches from 32 to 128, while each isolate's cachedSqlUtf8 pointer LRU remained at 32. Raising that pointer cache can avoid repeated native UTF-8 allocation only at one-based reuse rank 33-128. Three captured Dune flow traces spanning five test lifecycles recorded 911 accesses across 25 reader/writer isolate lifetimes: 595 first-touch misses and 316 repeats, all 316 within rank 32 and none above rank 19. Replaying the exact per-isolate sequences at 128 rescued zero misses and zero SQL bytes, and the 32-entry replay matched the real hit bit on 911/911 events. Writers still saw as many as 79 unique SQL identities, proving that total diversity is not a reusable working-set measurement. The temporary tracer and SQL-bearing logs were removed; an anonymized event stream and offline analyzer remain, and no runtime candidate ships. Reopen from nonzero downstream reuse at rank 33-128; adopt only if predicted and both-order AOT wall impact reach 3% with neutral controls and bounded RSS.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/272-sql-utf8-cache-incidence.md"
+        },
+        {
+          "id": "271",
+          "title": "Catch the writer before the port",
+          "date": "2026-08-14",
+          "status": "rejected",
+          "summary": "Moonshot: rejected. A worker-first C11-atomic mailbox proved that the main isolate can observe a completed scalar write before Dart delivers its canonical reply: a focused diagnostic caught 69.9% of eligible attempts. That mechanism did not produce value. Native-asset-aware AOT B-A-A-B measured the cheapest no-op write 84.1% and 62.7% slower, constraint errors 205.1% and 368.4% slower, and continuous write throughput 65.6% and 37.3% lower; point updates and inserts won in only one order. A 32 us tuning arm made every decision lane worse. The effective 16 ms heartbeat delivered 278/279 deadlines in A1 and 279/279 in A2, with maximum gaps of 33.609/25.729 ms; the originally emitted missed-frame field used the wrong effective period and is discarded. Tested correctness guards passed, but an earlier-batch/later-catch completion-order question remains open. Errors can never publish and therefore always burn the full poll, while current main already completes a no-op in 5.9-10.2 us. The lesson sharpens exp 184: a large residual percentage does not make active waiting cheaper than port delivery, and a catch rate is not an end-to-end value metric. Runtime reverted; exact prototype at archive/exp-271; reusable public-API writer/error/heartbeat harness retained.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/271-worker-completion-catch.md"
+        },
+        {
+          "id": "270",
+          "title": "Answer the repeated read from memory",
+          "date": "2026-08-12",
+          "status": "rejected",
+          "summary": "Moonshot: rejected, and the reason is not the one the numbers suggest. Exps 265 and 269 established that the isolate round trip is most of a hot point read and that running the query on the caller cannot be made safe; a cache hit runs no SQLite at all, so it collects the same headroom without the bounding problem exp 269 died on. It works: a hit costs 0.48 us against a 4.65 us dispatch, reproduced at -90.0%/-90.1% on a repeated point read, -92.1%/-91.9% at 21 columns, -90.2%/-89.6% across eight cycled parameter sets and -95.1%/-95.7% on a 20-row page, with peak RSS flat or lower. Every adversarial guard is neutral, and two of them wrote the design: describing a statement on first sight rather than second cost a reproduced +21% on a never-repeating SQL workload, and a table-to-queries invalidation index cost +16-19% on a read/write-alternating lane before per-table version stamps moved the cost off the writer entirely. What kills it is scope, not bookkeeping. resqlite's invalidation is built from its own preupdate hook, so it hears only writes made through the same `Database`; a probe that commits through a second connection to the same file gets the pre-write value back from `select()` while a fresh connection sees the new one. `stream()` has always had that boundary and documents it, `select()` has not, and the failure is silent. `PRAGMA data_version` would close it and was measured rather than assumed — 2 us p50 idle, 1 us p50 under a committing foreign writer, 10 us max — which makes a validated hit ~2 us against 4.65 us, about 2x instead of 10x, bought by putting a SQLite connection on the calling isolate, which is exp 269's rejected architecture. Incidence was measured too: 17.7% of Chat Sim's 9,006 reads would hit against 84.3% of Feed Paging's 140, a near-5x spread that makes the value workload-shaped rather than constant. The release suite cannot judge this at all — its read lanes repeat one statement with nothing writing, so `Select -> Maps` at 100 rows reads 0.040 -> 0.005 ms and that number is the benchmark measuring itself. Runtime reverted; the focused harness, the foreign-writer probe, the incidence probe and the `data_version` price are kept, and the successor named is the narrow one: serve `select()` from an active stream's own last result, where the caller has already accepted stream semantics.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/270-read-result-cache.md"
+        },
+        {
+          "id": "269",
+          "title": "Bound the read, don't predict it",
+          "date": "2026-08-11",
+          "status": "rejected",
+          "summary": "Moonshot: rejected after adversarial review. The prototype confirmed exp 265's latency mechanism: removing worker dispatch cut the final candidate's hot point-read lanes by 60-65%, pages by 24-38%, a contended point read by 89.5%, and eight concurrent point reads by 69.8%. Its safety premise was false, however. A query returning one INTEGER, `length(randomblob(?))`, spent 26-28 ms inside one SQLite function opcode while remaining below the row, payload, VM-step, and per-turn admission limits; the candidate blocked the calling isolate for the whole interval while current main let its 1 ms timer run. The same gap covers busy/VFS waits, callbacks, cold preparation, and native TEXT scanning. Audit also found unsafe blanket replay, a cross-database schema-cache collision, false zero-value kill switches, an assert-only transfer invariant, and an evictable abort latch. No runtime change is kept. The focused routing harness and receipts remain as mechanism evidence, and a new opaque-work probe is the early rejection gate for any successor. The transferable rule is sharper than exp 265's: SQLite progress counters can request cancellation between selected VM operations, but they are not wall-time preemption; a stopwatch checked before opaque synchronous work is admission, not a bound.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/269-enforced-inline-reads.md"
+        },
+        {
+          "id": "268",
+          "title": "Leave empty statement caches virtual",
+          "date": "2026-08-11",
+          "status": "accepted",
+          "summary": "Exp 267 raised the per-connection statement cache to 128 entries and measured +0.8-1.2 MB peak RSS, attributing it to the larger fixed entry arrays. The actual 2,136-byte entry makes one cache 273,408 bytes, and optimized arm64 code revealed the more immediate cause: although `resqlite_db` is allocated with `calloc`, `stmt_cache_init` zeroed the entire array again. The compiler removed the adjacent writer clear but retained one 273,408-byte `bzero` in the reader-open loop, so a normal four-reader open eagerly touched 1,093,632 bytes before any statement used a slot. Initializing only `count = 0` is safe because lookup and cleanup inspect only entries below count and every insertion fully zeroes its slot before publishing it. Across twelve alternating-order fresh-process passes, max RSS fell 589,824 bytes at two readers and 1,056,768 bytes at four; open-growth RSS fell 540,672 and 974,848 bytes, with the candidate lower in all 48 paired observations and reader-count scaling broadly consistent with the assembly prediction. Six alternating-order AOT wall passes improved native open by 2.4% at two readers and 2.7% at four, with no candidate-slower pass above 1.6%. Full-cache and eviction controls (`point1`, `rotate128`, `churn-unique`) stayed within 0.7% in aggregate, and 23 focused tests covering empty/first-slot use, 400-statement eviction, dependency reliability and native allocation faults passed. This recovers most of exp 267's memory price with one deleted clear and no new allocation, OOM or ownership path; exact-sized dependency metadata is now justified only by a representative populated-cache footprint, not empty-open RSS.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/268-stmt-cache-lazy-init.md"
+        },
+        {
+          "id": "267",
+          "title": "How many statements a connection can hold",
+          "date": "2026-08-10",
+          "status": "accepted",
+          "summary": "Three read-path caches are keyed by SQL text and capped at 32 entries — the C per-connection prepared-statement cache, the per-worker Dart `schemaCache`, and the pool's row-size memory — and none of the three numbers had ever been measured, because every benchmark in the repo uses under ten distinct SQL strings. Exp 071 and exp 073 each rejected a cache change on exactly those grounds and each closed by asking for a `64 rotating query shapes, cache at capacity` workload before any cache-sizing experiment; neither built it, and exps 207 and 248 went after the lookup path instead, so the cache's scan has been attacked twice and its size never once. Exp 266 made the gap load-bearing two days before this run: under round-robin a sequential loop over D distinct statements was partitioned across four connections, each seeing ~D/4, and sticky dispatch sends the whole cycle to one. Because these caches evict at the front and promote on hit — approximately LRU, the worst policy for a cyclic scan — the cap is a cliff and not a slope: at D <= 32 every read hits, and at D = 33 the entry each read needs is the one the previous miss evicted. Raising all three caps to 128 is a reproduced -55.5% / -55.1% / -53.3% at 40, 64 and 128 rotating statements (14.0 us per read to 6.1 us), flat across that range exactly as a cliff predicts, with every lane inside the old cap neutral in two independent order-flipped collections and peak RSS up 0.8-1.2 MB against a ~30 MB floor. The load-bearing lane is the adversarial one: `churn-unique`, which never repeats a statement so no cache of any size can help, measured a reproduced +42.1% on the first candidate and would have rejected the raise on its own. The cause was `stmt_cache_insert` compacting the array on every eviction — `(STMT_CACHE_MAX - 1) x ~1.6 KB`, so 50 KB per prepare at 32 entries and 203 KB at 128 — identified by arithmetic (39 MB/sample of extra traffic against a measured 1.53 ms) before a second measurement was taken. Reclaiming the LRU slot in place instead, which gives up no ordering the promote-by-swap had not already given up, took the same lane to a reproduced -11.9%, because the baseline was paying ~640 us of its 3688 us sample to shift 12.8 MB. Five tests push 400 distinct statements through every cache and check each statement's identity from its result (its row, its projection, its parameter arity), since a cache returning the wrong entry is silent rather than fatal; four of the five were verified to fail against a deliberately mismatched entry. The cliff moves rather than disappears, and what bounds the next raise is the fixed-size `read_tables[64]` / `dep_columns[64]` arrays that make an entry 1.6 KB when a typical statement reads one table.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/267-stmt-cache-capacity.md"
+        },
+        {
+          "id": "266",
+          "title": "Send the read back to the worker that ran the last one",
+          "date": "2026-08-09",
+          "status": "accepted",
+          "summary": "`ReaderPool._dispatch` advanced its scan cursor on every attempt, so back-to-back reads deliberately rotated across the whole pool even when it was idle. Reader workers are not interchangeable resources: each is an isolate with its own SQLite connection and page cache, its own entry in that connection's C statement cache, its own Dart schema cache and cell buffer, and its own OS thread. Round-robin therefore made all four workers independently pay for warm state the first one had already built — a fixed cost per (statement, worker) pair, invisible to every benchmark in the repo because they all execute one statement thousands of times, and very visible to an application that opens a screen, runs a query four or five times and moves on. Starting the scan at the slot that served the previous read instead of the next one is worth -32.2% on a statement's first four executions, -21.8% on its first eight and -13.2% on its first thirty-two, decaying to -1.6% by the eight-thousandth — the monotonic decay the experiment was gated on, and direct confirmation the mechanism is warm-up rather than anything per-read. A busy preferred slot still walks forward, so concurrency is untouched: four concurrent reads (+1.3%), eight against a four-worker pool (+0.2%) and a 60,000-slot result that ends its worker every sample (-0.4%) are all neutral and sign-flip between collections. Peak RSS falls where the win is (27.0 -> 26.0 MB, 29.5 -> 28.2 MB) because one worker now holds once what four held four times. `selectBytes` deliberately keeps the old rotation: exp 185's `JSON buffer reclaim` release guard rejected the first, fully-sticky version at 6.2 MB against a 512 KB budget, because exp 183's `json_buf` shrink is driven by a later small read arriving on the same connection, and stickiness never sends one to the three workers a large burst had grown. Three lines of dispatch change plus that opt-out, no public API change, three new dispatch tests. Twenty-four alternating-order lane-isolated AOT passes in two collections.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/266-sticky-reader-dispatch.md"
+        },
+        {
+          "id": "265",
+          "title": "Run a small read on the isolate that asked for it",
+          "date": "2026-08-08",
+          "status": "rejected",
+          "summary": "Moonshot, rejected — but it priced the number four earlier experiments argued against without measuring. Exps 258, 264 and 239 each closed a candidate against a `select() round-trip floor`; on the canonical 6-column point read that floor is 6.3 us of an 8.4 us read, so anything rejected as below it was compared against a denominator four times larger than the work it competed with. Measured by running the query on the calling isolate when the per-SQL row-count high-water mark exps 260/264 keep says it has never returned more than 64 rows: a reproduced -74.8% on that point read, -71.0% at 21 columns (flat in projection width, unlike exp 264, because what is removed is per-request), -35.7% on a 20-row page, and -94.9% for a point read issued while four 1,000-row reads hold the whole pool — admission cost, the half every prior transfer measurement in this direction held constant. The guard lane written to kill it inverted: eight concurrent point reads are 70% faster run serially inline than four-wide across the pool, because parallelism cannot recover a per-request overhead larger than the request. Rejected anyway, and for a reason none of the numbers show. Every kill condition tested whether the row-count hint was *wrong*, which is the one failure mode the abort-and-fall-back row cap already handles; none tested whether row count is the right thing to predict from. It is not, along three independent axes: one row can be a 5 MB image (`SELECT * FROM photos WHERE id = ?` keeps a permanent high-water mark of 1, and with no hop to serialise for, exp 236's blob wrap is suppressed, so it copies unchecked onto the calling isolate); `count(*)` and unindexed `ORDER BY ... LIMIT` return few rows after unbounded work that precedes the first row; and an inline read returns a `List` rather than a `Future`, so N of them drain in microtasks as one uninterruptible block instead of N interleavable slices. All nine lanes were small integers and short TEXT on a hot cache, so none could see any of it — a guard set derived from the lanes you already have tests the hypothesis you already believe. The transferable rule: a safety property must be enforced, not predicted. The row cap survives because it aborts mid-decode and is correct whether or not the hint was right; a successor needs byte and VM-step caps beside it — both available from SQLite mid-flight — plus an answer to microtask coalescing that neither provides. Harness kept as the routing gate with its three missing lanes named; prototype at `archive/exp-265`.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/265-inline-main-isolate-select.md"
+        },
+        {
+          "id": "264",
+          "title": "Size the initial result buffer from the SQL's high-water row count",
+          "date": "2026-08-06",
+          "status": "accepted",
+          "summary": "`decodeQuery` allocated room for 256 rows on every read regardless of what the statement returns, so a one-row point read allocated and zero-filled `colCount * 256` slots to keep `colCount`. Exp 067 rejected shrinking the constant in 2026, but it shrank it unconditionally and read a true per-slot fact (a large null-filled list is cheaper *per slot*) as evidence the constant was well-tuned; exp 260 has since supplied the per-SQL row-size memory that makes the shrink conditional. Sizing the initial allocation from the largest row count a SQL has ever returned, clamped so it can only shrink below the existing default, is a reproduced 13.5% on the canonical 6-column point read and 27.1% on a 21-column one — the win scales with projection width, as the mechanism predicts. Every lane whose result outgrows the initial buffer is neutral by construction. Two guard lanes wrote the rule: `undershoot-mid` measured +40% in all four order-flipped passes against a sliding window of two, because the two executions before a large one are both small, which is what forced the statistic to be a high-water mark; the one-time cost of a statement's first jump from small to large is +1.6%. Two follow-on findings from the same run: exp 264's own change to `ReaderPool._record` lets point reads evict exp 260's growth hint from the pool's 32-entry memory, costing a measured +40-46% on a 5,000-row read once more than 32 distinct statements are in play — fixed here by preferring an eviction victim that has never returned a large result (LRU promotion was tried first and measured no improvement; the problem is capacity, not order). The first measurement pass ran on a host at 0.0% CPU idle with under 500 MB free disk and was re-run once it freed up; the narrow point read moved from -7.4% to -13.5% and the wide one held at -27.1%, with controls tightening to +/-1.7%. The re-measurement also confirms the eviction fix is inert on the hot path and returns the thrash lane to parity with pre-264.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/264-initial-alloc-size-memory.md"
+        },
+        {
+          "id": "263",
+          "title": "The 60x memory ratio was mostly floor",
+          "date": "2026-08-05",
+          "status": "accepted",
+          "summary": "Exp 261 recorded a ~60x ratio between a 10k-row `select()`'s peak RSS (~95 MB) and its payload (~1.5 MB) as claim 261.4, `never decomposed`, with `List<Map<String, Object?>>` overhead named as a partial cause. Decomposed here by holding seeding constant at 20,000 rows and varying only the timed statement's LIMIT, so the slope is the per-row marginal and the intercept is everything that does not scale. The measurement configuration was itself the first finding: exp 261's 5 warmup + 21 timed reads accumulate up to 26 results of retained garbage because RSS never falls, reporting 99 MB where one read held live reports 36.1 MB. On the single-result measurement `select()` costs 396 B/row, but that raw marginal must not be divided by the payload: a one-column and a six-column read of the same table make the same btree leaves resident, so the 1-column `id` lane's 140 B/row is a per-row storage-side cost independent of how the result is represented. Differencing isolates the Dart side at 256 B/row for the five non-key columns against 134.9 B of their cell content — a 1.9x representation overhead — and against a first-principles accounting of what those columns must occupy (four OneByteStrings at a 24 B header plus rounded data ~240 B, one boxed double 16 B, five values-list slots 40 B, so ~296 B) the measurement comes in BELOW it. The Row facade contributes nothing to a retained result: the iterator creates those objects transiently and only the ResultSet is held. The floor is where the 60x lived: 14.0 MB is the bare Dart AOT process, 20.5 MB after resqlite opens and spawns its pool, 32.8 MB after seeding, and 36.1 MB with a live 10k-row result — so the result is the smallest term and the ratio divided a ~90%-fixed peak by the payload. Premise refuted; claim 261.4 closed. Two secondary findings: `selectBytes` costs MORE memory per row than `select` (676 vs 396 B/row) because JSON re-encodes every column name per row and quotes every value — it avoids Dart objects, not bytes, so it is the wrong tool for reducing memory as opposed to allocation churn; and the sacrifice path shows up as sub-linearity (396 B/row over 1k-10k vs 337 over 1k-20k) because results above sacrificeSlotThreshold end the worker and return its heap, so any memory comparison spanning that threshold measures transport as much as representation. If footprint is ever a target the numbers say it is the isolate pool, not the row shape — but exp 105 already made pool size throughput-critical, so that is a trade rather than a free win.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/263-select-memory-decomposition.md"
+        },
+        {
+          "id": "262",
+          "title": "Persist the release suite per scenario, and let memory fail a run",
+          "date": "2026-08-05",
+          "status": "accepted",
+          "summary": "Two halves of one problem: a crash still destroyed the run, and a memory regression could not stop anything. #282 made the suite persist after each completed *repeat*, but the sqlite_async peer segfault it was written against fires at the Memory scenario — the fifteenth of sixteen, inside repeat 1 — so no repeat ever completed and nothing was ever written. Exps 260 and 261 each ran fourteen scenarios successfully and produced no artifact at all, which is the concrete reason the trend charts are sparse. `_runSuiteOnce` now reports after every scenario and the runner persists on each callback; `repeatCount` counts only repeats that finished, and the artifact gains `scenariosCompleted`/`scenarioTotal`/`partial` so a partial run self-excludes from trends the same way `gitDirty` and `--repeat=1` already do. Verified by SIGKILL during scenario 10 of 16: nine scenarios and 153 metrics survive where previously nothing did, with `repeatCount: 0` and `partial: true`. The rewrite also fixed live drift between the progress labels (`[1/15]`..`[14/15]` then `[15/16]`) by making `scenarioTotal()` the single source for both. Second half: `compareMemory` returns a `MemoryComparison` carrying wins/regressions/neutral and the regressed benchmark names alongside the table that has always rendered them, the runner prints a banner naming each, and `--fail-on-memory-regression` exits non-zero — closing the `per-benchmark RSS acceptance criteria` candidate open since 2026-05-02, where the criteria existed but the acceptance did not. Opt-in by design: a local run reports without failing, CI is where a gate belongs. Neither a missing `## Memory` section nor a missing baseline can fail a run, because a gate that fires on absent data gets disabled. Does not fix the peer crash itself, which also leaks its temp databases (~1.2 GB accumulated on the dev machine from two days of crashed runs) because the segfault skips the `finally` that removes them.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/262-release-scenario-persistence.md"
+        },
+        {
+          "id": "261",
+          "title": "A memory guard for focused experiments, and four months of trend",
+          "date": "2026-08-04",
+          "status": "accepted",
+          "summary": "Focused AOT A/B harnesses decide experiments now (251, 254, 258, 259, 260) and measured wall time only, so a candidate could halve latency and double memory unnoticed. `benchmark/shared/memory_probe.dart` closes that in the mode those harnesses must run in — chosen by elimination, since an AOT binary has no VM service (`Service.getInfo()` returns null, `--enable-vm-service` is rejected) and running under JIT to get one would change what exp 193 requires be measured under AOT. The load-bearing finding is which reading to gate on: on a lane crossing `sacrificeSlotThreshold`, sampled `currentRss` peak said +75% and `maxRss` said -1.7% about the same change. `maxRss` is the true high-water; a `currentRss` curve is a retention signal, and retention moves when reader isolates are sacrificed and hand pages back. Gate on `maxRss`, one process per lane. Validated: five runs per arm spread <=0.6 MB, inert control lanes identical across arms, and `--no-memory` moves wall time 1.3-2.4% (inside the floor). First use answers exp 260's unmeasured claim 260.4: peak RSS *falls* on every lane (-2.1% / -11.5% / -28.0%), refuting its arithmetic prediction that peak capacity could rise 22-25%. A sweep of eight checkpoints from v0.3.0 (which resolves, builds and runs the current harness unmodified) shows peak read-path memory FLAT within ~1 MB for three months across ~40 merged experiments including the whole transfer-shape arc, while wall time fell 25-40% — so no regression exists to fix, and the only movement is exps 259 and 260, both downward. Three findings for future runners: the guard is a tripwire for a doubling, not an instrument for 5% drift; seeding dominates the gated number (mixed6-10k sits at 89.5 MB before the measured reads, which add ~18 MB); and `select()` peaks at 95 MB reading a table holding ~1.5 MB, a ~60x ratio never decomposed.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/261-focused-memory-guard.md"
+        },
+        {
+          "id": "260",
+          "title": "Size the result buffer from what the SQL returned last time",
+          "date": "2026-08-04",
+          "status": "accepted",
+          "summary": "`decodeQuery` starts every result at 256 rows' worth of `List<Object?>` slots and doubles when it overflows. Growing that list copies every live element with a store barrier into a freshly faulted array, so a 200k-slot result copies ~322k slots through ~5 MB of immediate garbage on its way up. A standalone AOT reproduction of the decode loop puts the doubling at 2318 us against 865 us pre-sized, with the loads, switch and stores together under 500 us — so buffer growth, not cell decoding, is most of what exp 251 measured as `Dart result construction` (2524 us of 5124 us worker wall on the same shape). `ReaderPool` now remembers each SQL's result size on the main isolate and stamps it onto the request; the worker consults it only when the buffer overflows, so a result that fits inside the initial allocation runs byte-identical code. Two design points carry it: the memory cannot live in the worker, because a result over `sacrificeSlotThreshold` ends the isolate that produced it and a worker-local hint dies exactly when it was worth having (that first version won 30-35% on mid-sized reads and ~1% on the largest); and the hint sizes growth rather than the initial allocation, because an early version that sized the allocation made a `LIMIT ?` statement alternating 8000/50 rows 2.8x slower on its small leg. Focused AOT A/B, two order-flipped passes, `ab_drift_check` REPRODUCED on every primary: 10k x 20 INTEGER -25.1% / -24.8%, 5k x 4 INTEGER -32.2% / -33.7%, and the repo's canonical 6-column product row x 10k -33.6% / -32.3% (3.5 ms -> 2.3 ms). Both controls return fewer rows than the initial buffer holds, so the changed path is unreachable and they move opposite signs inside the 3% floor; both mispredict guards are neutral by construction. Memory was not measured; arithmetic on the allocation path says total bytes allocated fall 14-61% everywhere (the intermediate arrays stop existing) but peak capacity is not a guaranteed improvement — 23.7% smaller on all three primary lanes, yet 22-25% larger for a result that lands just under a doubling boundary, as `mixed6-1k` does. This closes exp 059 as wrongly rejected rather than re-tested: its rejection reason was the April release suite's noise floor, its mechanism claim that `list growth is already cheap` is false, and it sized the initial allocation — carrying exp 067's small-query regression inside the same change.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/260-result-list-presize.md"
+        },
+        {
+          "id": "259",
+          "title": "Native TEXT ASCII classification for the row decoder",
+          "date": "2026-08-03",
+          "status": "accepted",
+          "summary": "`decodeQuery` cannot build a Dart `String` from a TEXT cell until it knows whether the payload is pure ASCII (`String.fromCharCodes` widen) or not (`utf8.decode`), and it was answering that itself: a second `ExternalTypedData` word view plus a bounds-checked scan per cell, degrading to a byte-by-byte loop for anything under 16 bytes — which is most database text. `resqlite_step_row` already holds the pointer and length one frame earlier, where the same question is a branch-free SWAR pass over bytes still in cache. Moved it there: `text_is_ascii` reports `RESQLITE_TEXT_ASCII` (type code 6, the first value SQLite's 1-5 leaves free) and the decoder's TEXT arm splits into a widen path and a straight-to-`utf8.decode` path with no scan of its own. The stream hash is untouched — `resqlite_step_row_hash` folds the local `SQLITE_TEXT` before the switch, so the canonical digest still matches `resqlite_query_hash` (the exp 228 invariant). Focused AOT A/B, two order-flipped passes, `ab_drift_check` REPRODUCED on every primary lane: 10k x 8 short ASCII TEXT -12.3% / -10.4%, 40 B -14.3% / -10.7%, 2k x 4 400 B -22.2% / -19.4%, and the repo's canonical 6-column mixed product row (`id` INTEGER + 4 TEXT + REAL, taken verbatim from `benchmark/shared/seeder.dart`) -24.4% / -19.2%. The two neutral lanes carry the verdict: the INTEGER-only control runs byte-identical code in both arms and moves +0.2% / -2.9% (opposite signs, inside the 3% floor), ruling out the exp 254 per-worktree binary offset; and the CJK guard is -2.4% / -1.7%, confirming that scanning a non-ASCII value to the end in C costs less than the partial Dart scan it replaced. A `resqlite_test_text_is_ascii` differential test plus an every-offset multibyte `select()` round trip gate the classification, since a wrong answer is silent mojibake rather than a crash.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/259-native-ascii-text-flag.md"
+        },
+        {
+          "id": "258",
+          "title": "Columnar typed-array result store",
+          "date": "2026-07-29",
+          "status": "rejected",
+          "summary": "Moonshot: challenged the assumption that the `select()` backing store must be a boxed row-major `List<Object?>`. A focused AOT A/B (`columnar_result_transfer.dart`, two order-flipped passes) gave the first real measurement of the per-column typed-array mechanism exp 055 only estimated and exp 081 tested only as a row-major binary slab. Columnar builds 60-90% faster worker-side (no double-boxing) and its transfer is 73-91% cheaper — but the large results where transfer wins most already zero-copy via the `Isolate.exit` sacrifice path (>32768 slots), and the sub-threshold `SendPort` lanes save only tens of microseconds, below the round-trip floor. `REAL` consume is neutral; memory is a wash-to-regression (Smi ints live inline, so `Int64List` costs more). The one real primary-metric signal was a ~2x main-isolate integer-consume speedup from `Int64List` locality. Rejected the whole-store rewrite; recorded a scoped narrow-columnar-integer-consume candidate. Harness + receipt kept; no lib/native change.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/258-columnar-result-store.md"
+        },
+        {
+          "id": "257",
+          "title": "Native independent-autocommit envelope",
+          "date": "2026-07-29",
+          "status": "rejected",
+          "summary": "Moonshot: A private native loop tried to execute homogeneous coalesced writes in one FFI call while preserving every member as an independent autocommit. The public insert gate improved 17.7% in one process order but only 3.6% in reverse, below the predeclared 10% bar, while the integer-only no-op diagnostic regressed 17.7% / 13.9%. Whole-group parameter/result materialization outweighed the removed call boundaries without removing N SQLite commits. Safety review also found reset-time commit-error, dirty-union timing, packed-BLOB memory, and binding-lifetime hazards. Runtime reverted; exact prototype and harness at archive/exp-257.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/257-native-autocommit-envelope.md"
+        },
+        {
+          "id": "256",
+          "title": "Stale-then-correct vs suppress-stale initial stream emission",
+          "date": "2026-07-28",
+          "status": "accepted",
+          "summary": "Exp 255 guaranteed a stream always emits; this settles WHICH rows the first emission carries when a write raced the initial query. Lane A emits the known-superseded initial rows immediately and corrects via the catch-up re-query; lane B suppresses that emission, poisons the comparison baseline so the re-query is guaranteed to emit, and lets the corrected result be the stream's first. A's advantage — a faster first emission — is measured against the wrong clock: what a subscriber cares about is time-to-CORRECT-value, and the catch-up re-query runs in both lanes. Measured across race windows widened by seed size: B costs **~1.4 ms at 20k rows and ~0.4 ms at 60k** on time-to-correct (8.1 -> 9.5 and 18.5 -> 18.9 p50) and removes the stale frame **entirely** (1.00 -> 0.00 per raced stream at every size); A renders exactly one wrong frame on every raced stream, the list-jump artifact a reactive stream exists to prevent. The no-race control is identical in both lanes (13.3 ms, 2 emissions), confirming the change is scoped to the raced path. **Accepted: ship B.** It is not a return to the exp 255 bug — that was suppression WITHOUT poisoning, which let the initial emission and its replacement cancel each other; the sentinel baseline guarantees an emission and `_requery` propagates errors, so a stream always resolves to a value or an error. Would revisit only for a skeleton-UI workload that prefers stale rows to nothing, which is an opt-in public-API question rather than a default.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/256-stale-initial-emission-tradeoff.md"
+        },
+        {
+          "id": "255",
+          "title": "Stream could emit nothing when a write raced its initial query",
+          "date": "2026-07-28",
+          "status": "accepted",
+          "summary": "`db.stream()` promises to emit current results immediately, then re-emit on change. It could do neither: a stream whose initial query was still in flight when a write landed went **permanently silent**, never emitting even its first value. `StreamEngine._createStream` stored the initial result's hash as the comparison baseline and then, if the entry had been dirtied mid-flight, discarded those rows unemitted in favour of a catch-up re-query — but that re-query's `selectIfChanged` compared against the baseline taken from the very rows it replaced, found them identical, and returned 'unchanged, nothing to emit'. Initial emission suppressed as stale; replacement suppressed as unchanged; stream silent forever. The race window is the initial query's duration, so it is trivial on small tables and reliable on large ones — and opening a stream then immediately writing (seeding a list on first paint) is ordinary usage. Fix: always emit the initial result (a valid observation, and the documented contract), then re-query if dirtied; `selectIfChanged` still suppresses the follow-up when nothing changed, so no duplicate. This had been surfacing for a long time as an intermittent `write_coalescing_test` failure dismissed as a flake — at ~1-in-3 on a loaded machine — helped along by that test's own comment asserting the shape 'can't flake under load'. New regression test (40k seeded rows so the write reliably races the query) fails 0/5 without the fix and passes 6/6 with it; the old test goes 3/6 -> 8/8; 140 tests pass across the stream, write-coalescing, trigger-cascade, database and transaction suites.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/255-stream-initial-emission-race.md"
+        },
+        {
+          "id": "254",
+          "title": "TEXT decode via sqlite3_value_blob (skip NUL-termination copy)",
+          "date": "2026-07-28",
+          "status": "rejected",
+          "summary": "Tested reading reader TEXT cells with `sqlite3_value_blob` instead of `sqlite3_value_text` across all four decode/JSON/stream-hash sites (`write_json_to_buf`, `resqlite_step_row`, `resqlite_step_row_hash`, `resqlite_query_hash`). `value_text` forces `sqlite3VdbeMemNulTerminate` to append a `\\0` that none of these consumers read — they all take an explicit byte length (the exp 191 invariant) — so it looked like a per-cell malloc+copy avoidable via `value_blob`, which returns identical UTF-8 bytes on resqlite's always-UTF-8 connections. A single-binary A/B toggle (needed after a two-worktree comparison showed a ~-4.8% per-worktree offset on the byte-identical integer control) measured 6 order-flipped passes: on the clean `selectBytes` path the ~200 B long-TEXT lane moved -0.6% and short-TEXT +2.4% against a +1.2% integer control, and pushing text to 2 KB (~30 MB copied/query) still moved both paths only ~-0.7% — inside the noise band, no length scaling. `sqlite3VdbeMemGrow` reuses each result `Mem`'s `zMalloc` across the row scan, so `value_text`'s cost is an amortized memcpy below the harness floor, not a per-cell allocation. Rejected (byte-identical, zero-risk, unmeasurable); runtime reverted, focused harness kept. Reopen only if a workload prevents `Mem` buffer reuse or the per-row step/decode floor drops ~10x.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/254-text-value-blob-decode.md"
+        },
+        {
+          "id": "253",
+          "title": "Reject identity-conditioned MultiExecute BLOB routing",
+          "date": "2026-07-28",
+          "status": "rejected",
+          "summary": "A one-message topology was not enough to justify leaving unique large BLOBs on Dart's graph-copy path. An identity census kept repeated buffers on exp 243's shared TransferableTypedData wrapper but sent unique MultiExecute buffers direct. Rejected because that combined policy produced a classifier-reproduced 10.2% / 7.2% regression for distinct 256 KiB writes at the first production-admitted size; 512 KiB was candidate-faster but drift-suspected and cannot move the threshold post hoc. Shared/mixed/control guards also lacked stable signal. Runtime reverted; exact prototype at archive/exp-253. The result qualifies exp 237: its all-aliased fixture paid 30 pre-table wrappers, so its measured rejection stands but does not generalize to distinct identities or every one-envelope execution topology.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/253-multiexecute-blob-routing.md"
+        },
+        {
+          "id": "252",
+          "title": "Reject per-batch dirty-column dependency merge",
+          "date": "2026-07-27",
+          "status": "rejected",
+          "summary": "Fresh Dune evidence made repeated writer dependency merging a plausible exploit: identity sync runs every 2-5 seconds and executeBatch-updates three device columns plus two peer columns. A 64-bit pending-dependency mask safely merged each cached column only on the first actual table callback, preserving conditional triggers, FK cascades, no-row exits, and rollback/error cleanup. The mechanism is real at an extreme ceiling: 10,000 rows x 20 SET columns improves 64.5% / 60.9% across order-flipped worktrees. Rejected because the full-footprint 100-device + 100-peer product gate regresses 49.1% / 15.4% at p50 instead of improving at least 3%, and 1000+1000 is mixed at +9.1% / -2.0%. Runtime reverted; exact prototype at archive/exp-252. Reopen only for representative repeated UPDATE batches in the thousands of rows with materially wider SET lists, or a native profile proving this loop is material on a public product shape.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/252-dirty-column-batch-merge.md"
+        },
+        {
+          "id": "251",
+          "title": "SQLite step vs Dart decode (measurement)",
+          "date": "2026-08-01",
+          "status": "accepted",
+          "summary": "Accepted measurement; motivating premise refuted. A native-asset-aware AOT harness directly decomposed the production worker query/decode code path across five fresh processes and four representative shapes. The direct worker-path full proxy is typically 84-94% of separately measured main-observed select() latency, but the split changes by shape: the mixed row is result-construction-heavy (63%), the small integer row is step-heavy (60%), and the other two are roughly even. Estimated result construction is 34-58% of observed latency, so neither phase generally dominates and a broad row-storage/decode rewrite has no universal target. This bounds exp 258's synthetic no-boxing build win inside the real path; its narrow Int64List main-consumer candidate remains workload-gated. Ships the focused harness and evidence only; no runtime or public API change.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/251-step-vs-decode.md"
+        },
+        {
+          "id": "250",
+          "title": "Reject reset-aware high-water checkpoint worker",
+          "date": "2026-07-26",
+          "status": "rejected",
+          "summary": "Moonshot follow-up to exp 233: observed-reset/high-water re-arming removes the asynchronous worker's level-trigger storm and preserves the off-writer first-crossing win, improving threshold-crossing p50 by 53.0% / 63.9% across the order flip while foreground reads also improve. The load-bearing sustained lane still rejects the runtime: awaited 8 KiB write p50 regresses +152.5% / +138.1%, p95 +148.8% / +163.0%, and p99 +203.9% / +161.7%. PASSIVE checkpoints can return successfully with partial progress, and two candidate repeats strand 9,165 / 10,316 pending WAL frames; with no bounded retry, a burst ending after that partial attempt leaves the backlog in place. A below-threshold control keeps p50 neutral, locating the damage in concurrent checkpoint/WAL dynamics rather than the worker's fixed lifecycle overhead. Independent review also found that page-count drops cannot identify an equal/larger first commit in a new WAL generation, and the isolate has no failure channel, so startup/runtime death can hang open or close. The design still requires a second keyed writable connection, isolate, FFI and mutex state, generation/error/partial-progress policy, and coalesced close draining, with no representative incidence evidence that synchronous checkpoint wall is materially user-visible. Runtime reverted; prototype preserved at `archive/exp-250`. Reopen only with a real generation signal, worker-failure propagation, bounded backoff/retry for partial PASSIVE progress, and a representative trace, or with a materially simpler SQLite-native approach.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/250-async-checkpoint-high-water.md"
+        },
+        {
+          "id": "249",
+          "title": "Invalidation-batched stream rerun dispatch (moonshot, rejected)",
+          "date": "2026-07-26",
+          "status": "rejected",
+          "summary": "Moonshot: reactive fan-out re-queries every stream on any write to a projected column (table/column-level invalidation), so one write dirties all M streams and dispatches M reader round-trips — of which the vast majority re-hash unchanged and suppress their emission. This challenged the assumption that each dirtied stream must re-query via its own isolate message: a single write's dirtied set is a natural batch, and since each reader worker owns one serial SQLite connection, packing the reruns into one message per worker should cut message count 25:1 for free. Added an internal `SelectIfChangedBatchRequest` + worker loop, `ReaderPool.selectBatchIfChanged`, a batched `StreamEngine._flushQueue`/`_requeryBatch` (per-entry below pool size so the common case is byte-identical), and a `lastRowCount` cost-gate (batch cheap streams, dispatch large ones individually) — the private cost signal exp 239 named as its reopen condition. **Rejected.** Two measurement methods disagreed and the clean one won: an in-process A/B toggle reported homogeneous emit latency −25.8% / −27.9% (`ab_drift_check` REPRODUCED across an order flip), but a cross-worktree comparison (two separate binaries, 3 alternated rounds, warm regime) reversed the sign — the batched path is +22% p50 / +59% p95 on homogeneous fan-out and +66% p50 / +52% p95 on heterogeneous. A batched reply is indivisible, so the one changed stream's result waits behind its ~24 cheap unchanged batch-mates' re-hashes; message-count amortization is the wrong lever for a latency-bound workload (same trade rejected by exp 148 and exp 239). The in-process toggle manufactured a false win by sharing warm JIT/isolate/pool state across both arms — the durable lesson is to A/B dispatch/scheduling changes across worktrees, never a single-process toggle. Runtime reverted; prototype at `archive/exp-249`; `stream_rerun_latency.dart` kept as the single-write fan-out emission-latency gate. Reopen only for a throughput-bound stream workload where total drain dominates and per-emission latency is provably not the binding constraint.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/249-invalidation-batched-rerun.md"
+        },
+        {
+          "id": "248",
+          "title": "Stable stmt-cache slots — removing the move-to-back struct swap (rejected)",
+          "date": "2026-07-25",
+          "status": "rejected",
+          "summary": "The per-connection C statement cache keeps its MRU entry at `entries[count - 1]` and promotes a matched entry by swapping whole structs. `resqlite_cached_stmt` embeds exp 106's `read_tables[64]` (512 B) and `dep_columns[64]` (1 KB) arrays, so one entry is **1,632 bytes** and each promotion moves **4,896 bytes** through three full-struct copies; eviction `memmove`s ~50 KB. Exp 071 and exp 207 both examined this function but measured only the *scan*, on a single repeated SQL — a shape that structurally never pays the swap (the hot entry already sits at the tail, so the promotion branch is skipped). This tested the untouched half: carry LRU ordering in a per-entry recency stamp so slots never move, with in-place min-stamp eviction (identical policy). An isolated C measurement over the real struct layout confirms the mechanism — when the swap fires it costs **~60-65 ns/lookup** (85 vs 21 ns at cache=8, 144 vs 89 at cache=32), and single-SQL controls are flat, proving the branch is inert there. But end-to-end it is invisible: across two order-flipped passes of `stmt_cache_interleaved.dart` no lane reproduces a same-sign win, and the *control* lanes — where both sides run identical code because no swap is reachable — swing +24% / +27% / +103% / +42%. ~65 ns against a ~7-10 us `selectBytes()` round trip is **~0.7% of per-call wall**, an order of magnitude below the harness floor. **Rejected** on exp 071's own methodology (sound, zero-risk, unmeasurable); runtime reverted, prototype at `archive/exp-248`. With scan order (071), scan short-circuit (207), and now promotion cost (248) all measured and immaterial, `stmt_cache_lookup_entry` is closed. Reopen only if the round-trip floor drops ~10x, or a workload appears doing many cache lookups without a round trip per lookup.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/248-stmt-cache-stable-slots.md"
+        },
+        {
+          "id": "246",
+          "title": "Slot-count sacrifice trigger — fix the string misroute",
+          "date": "2026-07-23",
+          "status": "accepted",
+          "summary": "The reader sacrifices a row result (Isolate.exit zero-copy, at the cost of a reader respawn) when its estimated BYTES exceed 256 KB. Exp 245 measured that this asks the wrong question: `SendPort.send`'s cost tracks the MUTABLE flat-list SLOT COUNT (rows x cols), not payload bytes — strings/immutable leaves are shared on send for free. So a result large in bytes but small in slots (a few rows with a big TEXT/BLOB column — base64 blobs, large JSON/text docs) is cheap to send yet gets SACRIFICED, paying a reader respawn for a copy that never happens. Exp 246 routes the decision on slot count (`raw.values.length`) instead: `_shouldSacrifice` = `values.length > sacrificeSlotThreshold` (default 32*1024 = the exact all-integer equivalent of the 256 KB byte threshold at 8 bytes/cell). End-to-end A/B: the misroute shape (4 rows x 100 KB string) stops sacrificing (1.00 -> 0.00 sacrifices/select) and runs **31% faster** (131 -> 91 us) — every such read previously killed+respawned a reader for nothing; every numeric/structural shape (band 40k, large 200k, medium 20k, small) is byte-for-byte the same routing at parity latency. Threshold is measured, not guessed: the ~48k INTRINSIC crossover (exp 245) regressed the 40k-slot band (+12%, sent something that should sacrifice) because end-to-end the send copy is on the worker's critical path (exp 244), so the crossover arrives earlier; 32k = the byte trigger's all-int equivalent restores band parity while keeping the string fix. Slot count is also free (the flat list's length, no per-cell accounting), so the change is a net **simplification**: the byte machinery it replaced — the byte threshold, `RawQueryResult.estimatedBytes`, and the decoder's per-cell `byteEstimate` — was deleted in the same change, having no readers left once routing moved to slot count. That includes exp 236's `transferableBytes` subtraction, since blob size can no longer influence the decision (exp 236's blob-cell TransferableTypedData wrapping itself is unaffected and still ships). The shippable payoff of the send-vs-sacrifice arc (exp 241 confound -> 244 pool -> 245 intrinsic -> 246 fix).",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/246-slot-sacrifice-guard.md"
+        },
+        {
+          "id": "245",
+          "title": "Prepared-result handoff — intrinsic send vs Isolate.exit (measurement)",
+          "date": "2026-07-23",
+          "status": "accepted",
+          "summary": "Experiment A of the peer's estimand split (exp 241 confound, exp 244 = the pool-capacity half): measures the INTRINSIC transfer estimand — `SendPort.send` vs `Isolate.exit` for a given result graph, with spawn/SQLite/decode/construction all outside the timed interval. Prepared-result barrier protocol: a worker builds the real production ResultSet (flat values list + RowSchema + wrapper) and holds it; main records t0 (Go sent) and t1 (received, first op in handler); handoffWall = t1-t0, both on main (one clock). ONE fresh PROCESS per observation (no heap accumulation / mode carryover — the exact confounds exp 241 suffered), ABBA blocks, empty-envelope control isolating fixed overhead. Three mechanistic facts, each isolated: (1) **Isolate.exit has a ~47 us fixed-overhead premium** over send (empty envelope 147 vs 100 us) — its sendability walk + teardown; (2) **strings/immutable leaves are SHARED on send, not copied** — a 400 KB string adds ~0 us (payload -4), a 1 MB string +18 us; send's copy cost tracks the MUTABLE flat-list SLOT COUNT (27 -> 163 -> 636 us at 20k -> 48k -> 200k slots), not payload bytes; (3) **exit is zero-copy**, so it wins once the structural copy exceeds its 47 us premium — **crossover ~48k slots** (num48k exit -22 us; num10kx20 -345 us). Resolution (with exp 244): small-to-moderate (<~48k slots) and ALL string-heavy results are send ≈ exit within the pre-registered equivalence margin (39-71 us diffs) — the middle is a declared wash, slight lean to send; large structural (>~48k slots) materially favors exit; the current sacrifice policy's intent is validated. The one real defect is the TRIGGER: sacrifice fires on BYTES, but the cost driver is mutable slot count, so a large STRING (400 KB, 1 slot, shared free) is send-favored (96 vs 167 us) yet wrongly sacrificed at 256 KB bytes — the text/shared-leaf misroute, now confirmed intrinsically. Ships no runtime change; actionable follow-up is a slot-count/shared-leaf sacrifice guard.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/245-prepared-result-handoff.md"
+        },
+        {
+          "id": "244",
+          "title": "Pool-burst measurement of sacrifice replacement capacity, and eager respawn (rejected)",
+          "date": "2026-07-22",
+          "status": "rejected",
+          "summary": "Experiment B of the peer-recommended estimand split after exp 241's confounded send-vs-sacrifice A/B: measure the **pool-replacement-capacity** question cleanly. Uses the pool's decode-free observable — dispatch queue-wait (`workerAssignedAt - requestEnqueuedAt`), via a benchmark-only `ReaderPool.debugDispatchTimings` collector (null in production). Decisive test: a production **4-worker** pool, **8** identical large (sacrificing) selects behind a barrier (1-4 grab workers, 5-8 park), measure the parked four's queue-wait, reset the pool between bursts (fresh-lifecycle treatment unit, unlike exp 241's mutating pool). 40 bursts x 3 reps. A CONFIRMED code asymmetry motivated an **eager-respawn** candidate: the sacrifice reply handler completes the caller (a `Completer.sync()` running the whole dispatch/emit/flush chain) BEFORE initiating the replacement spawn, opposite of the sibling non-sacrifice branch. **Two reproducible findings, both counter to hypothesis:** (1) the **send** (no-sacrifice) lane has the HIGHEST parked queue-wait — highest in all 3 reps, ~+500 us / +19% over the sacrifice lanes — because a large result's SendPort graph copy blocks the worker longer than Isolate.exit + an overlapped respawn; so at pool-4 sacrifice is neutral-to-FAVORABLE, not a capacity drain. (2) sacrifice-eager (2684 us) equals sacrifice-current (2652 us) within ~1% (< any margin) on queue-wait and makespan — eager respawn buys nothing, because at pool-4 the respawn overlaps other workers' in-flight queries and is off the parked request's critical path. **Rejected: eager respawn.** Falsifies the suspected pool-capacity penalty at the production pool size and turns exp 241's hand-wavy 'keep sacrifice' into a measured result for the pool regime. Caveat: pool-4 overlap dilutes the raw per-sacrifice respawn gap and `Database.open` clamps readerCount>=2, so the pool-1 diagnostic ceiling isn't reachable via the public API. Kept the reusable queue-wait instrument + `RESQLITE_SACRIFICE_THRESHOLD` knob; the eager prototype is reverted. Still open from the split: Experiment A (intrinsic prepared-result handoff) and the text/shared-leaf misroute guard.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/244-pool-burst-eager-respawn.md"
+        },
+        {
+          "id": "243",
+          "title": "Shared-wrapper (table protocol) for aliased blob write params",
+          "date": "2026-07-22",
+          "status": "accepted",
+          "summary": "[Exp 234](234-blob-param-transfer.md) wraps each large blob write param in its own `TransferableTypedData`, but walked param positions independently — a caller handing the **same** `Uint8List` object to N positions (or reusing one buffer across a coalesced `MultiExecuteRequest` burst) got N separate `fromList` copies of one buffer, a latent regression that is strictly worse than the graph copy exp 234 replaced. Exp 243 wraps by **identity**: an identity-keyed cache shares **one** wrapper per unique backing buffer (`cache[value] ??= fromList([value])`), referenced at every occurrence; the graph copier sends it once (identity preserved), and `unwrapBlobParams` materializes each wrapper exactly once (a shared unwrap cache spans the coalesced envelope's writes, since a second `materialize()` throws). Isolated transport of one 300 KB buffer referenced N times shows the table protocol **flat and fastest at every N** (32.9/27.0/28.2/33.8/56.5 µs at N=1/2/4/8/32) where the two alternatives each fail differently: the exp 234 **baseline** scales linearly (44.4 -> 1502.7 µs, ~27x at N=32 — the regression), and a **census** shape (leave aliased buffers on the graph-copy path) is flat but slow (~180-210 µs — the large heap blob aborts onto the chunked `CopyTypedDataBaseWithSafepointChecks` slow path and re-lands on the GC heap, the exact cost exp 234 avoids). Table takes baseline's single fast external copy and census's shared-once transport with neither downside, and cuts peak external memory from N buffers to one. Neutral (identical to exp 234) for the overwhelmingly common single-reference write; helps only when a >=256 KB buffer is referenced more than once. Not applicable to reads — a read response's blob cells are distinct objects with no caller aliasing to collapse (see exp 236). Internal knob; adds shared-wrapper unit tests and aliased/coalesced round-trip integration tests.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/243-blob-alias-table-protocol.md"
+        },
+        {
+          "id": "242",
+          "title": "TransferableTypedData for the selectBytes result buffer (rejected)",
+          "date": "2026-07-22",
+          "status": "rejected",
+          "summary": "Exp 234/236 won by wrapping large heap payloads in `TransferableTypedData` to escape the `SendPort` graph copy's GC-heap destination. `selectBytes` returns a large `Uint8List` too, so this tested the same wrap on it. But `selectBytes` bytes are **not** a heap `Uint8List` — they are `result.ptr.asTypedList(length)`, a view over the reader's native `json_buf` (per-reader malloc'd C buffer), snapshotted by the one mandatory `SendPort.send` copy of the `(bytes, rowCount)` record. A/B (prototype behind `RESQLITE_SELECTBYTES_TTD`, reverted) across JSON sizes spanning the 256 KB new-space cap: TTD is **neutral-to-worse at every size** — even at 142/362 KB, ~25% slower at 731 KB (view 1391.7 vs ttd 1742.3 us) — with no GC difference (both lanes the same tiny `Scavenge(external)` stream, sub-0.2 ms pauses). Mechanism: a native-backed view has no GC-heap destination for the wrap to escape; the current path already pays exactly one copy (the snapshot send), and TTD does not remove it — it relocates that copy to a `fromList` memcpy into a fresh external buffer plus malloc/finalizer/ownership-move machinery. Same one copy, extra machinery, so it loses. The mirror image of exp 234/236: the win there came from a heap `Uint8List`'s GC-heap destination, which selectBytes' native view does not have. Rejected; publication-only (prototype reverted). Would reopen only if selectBytes' buffer ever became a heap `Uint8List` instead of a native view.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/242-selectbytes-ttd.md"
+        },
+        {
+          "id": "241",
+          "title": "Re-evaluating Isolate.exit sacrifice for the flat ResultSet (rejected)",
+          "date": "2026-07-22",
+          "status": "rejected",
+          "summary": "Large read results (`>= 256 KB` estimated) use `Isolate.exit` **sacrifice** — a zero-copy heap transfer that kills the worker (a reader respawn) to avoid the `SendPort.send` graph copy. The founding measurement (exp 082) predates Dart 2.15 isolate groups, where `SendPort.send` now **shares** immutable leaves (strings/ints) across the hop and only copies the mutable structural graph — so send's cost tracks structural slot count, not bytes. This re-evaluated two changes: retire sacrifice (send-always), or re-trigger on structural slot count instead of estimated bytes. A transport check (`native_vs_heap_send.dart`, self-contained) confirms the model: a heap `Uint8List` send blows up with size (203-272 us at 512-731 KB) while a native-backed view sends cheaply (23-44 us) — send is only expensive to the extent the payload is mutable/copyable. The sacrifice A/B (via a reverted `RESQLITE_SACRIFICE_THRESHOLD` define) shows send faster-or-level across the practical numeric range and winning **large on text** (149 vs 438 us at 1000 rows — strings share on send, sacrifice respawns for a copy it never needed); sacrifice edges ahead only above **~32k structural slots**, by a noisy ~3-4%. **Both changes rejected:** send-always would regress the high-structural-count tail where sacrifice still wins; a slot-count trigger adds accounting complexity a ~3-4% noisy margin doesn't pay for (estimated bytes already correlates with slot count). The run also documents a confound — per-process repeated sacrifice respawns accumulate and bias the sacrifice lane, so this A/B can't cleanly isolate a single sacrifice-vs-send at a fixed size. Rejected; publication-only. Reopen with a clean single-shot per-process harness, or a production profile showing results clustering in the send-favored range.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/241-sacrifice-reeval.md"
+        },
+        {
+          "id": "240",
+          "title": "Batched i64 encode moonshot",
+          "date": "2026-07-22",
+          "status": "rejected",
+          "summary": "Moonshot: challenged the assumption that `selectBytes` integer encoding must format one cell at a time in row-major order. Built exp 231's named reopen — array encoders that hand the formatter a batch of adjacent i64 cells — as three test-only native paths and a focused microbench. Isolated conversion, a 2-way software-pipelined scalar (`pipe2`) won -6 to -13% on mid/big magnitudes, while the NEON vector kernel over an array still lost +45 to +60% on realistic short values (setup can't amortise below ~9 digits, closing exp 231's SIMD door harder). But wiring `pipe2` into `write_json_to_buf` inverted the win: end-to-end integer-heavy `selectBytes` was uniformly +1 to +12% slower across four passes, worst on the big-ints lane the microbench won most. Rejected: integer conversion is not the encoder's bottleneck, and a pair's two i64s are fetched serially from SQLite so the cross-value pipelining premise never holds on the hot path. Runtime reverted; array encoders + microbench + full-range differential test kept as the durable gate.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/240-batched-i64-encode-moonshot.md"
+        },
+        {
+          "id": "239",
+          "title": "Transparent select overflow batching",
+          "date": "2026-07-22",
+          "status": "rejected",
+          "summary": "Moonshot: revisits exp 209's proven small-read request amortization without restoring its rejected public `selectAll` API. A private reader-pool prototype preserved the first four-way wave and batched only already-parked plain `select()` requests, sharded across readers in envelopes capped at four. The homogeneous mechanism reproduced: twenty point reads improved -26.2% / -33.2% and twenty roughly-ten-row reads improved -21.1% / -30.3% across the order flip; twenty 10k-row reads stayed neutral-to-faster with bounded RSS. Rejected on the load-bearing hidden-policy guard: alternating ten large + ten point reads made point-completion p95 +16.9% / +11.4% slower and total median +25.6% / +13.1% slower. Queue depth reveals waiting, not query cost; a point future sharing an indivisible envelope with large reads cannot complete independently. Runtime reverted, durable heterogeneous harness kept, prototype archived at `archive/exp-239`. Do not retry queue-depth-only hidden batching without a reliable private cost signal or independently completable member replies.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/239-select-overflow-batching.md"
+        },
+        {
+          "id": "237",
+          "title": "Batch blob parameter transfer via TransferableTypedData",
+          "date": "2026-07-21",
+          "status": "rejected",
+          "summary": "Tests whether exp 234's accepted single-row blob-transfer win (wrap `Uint8List` params `>= 256 KB` in `TransferableTypedData` so their main->writer hop lands in malloc'd external memory instead of the GC heap) extends to the batch (`BatchRequest`/`executeBatch`) path, the direction's standing open question. **Rejected — reproduced regression, no size shows a win.** On a blob-heavy `executeBatch` (30 rows/batch, one blob each), the 256 KB lane — the exact size where single-row INSERT won -16% to -23% — is candidate-*slower* on 8/8 order-flipped legs, +7.6% to +18.1% (median ~+9.5%); 512 KB leans slower (7/8) and 1 MB is uniformly slightly slower, WAL-dominated. The mechanism inverts: exp 234's win came from many independent write round-trips whose per-send heap churn stalls the writer *mid-`sqlite3_step`*, a cost that compounds and that moving blobs off-heap removes. `executeBatch` already collapses N writes into ONE writer round-trip inside one transaction, so there is no scavenge-vs-writer-step interleaving to reclaim — leaving only the candidate's 30x `fromList` (malloc + finalizer + external-memory accounting) and 30x `materialize()` wrap tax against a baseline whose single graph-copy of all 30 blobs is a one-time transient the writer never races. Bounds exp 234's claim: the blob-transfer win is specific to per-round-trip churn, not GC-heap blobs in the abstract. Runtime reverted (`BatchRequest` stays on the direct copy); `blob_batch_write_ab.dart` harness kept as the durable gate; prototype preserved at `archive/exp-237`.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/237-batch-blob-param-transfer.md"
+        },
+        {
+          "id": "236",
+          "title": "Reader blob-cell TransferableTypedData transfer",
+          "date": "2026-07-21",
+          "status": "accepted",
+          "summary": "Applies exp 234's isolate-hop mechanism to the read side, where the costs were worse: blob cells decoded native->heap, results > 256 KB then sacrificed the reader isolate on every query (Isolate.exit + ~2-5 ms respawn + statement/schema cache loss), and tx.select — which can never sacrifice — paid the full graph copy back to main. Blob cells >= 256 KB now decode straight into TransferableTypedData (one native->malloc'd-external copy, skipping the heap copy; GC never traces the payload), the sacrifice decision weighs only residual non-transferable bytes, and every main-isolate receive boundary materializes cells back to Uint8List views so the public surface is unchanged. Three order-flipped per-process passes: 1x512 KB select **-80% to -83%**, 1x1 MB -70% to -81%, 4x300 KB -67% to -82%, tx.select 1x512 KB **-84% to -87%** (~3-7x), with direct-path, text-sacrifice, and small controls flat once controls run before lifecycle-changing lanes. Threshold is a compile-time define (worker isolates hold their own globals). Also records that selectBytes was already optimal (native-backed view -> malloc'd copy destination).",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/236-blob-cell-transfer.md"
+        },
+        {
+          "id": "235",
+          "title": "Resume SWAR escape scan after each dirty chunk in `json_write_string`",
+          "date": "2026-07-21",
+          "status": "accepted",
+          "summary": "Restructures the `selectBytes` TEXT-cell JSON escaper so its SWAR 8-byte fast-skip resumes after each dirty chunk instead of breaking to byte-by-byte permanently on the first escapable byte. A single early escape in an otherwise-safe value no longer forces the whole tail onto the slow path. Two order-flipped focused rounds reproduce -23.4% on the load-bearing 256B sparse-newline lane (realistic multi-line text), -31% to -44% on sparse-newline/sparse-early 1KiB and 256B lanes, with the escape-free common path provably unchanged (parity). The only cost is +6.0% on pathological dense-escape 256B text (~1/3 escapable bytes) from one extra SWAR probe per all-dirty chunk. Pure portable C — no API, platform, or allocation change; output byte-identical (dart:convert oracle).",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/235-json-escape-swar-resume.md"
+        },
+        {
+          "id": "234",
+          "title": "Zero-copy blob parameter transfer via TransferableTypedData",
+          "date": "2026-07-18",
+          "status": "accepted",
+          "summary": "A large `Uint8List` blob write param crosses the main->writer isolate hop via `SendPort.send`'s object-graph copy, which lands the payload on the shared GC heap. Exp 234 wraps blob params `>= 256 KB` in `TransferableTypedData` — one plain memcpy into malloc'd external memory, then a constant-time ownership move and a zero-copy `materialize()` view on the writer; smaller blobs and non-blob params take the unchanged direct path (the fast path returns the input list with no allocation). Answers the direction's open question — for **256 KB-512 KB single-row blob INSERTs the hop cost is a material fraction of the write, and the wrapped route is a reproduced ~15-20% end-to-end speedup** (256 KB -16.4% / -22.7%, 512 KB -10.4% / -11.8% across order-flipped passes; every 256/512 KB leg candidate-faster across ~7 passes while sub-threshold 64/128 KB controls flip sign as noise). Mechanism attribution (per-call table + per-lane `--verbose_gc` on the real path) shows both routes copy the payload exactly once on main — the win is the copy's *destination*: direct sends make every in-flight blob live GC-heap data (29 GCs / 8.6 ms pause vs 20 GCs / 1.2 ms per 300 x 256 KB inserts), and each collection safepoints the isolate group including the writer mid-step. The 256 KB floor is measured: transport is +22.7% *slower* at 64 KB (wrap bookkeeping vs the graph copy's near-free fast path) and neutral at >= 1 MB (WAL write dominates; huge payloads skip new space). Sharpens exp 005 rather than contradicting it: a raw blob has no structure to encode, so only destination and machinery costs remain. Internal knob (not public API); adds a large-blob round-trip correctness test.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/234-blob-param-transfer.md"
+        },
+        {
+          "id": "233",
+          "title": "Reject asynchronous WAL checkpoint worker",
+          "date": "2026-07-17",
+          "status": "rejected",
+          "summary": "Moonshot: moving the 500-frame PASSIVE checkpoint from the writer hook to a dedicated keyed connection cuts the first threshold-crossing p50 by 46-56%, but sustained 8 KiB writes become 2.7-3.4x slower at p50, 3.3-4.5x slower at p95, and 2.3-2.5x slower at p99; foreground-read p95 also regresses and the WAL grows to 12,377 frames. The level trigger remains armed while work runs asynchronously, creating repeated checkpoint contention. Runtime is removed and the prototype is preserved at `archive/exp-233`; revisit only with reset-aware or high-water re-arming plus representative incidence evidence.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/233-async-checkpoint-worker.md"
+        },
+        {
+          "id": "232",
+          "title": "Reject exact quarter-step REAL JSON fast path",
+          "date": "2026-07-16",
+          "status": "rejected",
+          "summary": "Rejects exp 232's narrow `.25`/`.5`/`.75` selectBytes REAL specialization despite a real 78-87% all-hit mechanism win and 50-53% improvement in a synthetic 50%-eligible row. No production or representative distribution established sufficient incidence or aggregate user benefit; general fractional controls leaned 0.65-1.95% slower, while the candidate added 114 native/build-hook lines plus permanent value-lattice semantics and test surface. Runtime and quarter-only scaffolding are removed; the exact prototype is archived and a generic REAL fixture invariant is retained.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/232-dyadic-real-fastpath.md"
+        },
+        {
+          "id": "231",
+          "title": "Reject AArch64 NEON integer→decimal kernel",
+          "date": "2026-07-15",
+          "status": "rejected",
+          "summary": "Moonshot: an out-of-lined AArch64/NEON i64→decimal kernel that breaks the scalar two-digit loop's serial /100 chain by formatting three independent 8-digit groups in parallel (byte-identical, gated ≥ 1e8). Across 11 focused A/B passes in three methodologies the ~18-digit BIGINT selectBytes lane never leaned candidate-faster (+1.2/+6.0/+9.8% baseline-first, +11.3% min-of-N, ~flat only in the one quiet pair) while identical-code controls drifted ±10-120%. Rejected: exp 229's out-of-line ISA-kernel win amortises SIMD setup over a whole BLOB per call, but the integer formatter converts one scalar value per call with nothing to amortise. Runtime reverted to archive/exp-231; the new i64 differential test (first direct coverage of the integer formatter) is kept.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/231-neon-i64-decimal.md"
+        },
+        {
+          "id": "230",
+          "title": "Reject AArch64 NEON JSON safe-prefix scan + copy",
+          "date": "2026-07-15",
+          "status": "rejected",
+          "summary": "Moonshot: fused AArch64/NEON JSON escape classification and safe-prefix copying for long TEXT. The mechanism reproduced 33.6-34.1% wins at 1 KiB and 25.2-25.5% on CJK, but the load-bearing 256 B lane moved -17.7% then only -12.6%, missing the predeclared 15% gate in the order flip. Rejected; runtime preserved at archive/exp-230 and reverted, while long safe/early-/late-escape harness lanes plus an exact dart:convert boundary oracle remain.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/230-neon-json-scan-copy.md"
+        },
+        {
+          "id": "229",
+          "title": "SIMD (NEON) `json_write_base64` kernel — first SIMD kernel in the codebase",
+          "date": "2026-07-14",
+          "status": "accepted",
+          "summary": "Moonshot: introduces ISA-specific SIMD (`vld3q_u8` + `vqtbl4q_u8` + `vst4q_u8`) to `json_write_base64`, gated on `__aarch64__ && __ARM_NEON`, with the exp 225 scalar 12-bit-LUT encoder retained as fallback for non-ARM64 targets and for the < 48-byte tail. Four order-flipped paired passes of `select_bytes_blob_base64.dart` reproduce ~-45% median on the 4 KB payload-throughput lane (roughly 2x faster BLOB base64 encoding) and ~-18% on the 128 B lane; tiny-cell (3 B) and mixed guards stay inside the harness noise floor. Categorical implication: SIMD kernels are viable in resqlite when out-of-lined so the small-input path is unaffected, unlocking follow-ups in SSSE3 x86_64, SIMD JSON escape scan, and SIMD FNV hash.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/229-simd-base64-neon.md"
+        },
+        {
+          "id": "228",
+          "title": "Restore canonical hashes after stream growth",
+          "date": "2026-07-14",
+          "status": "accepted",
+          "summary": "Fixes a stream-baseline correctness bug introduced by exp 077: when a result grew, `resqlite_query_hash` stopped folding cells after the old row count and cached that prefix-only digest as the new baseline, so the next unchanged invalidation decoded and publicly re-emitted all rows once. Exp 228 removes the partial-hash shortcut and its dead private FFI argument, adds direct worker and public-stream regressions, and makes every cached hash canonical. Three order-flipped focused passes move redundant grow-then-no-op decodes from 9/9 to 0/9 and improve the combined cycle by 19-36%; the noisy pure-growth leg stays around parity. No public API change; net runtime simplification.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/228-canonical-stream-hash.md"
+        },
+        {
+          "id": "227",
+          "title": "Inline 16-byte over-copy for JSON column-name tokens",
+          "date": "2026-07-13",
+          "status": "accepted",
+          "summary": "Rewrites the per-column-name token write in `write_json_to_buf` from a runtime-length `memcpy(dst, src, token_lens[i])` — which lowers to a libc `memcpy` call on every column of every row — to a compile-time-constant `memcpy(dst, src, 16)` when the token fits in 16 bytes, which clang / gcc lower to a single 128-bit load-store pair on ARM64 NEON and x86 SSE. `ensure_json_name_tokens` gains 16 bytes of zero-filled trailing padding so the over-read is always in-bounds; the row-start `col_count * cell_max` reservation covers the destination over-write, and only `token_lens[i]` bytes are counted as valid output, so the trailing over-written bytes are overwritten by the immediately following cell payload. Two order-flipped focused passes on `select_bytes_wide_cols.dart` reproduce same-sign candidate-faster on every 10k-row shape (**−3.0 % / −3.3 %** on the primary 10k rows x 20 int cols target; **−5.4 % / −2.1 %** on 10k rows x 20 mixed cols; **−2.2 % / −2.0 %** on 10k rows x 8 int cols); `select_bytes_repeated_calls.dart` reproduces **−2.5 % / −3.2 %** on the 1000 rows x 8 int guard. Long-name tokens (>16 bytes) stay on the runtime-length fallback. JSON bytes are unchanged. ~20 net additional lines of C; no public API change.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/227-json-token-overcopy.md"
+        },
+        {
+          "id": "226",
+          "title": "Reject one-pass numeric batch packing",
+          "date": "2026-07-13",
+          "status": "rejected",
+          "summary": "Tested removing the remaining payload-sizing scan for fixed-width NULL/INTEGER/FLOAT batch matrices. One-pass packing reproduced marshal-only wins at 10k x 8 (-28.0% / -27.6%) and 10k x 20 (-25.4% / -25.8%), but end-to-end executeBatch stayed below the 5% gate (x20: -3.4% / -1.4%). A final-row TEXT fallback also reproduced a +7.0% / +4.9% regression because the 4.8 MB speculative arena was discarded before the generic retry. Rejected; prototype preserved at archive/exp-226, numeric/adversarial harness modes retained.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/226-one-pass-numeric-batch.md"
+        },
+        {
+          "id": "225",
+          "title": "12-bit LUT for `json_write_base64`",
+          "date": "2026-07-12",
+          "status": "accepted",
+          "summary": "Widens `json_write_base64`'s inner-loop lookup from 6 bits (four per triplet) to 12 bits (two per triplet), halving per-triplet loads/stores. Three order-flipped focused passes of `select_bytes_blob_base64.dart` reproduce -26 to -31% on the 4 KB blob lane and -17 to -31% on the 128 B lane; the 3 B tiny-cell guards stay flat (~-0.5 to -0.9%). ~1.3-1.5x faster BLOB base64 encoding for medium and large payloads at the cost of 8 KiB `.bss`.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/225-base64-lut12.md"
+        },
+        {
+          "id": "224",
+          "title": "Dynamic numeric-row batching moonshot",
+          "date": "2026-07-12",
+          "status": "rejected",
+          "summary": "Moonshot: challenged the assumption that every `select()` row must cross leaf FFI before SQLite can step again. A dynamic no-copy prototype batched up to 64 contiguous INTEGER/FLOAT/NULL rows into a bounded row-major cell buffer, but returned immediately after any TEXT/BLOB row so SQLite-owned pointers stayed valid. Two order-flipped passes of `select_rows_step_row_ffi.dart` found no numeric win: 10k x 8 INTEGER was +1.9% / +0.5% slower and 10k x 20 INTEGER flipped +4.6% / -0.5%. The 20-column TEXT guard path reproduced a +6.5% / +5.3% regression despite copying no payload bytes. Rejected: leaf crossings are already too cheap for the combined batch-shaped decoder to pay back. Prototype preserved at `archive/exp-224`.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/224-numeric-row-batching-moonshot.md"
+        },
+        {
+          "id": "223",
+          "title": "Reject row-0 peel + `[{` fuse in `write_json_to_buf`",
+          "date": "2026-07-11",
+          "status": "rejected",
+          "summary": "Tested whether peeling row 0 out of `write_json_to_buf`'s row loop (fusing the leading `[` with row 0's `{` into one 2-byte prelude, short-circuiting empty results, and dropping the per-iteration `if (row_index > 0)` branch) would move any measurable selectBytes lane. Two order-flipped passes of `select_bytes_repeated_calls.dart` reproduced small candidate-faster deltas on 10/100 rows (about -1% to -2%) but stayed inside the harness ~3% effect floor; the 1000-row lane collapsed from -1.5% to -0.2% (drift-suspected) and the 1-row × 8-int lane trended candidate-slower on both passes (+0.4%, +4.6%). One pass of `select_bytes_wide_cols.dart` showed the load-bearing 10k × 8 int lane at +5.7% on pair 1, a run-to-run drift signature rather than a real regression. Rejected: the per-row branch is well-predicted and the bracket fuse is byte-count noise, so the reproduced 1-2% wins do not offset the ~60-line encoder-body macro that shares row-0 and row-N cell encoding. Runtime prototype preserved at `archive/exp-223`.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/223-write-json-row-peel.md"
+        },
+        {
+          "id": "222",
+          "title": "Reject `malloc` for large one-shot parameter arenas",
+          "date": "2026-07-11",
+          "status": "rejected",
+          "summary": "Tested whether parameter arenas above the 64 KiB reuse cap should use `malloc` instead of `calloc`, since the packer overwrites every field and payload byte C reads before FFI. The existing large single-row bind harness did not reproduce a win: ASCII 256 KiB was candidate-slower in both orderings (+5.9% / +0.2%), while the other 64 KiB-1 MiB ASCII/CJK rows flipped direction and the 1 MiB rows stayed within about 2.5%. Rejected: zero-fill is not a stable, material part of end-to-end bind wall on this machine. Runtime prototype preserved at `archive/exp-222` and reverted from the final branch.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/222-param-arena-malloc.md"
+        },
+        {
+          "id": "220",
+          "title": "Reject `fast_i64_to_str` 0..9999 direct-write fast path",
+          "date": "2026-07-08",
+          "status": "rejected",
+          "summary": "Tested a `0..9999` direct-write branch at the top of `fast_i64_to_str` in `native/resqlite.c` that skips the `tmp[]` scratch, sign-normalization branch, and trailing memcpy for the common row-id / small-key / small-count shape. Focused `select_bytes_int_heavy.dart` A/B reproduces the target win on the new small-non-neg lanes (`10k x 20`: -11.6% / -10.4%; `10k x 8`: -10.9% / -9.7%), but the exp-192 mixed-magnitude `small ints` lanes reproduce a small regression (`10k x 20`: +3.4% / +2.9%; `10k x 8`: +2.8% / +2.6%) from the added per-cell compare-and-branch on cells that fall through. Rejected: recent encoder wins (exp 190 / 192 / 194 / 195 / 216) shipped with sub-1% guards, and a reproduced +3% regression on realistic signed-int workloads is not a clear trade without production evidence that `0..9999` INTEGER columns dominate. Runtime prototype preserved at `archive/exp-220`; extended harness is the durable contribution.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/220-fast-i64-small-direct.md"
+        },
+        {
+          "id": "219",
+          "title": "Direct JSON control-character escapes",
+          "date": "2026-07-07",
+          "status": "accepted",
+          "summary": "Replaces `json_write_string`'s `snprintf(\"\\\\u%04x\")` fallback for unnamed control bytes with direct `\\\\u00XX` emission from a small hex table. Focused `select_bytes_text_string_reserve.dart` A/B adds a control-character TEXT lane and reproduces the target win across the order flip: 35927 -> 6371 us/query (-82.3%) and 35824 -> 6370 us/query (-82.2%). Safe ASCII, named escaped text, mixed rows, and narrow rows stay as guards; JSON bytes and public API are unchanged.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/219-json-control-escape.md"
+        },
+        {
+          "id": "218",
+          "title": "8x base64 loop unroll for selectBytes BLOBs",
+          "date": "2026-07-06",
+          "status": "rejected",
+          "summary": "Tested widening exp 216's native `json_write_base64` payload-loop unroll from four 3-byte groups per trip to eight. Rejected: the focused `select_bytes_blob_base64.dart` A/B kept the 128B medium-BLOB lane candidate-faster across four passes, but the load-bearing 4KB throughput gate was mixed (-10.0%, +2.0%, -13.6%, +0.8%) and guard lanes lost direction in the final pair. Runtime prototype preserved at `archive/exp-218`; exp 216's 4x scalar unroll remains the portable baseline.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/218-base64-8x-unroll.md"
+        },
+        {
+          "id": "216",
+          "title": "Base64 loop unroll for selectBytes BLOBs",
+          "date": "2026-07-05",
+          "status": "accepted",
+          "summary": "Unrolls the native `json_write_base64` payload loop so each trip encodes four 3-byte groups instead of one. This consumes exp 201's specific BLOB follow-up by targeting the base64 loop rather than quote/framing. Focused `select_bytes_blob_base64.dart` A/B keeps the 4KB BLOB lane candidate-faster across all three passes (-13.6%, -12.9%, -11.9%), keeps 128B BLOBs same-direction faster (-1.1%, -9.3%, -4.7%), and leaves 3B tiny-cell lanes as neutral/noisy guards. Output bytes, padding, JSON framing, and public API are unchanged.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/216-base64-loop-unroll.md"
+        },
+        {
+          "id": "215",
+          "title": "Persistent `executeWrite` result-buffer slot (revisits exp 095)",
+          "date": "2026-07-04",
+          "status": "rejected",
+          "summary": "Consumed exp 211's named revisit condition for exp 095: retested the persistent per-isolate 16-byte writer-result scratch buffer under exp 214's new µs writer harness (`write_result_direct_read.dart`), the mirror of exp 211's reader-side accept. Rejected: candidate `us/call` is stable across four pairs, but the primary order-flipped pair (P1/P2) does not reproduce same-sign candidate-faster on the lowest-baseline lane (P1 noop +1.5 % candidate-slower vs P2 noop -0.9 % faster). Together with exp 214's decode rejection, this closes both Dart-side writer-result micro-optimizations on the µs writer harness. Runtime prototype preserved at `archive/exp-215`.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/215-persistent-write-result-slot.md"
+        },
+        {
+          "id": "214",
+          "title": "Write result direct-read prototype",
+          "date": "2026-07-04",
+          "status": "rejected",
+          "summary": "Tested a narrow writer-path cleanup that decoded `resqlite_write_result` fields directly from the native pointer instead of creating a typed-list plus `ByteData` view per `executeWrite()` call. Rejected: the focused `write_result_direct_read.dart` harness did not reproduce a stable win across order-flipped passes (pair 1 mixed/small, pair 2 broadly candidate-slower, pair 3 mixed/neutral). Runtime prototype preserved at `archive/exp-214`; the focused harness is retained for future writer-result floor checks.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/214-write-result-direct-read.md"
+        },
+        {
+          "id": "213",
+          "title": "Transaction body write coalescing moonshot",
+          "date": "2026-07-03",
+          "status": "rejected",
+          "summary": "Moonshot: attacks the assumption that every awaited `tx.execute()` inside `db.transaction()` requires its own writer round-trip. Buffered concurrent (Future.wait-inside-tx) execute calls per Transaction and flushed them as a single `MultiExecuteRequest`; the writer's existing handler already tolerates `txDepth > 0` so each statement inherited the outer transaction and per-statement outcomes distributed back to individual futures. A fast path plus a `hasPendingWrites` guard on `drainForClose` held the common sequential-await pattern at pre-213 microtask cost. Focused `tx_body_write_coalescing.dart` measured **tx-burst-future-wait -26% / -31%** across order-flipped passes (ab_drift_check verdict: REPRODUCED); sequential-await, single-write, and interleaved-select lanes all below the 3% effect floor (verdict: neutral). Rejected: the pattern (`Future.wait([tx.execute × N])` specifically inside a transaction) is not one resqlite steers users toward — same-SQL bulk writes have `executeBatch`, different-SQL non-atomic bursts have exp 180's standalone coalescing, and different-SQL atomic bursts are rare. Accepting four load-bearing guards + persistent per-Transaction buffer state on the writer-path hot path for a workload we are not promoting was not worth the maintenance cost. Runtime prototype preserved at `archive/exp-213`; focused harness retained as durable gate for future transaction-body write experiments.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/213-tx-body-write-coalescing.md"
+        },
+        {
+          "id": "212",
+          "title": "Lazy nested-savepoint materialization moonshot",
+          "date": "2026-07-03",
+          "status": "rejected",
+          "summary": "Moonshot: tested whether nested transactions could defer SAVEPOINT creation and fuse SAVEPOINT + first write into one writer-isolate request, avoiding public API growth while challenging the eager-savepoint assumption. Rejected: empty nested bodies improved sharply (-77.9% / -74.5%), but the representative one-write nested fanout regressed in both orderings (+74.8% / +34.9%), rollback was neutral-to-slower, and the depth-5 chain slowed (+6.3% / +7.2%). Runtime prototype is preserved at `archive/exp-212`; final branch keeps only the evidence.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/212-lazy-nested-savepoint-moonshot.md"
+        },
+        {
+          "id": "211",
+          "title": "Persistent `queryBytes` out-parameter slots (revisits exp 108)",
+          "date": "2026-07-02",
+          "status": "accepted",
+          "summary": "Replaces the three per-call `calloc<Pointer<Uint8>>()` / `calloc<Int>()` / `calloc<Int>()` boxes in `queryBytes()` with three per-isolate scratch pointers, so every `selectBytes()` round-trip saves three `calloc` + three `calloc.free` calls. On `select_bytes_repeated_calls.dart` (exp 195), tiny-rowset lanes (1 row × 8/20 int, 1 row × 8 mixed) reproduce candidate-faster at −3.4 % to −6.6 % across two order-flipped passes; the load-bearing 1 row × 20 int lane holds −3.4 % to −4.6 % through a warmed third pair. 100 / 1000-row guard lanes stay inside 1.3 %. Exp 174 large-bytes guard on `large_bytes_transfer.dart` neutral within ±2 µs. Retries exp 108's rejected shape now that exp 195's µs-precision harness resolves the sub-microsecond per-call setup work the release suite could not.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/211-persistent-query-bytes-slots.md"
+        },
+        {
+          "id": "210",
+          "title": "reused BLOB batch workload and object-identity prototype",
+          "date": "2026-07-02",
+          "status": "rejected",
+          "summary": "Added focused and Tracelite workload coverage for reused large-BLOB `executeBatch` matrices, then tested a private object-identity reuse prototype that copies each repeated 1 KB+ `Uint8List` once in the native parameter arena. Rejected: marshal-only lanes improved -29% to -46%, but the traced `blob_merge_rounds` workload regressed (`executeBatch` p50 909 us -> 1177 us, writer SQLite time +23.3%), so the identity-map overhead does not survive end-to-end writer/SQLite cost. Runtime prototype preserved at `archive/exp-210`; workload coverage is kept as the durable gate.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/210-reused-blob-batch-workload.md"
+        }
+      ],
+      "deltas": []
+    },
+    {
       "version": "0.7.0",
-      "date": null,
+      "date": "2026-06-30",
       "bodyMarkdown": "Performance and correctness release with one small breaking change to\n`selectBytes`. The headline is a substantial speedup to `selectBytes` JSON\nserialization — integer- and REAL-heavy result sets especially — plus a build\nfix that makes resqlite work on **Windows**, where local databases previously\nfailed to open.\n\n**Breaking:** `Database.selectBytes` now returns a `BytesResult`\n(`{Uint8List bytes, int rowCount}`) instead of a bare `Uint8List`. Update call\nsites to read `.bytes` where they previously used the result directly.\n\n### Fixed\n\n- **Windows: local databases now open.** `resqlite.dll` previously exported none\n  of its FFI symbols — MSVC exports nothing from a DLL by default — so every call\n  failed at runtime with `error code 127` (\"The specified procedure could not be\n  found\"). The build hook now emits linker `/export:` directives for the full FFI\n  surface. The same root cause (a hand-maintained export list) was also leaving\n  the `resqlite_reader_*` helpers — used on every read — hidden on **Linux**; the\n  export set is now derived by scanning the `@Native` bindings and shared between\n  the Linux version script and the Windows exports, so both platforms export the\n  complete set\n  ([#216](https://github.com/danReynolds/resqlite/pull/216)).\n\n### New\n\n- **`selectBytes` reports `rowCount`** — the number of rows serialized into the\n  JSON. It is counted in C during the same serialization pass, so reading it is\n  free: callers building a paging envelope (e.g. `has_more`) or logging a sent\n  count no longer need a second `COUNT(*)` or to parse the bytes. The\n  serialization hot loop is unchanged; the row count is a single store outside\n  it, and the value rides along on the existing reader→main SendPort transfer.\n\n```dart\nfinal result = await db.selectBytes('SELECT * FROM events WHERE ... LIMIT 1000');\n// result.bytes    -> Uint8List of JSON\n// result.rowCount -> rows serialized (e.g. for has_more = rowCount == 1000)\n```\n\n### Performance\n\n`selectBytes` JSON serialization (`write_json_to_buf` in `native/resqlite.c`)\ngot materially faster across this release. Every number below is from\norder-flipped A/B passes on the focused suite named in the linked experiment,\nand the serialized JSON is byte-identical in every case.\n\n- **Integer-valued REAL fast path** — finite, exactly integral REAL values now\n  format through the integer itoa path instead of `snprintf(\"%.17g\")`: **−72% to\n  −81%** on integral-REAL lanes\n  ([#200](https://github.com/danReynolds/resqlite/pull/200),\n  [exp 194](https://github.com/danReynolds/resqlite/blob/main/experiments/194-real-integer-fastpath.md)).\n- **Integer column formatting** — a two-digit itoa table plus direct-to-buffer\n  formatting and a single row-level capacity reservation cut per-cell work:\n  **−8% to −26%** on integer-heavy lanes\n  ([#198](https://github.com/danReynolds/resqlite/pull/198),\n  [#206](https://github.com/danReynolds/resqlite/pull/206),\n  [#208](https://github.com/danReynolds/resqlite/pull/208)).\n- **Column-name token pre-encoding** — each column's `\"name\":` token is encoded\n  once and cached on the prepared statement instead of being re-escaped per row:\n  **−4% to −11%** on wide-column lanes\n  ([#196](https://github.com/danReynolds/resqlite/pull/196),\n  [#201](https://github.com/danReynolds/resqlite/pull/201)).\n- **Per-cell `sqlite3_column_value` reuse** — collapses repeated `columnMem`\n  lookups in the bytes and rows decoders: **−1% to −6%**\n  ([#213](https://github.com/danReynolds/resqlite/pull/213),\n  [#215](https://github.com/danReynolds/resqlite/pull/215)).\n- **Large single-row text binds** — a direct UTF-8 encoder removes a temporary\n  allocation and copy for large single-row text/blob parameters: **−15% to −39%**\n  at 16 KB–1 MB payloads\n  ([#190](https://github.com/danReynolds/resqlite/pull/190),\n  [#193](https://github.com/danReynolds/resqlite/pull/193)).",
-      "experiments": [],
+      "experiments": [
+        {
+          "id": "207",
+          "title": "stmt_cache hot-SQL fast-path bypass",
+          "date": "2026-06-30",
+          "status": "rejected",
+          "summary": "Tried short-circuiting `stmt_cache_lookup_entry`'s linear scan with a `last_lookup` pointer set to the most recently matched (or just-inserted) entry, so a hot loop on one SQL skips re-scanning every other cached entry on every call. Rejected: three order-flipped pairs on the new `stmt_cache_hot_sql.dart` harness show no candidate-faster median on any cache-pressure lane, and a reproduced +6% to +30% slowdown on the very lanes the fast-path was meant to help. The `sql_len` short-circuit already makes the existing scan very cheap; the added branch + cache-line shift in `resqlite_stmt_cache` outweighs whatever the fast-path saves. Prototype preserved at `archive/exp-207`; the new focused harness is the lasting deliverable.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/207-stmt-cache-hot-sql-fastpath.md"
+        },
+        {
+          "id": "206",
+          "title": "selectBytes column-count cache",
+          "date": "2026-06-30",
+          "status": "rejected",
+          "summary": "Tried reusing exp 195's cached `json_name_tokens_col_count` so hot repeated `selectBytes()` calls skip one `sqlite3_column_count(stmt)` per execution. Rejected: the first two focused repeated-call pairs looked candidate-faster, but the warmed pair flipped the load-bearing 1-row and 10-row lanes candidate-slower while larger guards were flat. Prototype preserved at `archive/exp-206`; no runtime change kept.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/206-selectbytes-col-count-cache.md"
+        },
+        {
+          "id": "205",
+          "title": "per-cell `sqlite3_column_value` reuse in `resqlite_step_row`",
+          "date": "2026-06-29",
+          "status": "accepted",
+          "summary": "Mirrors exp 203's per-cell `sqlite3_column_value` cache pattern into `resqlite_step_row` (rows path), `resqlite_step_row_hash` (initial-stream hash decoder), and `resqlite_query_hash` (unchanged-fanout stream hash loop). Focused `select_rows_step_row_ffi.dart` shows the rows-path `Database.select` decode runs roughly 1-6% faster on 10k-row x 8/20 INTEGER and short-TEXT shapes plus the standard mixed schema, with the sign preserved across two order-flipped passes. Same correctness story as exp 203: `SQLITE_OPEN_NOMUTEX` + single-isolate worker makes the unprotected `sqlite3_value*` safe.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/205-step-row-value-cache.md"
+        },
+        {
+          "id": "204",
+          "title": "UTF-8 over-reserve bind sizing",
+          "date": "2026-06-29",
+          "status": "rejected",
+          "summary": "Tried skipping the exact `_utf8Length` prepass for non-ASCII single-row binds by reserving `ascii_prefix + 3 * remaining_utf16_code_units` and letting `_writeUtf8` record the actual byte count. Rejected: CJK 64 KB through 1 MB binds improved in both orderings (-6% to -12%), and the micro showed the Unicode sizing pass is real work (-20%), but the policy can over-allocate badly for mixed Unicode/ASCII or two-byte text. Prototype preserved at `archive/exp-204`; no runtime change kept.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/204-utf8-overreserve-bind.md"
+        },
+        {
+          "id": "203",
+          "title": "Per-cell sqlite3_column_value reuse in write_json_to_buf",
+          "date": "2026-06-28",
+          "status": "accepted",
+          "summary": "Hoists `sqlite3_column_value(stmt, i)` once per cell inside `write_json_to_buf` and dispatches through `sqlite3_value_type` / `sqlite3_value_int64` / `sqlite3_value_double` / `sqlite3_value_text` / `sqlite3_value_bytes` / `sqlite3_value_blob` instead of repeating `sqlite3_column_*`. The SQLite amalgamation defines `sqlite3_column_*` as `sqlite3_value_* ∘ columnMem`, so each per-cell access currently runs a fresh `columnMem` lookup (mutex enter/leave + result-row range check, no-op on SQLITE_OPEN_NOMUTEX connections but still function calls) plus `columnMallocFailure` (`sqlite3ApiExit`). Hoisting collapses 2-3 `columnMem` calls per cell into 1; output is bit-identical. Safe because resqlite opens every connection with `SQLITE_OPEN_NOMUTEX` and dedicates each connection to one isolate worker, so the SQLite `unprotected sqlite3_value` multithread warning does not apply. Two order-flipped focused passes reproduce same-direction wins: `select_bytes_int_heavy.dart` **−0.9 % to −4.7 %** on integer lanes, `select_bytes_real_int_fastpath.dart` **−3.1 % to −6.1 %** on integral-REAL lanes (fractional-REAL guard inside ±1 %, confirming the saving is FFI-lookup-shaped and not noise — `snprintf(\"%.17g\")` dominates that lane), `select_bytes_wide_cols.dart` **−1.3 % to −6.1 %** on int / mixed wide lanes, `large_bytes_transfer.dart` **−2.0 % to −3.8 %** on the large/small TEXT lanes. ~10 net additional lines of C; no public API change.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/203-cell-value-cache.md"
+        },
+        {
+          "id": "202",
+          "title": "TEXT string reservation for selectBytes",
+          "date": "2026-06-28",
+          "status": "rejected",
+          "summary": "Tried reserving `len + 2` once inside `json_write_string` so no-escape TEXT cells could write quote + payload + quote directly. Rejected: the safe ASCII lanes stayed in the +/-2% band and the narrow guard changed sign (10k x 8 short ASCII +0.7% / -0.8%, 10k x 20 short ASCII -0.8% / +0.0%, 1k x 2 short ASCII -0.9% / +1.7%). Prototype preserved at `archive/exp-202`; focused `select_bytes_text_string_reserve.dart` harness retained for future TEXT encoder work.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/202-text-json-string-reserve.md"
+        },
+        {
+          "id": "201",
+          "title": "Base64 quote reservation for selectBytes BLOBs",
+          "date": "2026-06-27",
+          "status": "rejected",
+          "summary": "Tried collapsing `json_write_base64` from quote write + payload ensure + quote write into one `buf_ensure(encoded_len + 2)` with direct quote writes. Rejected: the tiny-BLOB lanes that should expose per-cell framing overhead were flat or sign-flipped (10k x 8 tiny +0.3% / -0.1%, 10k x 20 tiny -2.0% / +0.8%), while the medium/large trend was not enough to explain or keep the runtime change. Prototype preserved at `archive/exp-201`; focused `select_bytes_blob_base64.dart` harness retained for future BLOB encoder work.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/201-base64-quote-reservation.md"
+        },
+        {
+          "id": "200",
+          "title": "Stable-Type selectBytes moonshot",
+          "date": "2026-06-26",
+          "status": "rejected",
+          "summary": "Moonshot: Caching each column's first-row SQLite storage class and skipping `sqlite3_column_type()` on later rows exposed a plausible fixed-shape ceiling in `select_bytes_wide_cols.dart` (candidate faster on the wide integer and mixed lanes), but the integer-heavy harness did not reproduce a clean win and the semantic failure is decisive: an untyped column with row 1 INTEGER and row 2 TEXT serialized as `[{\"v\":1},{\"v\":0}]` instead of `[{\"v\":1},{\"v\":\"abc\"}]`. Rejected as a hidden default; prototype preserved at `archive/exp-200`.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/200-stable-type-selectbytes-moonshot.md"
+        },
+        {
+          "id": "199",
+          "title": "Row-level capacity reservation in write_json_to_buf",
+          "date": "2026-06-25",
+          "status": "accepted",
+          "summary": "Closes the per-cell `buf_ensure` stack [exp 195](195-stmt-cache-name-tokens.md) and [exp 198](198-direct-buf-int-float-json.md) left in place: a single row-level `buf_ensure` covers the row prelude, every cached column-name token, the per-cell fixed-size upper bound, and the trailing `}`, and the inner loop writes NULL / INTEGER / FLOAT cells directly into `b->data + b->len` without a per-cell ensure. TEXT / BLOB cells stay on their existing helpers and re-ensure remaining headroom afterwards. Bit-identical JSON. Focused `select_bytes_int_heavy.dart` A/B (order-flipped pair): **10k × 8 small ints −1.6 % / −4.0 %, 10k × 20 small ints −6.8 % / −2.8 %, 10k × 20 big ints −1.7 % / −3.0 %, 1k × 2 ints −3.8 % / −1.9 %**, with the mixed-row guard flat at −0.6 % / −0.6 %. `select_bytes_real_int_fastpath.dart` lanes stay inside ±1 % (integer-real lanes inherit no extra saving over exp 198's direct-write, fractional REAL is dominated by snprintf). `select_bytes_wide_cols.dart` int-only lanes reproduce −2.4 % / −3.8 %. No public API change.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/199-row-level-buf-ensure.md"
+        },
+        {
+          "id": "198",
+          "title": "Direct-to-buffer integer/float JSON formatting",
+          "date": "2026-06-24",
+          "status": "accepted",
+          "summary": "Removes one short `memcpy` and one `buf_write` indirection per INTEGER or FLOAT cell inside `write_json_to_buf` by reserving max-cell capacity once and pointing `fast_i64_to_str` / `fast_double_to_json_num` straight at `b->data + b->len`. Bit-identical JSON; same digit formatters and snprintf fallback. Focused `select_bytes_int_heavy.dart` A/B (order-flipped pair): **10k × 8 small ints −7.2 % / −7.4 %, 10k × 20 big ints (~18 digits) −8.7 % / −9.4 %, 1k × 2 ints −9.5 % / −7.8 %**, with the mixed-row guard inside ±2 %. Focused `select_bytes_real_int_fastpath.dart` A/B inherits the win on integer-valued REAL: **10k × 8 integral reals −8.6 % / −8.8 %, 10k × 20 integral reals −7.5 % / −7.6 %**, fractional-REAL guard within ±1.5 %. Existing int-extremes (`LLONG_MIN`/`LLONG_MAX`) and real-integer-valued selectBytes tests pass unchanged; no public API change.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/198-direct-buf-int-float-json.md"
+        },
+        {
+          "id": "197",
+          "title": "True group commit moonshot",
+          "date": "2026-06-23",
+          "status": "rejected",
+          "summary": "Moonshot: Wrapping a coalesced standalone write burst in one SQLite transaction makes the focused concurrent-burst lane roughly 8x faster (-88.1% / -87.3%) while sequential writes and explicit transaction guardrails stay neutral. Rejected as a hidden default because it changes independent-autocommit visibility, durability, and failure semantics; prototype preserved at `archive/exp-197`.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/197-true-group-commit-moonshot.md"
+        },
+        {
+          "id": "196",
+          "title": "selectBytes inter-row framing batch",
+          "date": "2026-06-23",
+          "status": "rejected",
+          "summary": "Batching the per-row `}` + `,` + `{` into one `buf_write` is below the noise floor — structural delimiters are a tiny share of encoder wall versus the per-cell value formatters and `json_write_string`. No runtime code kept.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/196-selectbytes-row-framing.md"
+        },
+        {
+          "id": "195",
+          "title": "Stmt-cache pre-encoded JSON column-name tokens",
+          "date": "2026-06-23",
+          "status": "accepted",
+          "summary": "Extends [exp 190](190-selectbytes-col-name-preencode.md)'s per-query token amortization across re-executions of the same prepared SQL by caching the encoded `\"name\":` / `,\"name\":` tokens on the `resqlite_cached_stmt` entry. Eliminates the per-query `buf_init(64)` + `free` pair and the first-row pre-encode walk from `write_json_to_buf`; the per-row loop is bit-identical to exp 190 and JSON output is byte-identical. Focused `select_bytes_repeated_calls.dart` 1-row × 20-col improves **−9.2 % / −7.2 %** and 10-row × 20-col improves **−5.1 % / −2.7 %** across two order-flipped passes, while 100/1000-row guards show sign reversal (drift-suspected — per-query setup is < 0.2 % of wall at those sizes). Exp 190's `wide_cols.dart` shapes trend candidate-faster on every 10k-row lane across both passes. No public API change, ~hundreds of bytes per cached statement",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/195-stmt-cache-name-tokens.md"
+        },
+        {
+          "id": "194",
+          "title": "Integer-valued REAL selectBytes fast path",
+          "date": "2026-06-23",
+          "status": "accepted",
+          "summary": "Adds a conservative `SQLITE_FLOAT` JSON helper that routes finite, exactly integral REAL values inside the exact double integer range (`abs(v) <= 2^53`) through the existing `fast_i64_to_str` path while preserving `snprintf(\"%.17g\")` for fractional values, huge values, non-finite values, and negative zero. Focused `select_bytes_real_int_fastpath.dart` A/B (order-flipped pair): **10k x 8 integral REAL -79%, 10k x 20 integral REAL -81%, 1k x 2 integral REAL -72%**, with the fractional-REAL fallback guard flat at +0.5% and the mixed lane moving in proportion to its integral-REAL columns. No public API change; new selectBytes test covers integral REAL, fractional REAL, and huge fallback values.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/194-real-integer-fastpath.md"
+        },
+        {
+          "id": "193",
+          "title": "Row.values list-view iterator",
+          "date": "2026-06-22",
+          "status": "rejected",
+          "summary": "Tried replacing `Row.values`' custom `_RowValueIterator` with a fixed-length `ListBase` slice view after a JIT `row_map_facade` sample suggested values iteration was slower than `LinkedHashMap.values`. The JIT signal did not reproduce cleanly, and the decisive AOT check reversed it: baseline `_RowValueIterator` values iteration stayed at 2.663 / 2.675 / 2.687 ms, while the list-view candidate regressed to 6.828 / 6.847 / 7.101 ms (~2.6x slower). Controls stayed neutral. No runtime code kept; future `Row.values` changes should compile the focused harness to AOT before trusting JIT microbenchmarks.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/193-row-values-list-view.md"
+        },
+        {
+          "id": "192",
+          "title": "Two-digit table itoa for selectBytes integer columns",
+          "date": "2026-06-21",
+          "status": "accepted",
+          "summary": "Replaces the single-digit `fast_i64_to_str` body ([exp 023](023-fast-itoa.md)) with a two-digit `[00..99]` lookup table — one `% 100` / `/ 100` and one 2-byte `memcpy` per pair of output digits, halving the division count vs the old loop. Focused `select_bytes_int_heavy.dart` A/B (order-flipped pair): **10k × 8 small ints −11 %, 10k × 20 small ints −8 to −10 %, 10k × 20 big ints (~18 digits) −24 to −26 %**, with mixed-cell and small-payload regression guards inside ±1 %. Adds a 200-byte `kTwoDigits` `const` table; `LLONG_MIN` handling and the `val == 0` short circuit preserved bit-for-bit; new end-to-end int-extremes test covers 0, ±9, ±99, ±10000, ±1234567890, LLONG_MIN, LLONG_MAX through `selectBytes()`",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/192-two-digit-itoa.md"
+        },
+        {
+          "id": "191",
+          "title": "Embedded-NUL public API audit",
+          "date": "2026-06-21",
+          "status": "accepted",
+          "summary": "Correctness guard for the remaining public text surfaces in `parameter-encoding-and-binding`: `selectBytes()` now has an assertion that SQLite `char(0)` TEXT decodes through native JSON bytes without truncation, and `stream()` now verifies both initial and changed emissions preserve embedded-NUL UTF-8 bytes. No runtime code or benchmark run; this consumes the signal-map's broader embedded-NUL audit candidate while leaving performance candidates unchanged.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/191-embedded-nul-public-api-audit.md"
+        },
+        {
+          "id": "190",
+          "title": "selectBytes column-name token pre-encoding",
+          "date": "2026-06-20",
+          "status": "accepted",
+          "summary": "Native-side encoder amortization for `Database.selectBytes()`. `write_json_to_buf` in `native/resqlite.c` now pre-builds each column's `\"col\":` / `,\"col\":` token once at first-row time into a per-query scratch buffer, then emits each column on subsequent rows with a single `buf_write` instead of comma + `json_write_string` (SWAR scan + escape walk) + colon — collapsing four `buf_write*` calls per column per row into one on the common ASCII identifier case. Focused `select_bytes_wide_cols.dart` measures **−4% to −11%** across two order-flipped passes on 10k-row × 8 / 20-col shapes, with the 1-row and 100-row regression guards staying inside the sub-µs noise floor; `large_bytes_transfer.dart` (exp 174's focused guard) also moves **−8.7% / −8.2%** on large/small lanes. No public API change; behavior preserved by reusing `json_write_string` for the token build so escape semantics are identical.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/190-selectbytes-col-name-preencode.md"
+        },
+        {
+          "id": "189",
+          "title": "Savepoint name compression",
+          "date": "2026-06-20",
+          "status": "rejected",
+          "summary": "Replaced depth-specific nested transaction SQL with cached same-name savepoint strings (`SAVEPOINT s`, `RELEASE s`, `ROLLBACK TO s`) and measured it with a new focused `savepoint_name_compression.dart` harness. Best-case control rows trended faster (empty fanout ~-6% both passes; rollback fanout -17% / -13%; deep chain -7% / -8%), but the representative nested-write fanout did not reproduce: -1.3% in the baseline-first pass, then +21.6% slower in the candidate-first pass. Same-name savepoint semantics are not worth carrying for a noisy/non-reproducing write-fanout result. Runtime change reverted; focused harness retained. Future transaction-control work needs to collapse savepoint round trips, not rename/cache per-boundary SQL strings.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/189-savepoint-name-compression.md"
+        },
+        {
+          "id": "188",
+          "title": "Pre-178 benchmark-run declarations backfill",
+          "date": "2026-06-19",
+          "status": "accepted",
+          "summary": "Extends [exp 178](178-missing-run-declaration-guard.md) by walking `_benchmarkRunDeclarationCutoff` from `178` back to `1`, so every chartable (accepted/in-review) experiment is now under the missing-run-without-declaration guard. Backfills `**Benchmark Run:**` opt-out headers on the 16 silently-unmapped chartable experiments (003, 004, 007, 008, 009, 037, 038, 083, 116, 118, 119, 125, 126, 136, 161, 172) plus exp 174 (whose existing header was descriptive but did not start with an opt-out keyword). `docs/experiments/history.json` is unchanged for every pre-existing row — only the new exp 188 entry is added. A new unit test (`exp 188 walked the cutoff to 1`) anchors the cutoff change inside the same `findUndeclaredMissingRunExperiments` suite exp 178 shipped. No runtime code.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/188-prerun-declarations-backfill.md"
+        },
+        {
+          "id": "187",
+          "title": "Single-row UTF-8 bind encoder",
+          "date": "2026-06-19",
+          "status": "accepted",
+          "summary": "Extends exp 186's single-row large-text encoder from ASCII-only to direct UTF-8 for non-ASCII parameter lists, reusing the wide-batch `_utf8Length` / `_writeUtf8` helpers and removing the temporary `utf8.encode()` list plus second copy. The broadened `single_row_large_text_bind.dart` CJK rows improve **~31% to ~39%** at 16 KB through 1 MB across an order-flipped pair; ASCII controls stay comparable because the exp 186 all-ASCII fast path is preserved. Adds single-row multibyte + embedded-NUL correctness coverage. Runtime code change; held in review.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/187-single-row-utf8-bind-encoder.md"
+        }
+      ],
       "deltas": []
     },
     {
@@ -1429,7 +2254,7 @@
           "date": "2026-04-08",
           "status": "rejected",
           "summary": "Mixed and workload-specific; only compelling when the payload is already serialized as JSON",
-          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/031-worker-side-hash.md"
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/031-json1-bulk-shapes.md"
         },
         {
           "id": "030",

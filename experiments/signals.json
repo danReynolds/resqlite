@@ -88,8 +88,8 @@
       "beliefs": {
         "note": "Generated from entries[].claims — record new claims in your own signals/entries/NNN.json; never edit this block.",
         "coverage": {
-          "entriesWithClaims": 22,
-          "entriesInDirection": 45
+          "entriesWithClaims": 27,
+          "entriesInDirection": 50
         },
         "live": [
           {
@@ -487,6 +487,42 @@
             "source": "287",
             "text": "Tail emission latency under batched reruns is unresolved and this run does not decide it. p95 moved positive in 11 of 16 pass-deltas, which matches what static chunk assignment would predict -- a member at the end of a long chunk cannot be taken by a worker that has gone idle, which a FIFO always permits -- but the two collections disagree on the homogeneous scenario (+29.6/+52.2/+24.4, then +89.1/+196.2/-54.4/-50.6) and a 120-trial read of the whole distribution does not separate the arms at p90 or p95 in either scenario. One candidate sample reached 14.1 ms against a baseline maximum of 4.2 ms. Do not cite this as a measured regression; the rejection rests on claim 287.1.",
             "conditions": "arm64 macOS 26.2 (Darwin 25.2.0, Apple silicon), Dart 3.12.2, AOT via `dart build cli`, separate worktrees and separate processes, arm order flipped between passes. `benchmark/experiments/stream_rerun_latency.dart --trials=60`, 4 passes per collection, both scenarios: homogeneous 100 x ~100-row partitions, heterogeneous 10 x ~2000-row + 90 x ~100-row. One write dirties all 100 streams and changes exactly one; timed from write issue to that stream's emission. Host load average 1.7-2.1; plus two 120-trial single-shot runs per arm per scenario read at p50/p75/p90/p95/p99/max"
+          },
+          {
+            "id": "289.1",
+            "source": "289",
+            "text": "Sending EndReadTransactionRequest fire-and-forget on ReaderLease.release() (with a synchronous close() fence when _hasPendingRollback is set) reduces 2-select db.query().get() by -10.9% (15.08 -> 13.44 us, 5/7 wins), 4-select db.query().get() by -6.7% (23.56 -> 21.97 us, 6/7 wins), and 4x parallel db.query() snapshots by -14.2% (71.98 -> 61.74 us, 6/7 wins), while keeping standalone point_select_1row neutral (-1.1%).",
+            "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · 7 alternating-order AB/BA pairs vs `v1-query-api` `ff45d03` · 2026-12"
+          },
+          {
+            "id": "290.1",
+            "source": "290",
+            "text": "Caching per-SQL TableDependencies on _WorkerSlot keyed by a monotonic native prepare_seq (resqlite_reader_last_stmt_seq) and skipping FFI/SendPort dependency transfer on warm SelectRowsWithDeps / SelectBytesWithDeps hits reduces view-heavy db.query().stream() reruns by -16.2% (159.85 -> 133.90 us, 7/7 wins) with standalone point reads neutral (+1.1%).",
+            "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · 7 alternating-order AB/BA pairs vs `v1-query-api` `ff45d03` · 2026-12"
+          },
+          {
+            "id": "293.1",
+            "source": "293",
+            "text": "Pipelining concurrent ReaderLease reads over _WorkerSlot's FIFO SendPort (requestPipelined + lazy _pipelinedCompleters) improves 4-select concurrent db.query().stream() reruns by -20.1% (104.00 -> 83.10 us, 7/7 wins), 6-select .wait snapshots by -14.2% (63.40 -> 54.42 us, 7/7 wins), 4-select .wait snapshots by -13.2% (38.39 -> 33.33 us, 7/7 wins), and sequential 4-select db.query() by -3.4% (23.70 -> 22.90 us, 6/7 wins), with standalone point reads neutral (+1.1%).",
+            "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · 7 alternating-order AB/BA pairs vs `v1-query-api` `a3cce07` · 2026-12"
+          },
+          {
+            "id": "295.1",
+            "source": "295",
+            "text": "Fast-matching expected cached TableDependencies by pointer identity in SnapshotReader (plus a structural equality guard in StreamEngine._updateDependencies) reduces 8-table multi-query db.query().stream() reruns by -4.1% (81.80 -> 78.44 us, 7/7 wins) and 32-stream fan-out by -2.0% (1396.60 -> 1368.20 us, 5/7 wins), while a dynamic-branching guard that flips tables every write stays neutral (-0.1%).",
+            "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · 7 alternating-order AB/BA pairs vs `v1-query-api` `a02c824` · 2026-12"
+          },
+          {
+            "id": "295.2",
+            "source": "295",
+            "text": "Combined across the 1.0.0 performance wave (Exps 288, 289, 290, 292, 293, 295; `669f50d` vs `ff45d03`), 7-pair AOT AB/BA improves 15-col 10k-row lookup by -67.7% (7/7), 8-view db.query().stream() reruns by -31.3% (7/7), 2-select db.query().get() by -25.2% (7/7), mixed reactive projection by -18.3% (7/7), 6-col 5k-row consume by -18.0% (7/7), 4-select db.query().get() by -17.9% (7/7), 4x parallel snapshots by -17.6% (7/7), and 2-select query stream reruns by -13.1% (6/7), with all guards neutral or faster.",
+            "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · 7 alternating-order AB/BA pairs (`669f50d` vs `ff45d03`) · 2026-12"
+          },
+          {
+            "id": "298.1",
+            "source": "298",
+            "text": "Converting StreamEngine.onDependencyChanges to synchronous void and eliminating dirtyEntries and _flushQueue list allocations moved 100-stream dirty writes by -1.7% (63.02 -> 61.92 us, 5/7 wins), col-elided 100-stream writes by +0.3%, 0-stream writes by -0.6%, and 1-stream emit by +2.3%; rejected below signal and reverted.",
+            "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · 7 alternating-order AB/BA pairs vs `v1-query-api` `6fb001c` · 2026-12"
           }
         ],
         "superseded": [
@@ -854,8 +890,8 @@
       "beliefs": {
         "note": "Generated from entries[].claims — record new claims in your own signals/entries/NNN.json; never edit this block.",
         "coverage": {
-          "entriesWithClaims": 5,
-          "entriesInDirection": 6
+          "entriesWithClaims": 8,
+          "entriesInDirection": 9
         },
         "live": [
           {
@@ -887,6 +923,24 @@
             "source": "213",
             "text": "The per-execute round-trip floor inside db.transaction() is mechanically removable for Future.wait bursts, but the pattern has no idiomatic case in the public API — bulk atomic writes belong on executeBatch. Rejected on pattern, not numbers.",
             "conditions": "M1 Pro · 2026-07 · backfilled 2026-07"
+          },
+          {
+            "id": "289.1",
+            "source": "289",
+            "text": "Sending EndReadTransactionRequest fire-and-forget on ReaderLease.release() (with a synchronous close() fence when _hasPendingRollback is set) reduces 2-select db.query().get() by -10.9% (15.08 -> 13.44 us, 5/7 wins), 4-select db.query().get() by -6.7% (23.56 -> 21.97 us, 6/7 wins), and 4x parallel db.query() snapshots by -14.2% (71.98 -> 61.74 us, 6/7 wins), while keeping standalone point_select_1row neutral (-1.1%).",
+            "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · 7 alternating-order AB/BA pairs vs `v1-query-api` `ff45d03` · 2026-12"
+          },
+          {
+            "id": "293.1",
+            "source": "293",
+            "text": "Pipelining concurrent ReaderLease reads over _WorkerSlot's FIFO SendPort (requestPipelined + lazy _pipelinedCompleters) improves 4-select concurrent db.query().stream() reruns by -20.1% (104.00 -> 83.10 us, 7/7 wins), 6-select .wait snapshots by -14.2% (63.40 -> 54.42 us, 7/7 wins), 4-select .wait snapshots by -13.2% (38.39 -> 33.33 us, 7/7 wins), and sequential 4-select db.query() by -3.4% (23.70 -> 22.90 us, 6/7 wins), with standalone point reads neutral (+1.1%).",
+            "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · 7 alternating-order AB/BA pairs vs `v1-query-api` `a3cce07` · 2026-12"
+          },
+          {
+            "id": "296.1",
+            "source": "296",
+            "text": "Sending BeginRequest(expectReply: false) fire-and-forget on the writer's FIFO SendPort improves empty db.transaction() by -29.0% (9.60 -> 6.81 us, 7/7 wins), 5x nested savepoints by -19.6% (82.17 -> 66.10 us, 7/7 wins), read-modify-write tx by -10.1% (32.98 -> 29.65 us, 7/7 wins), 1-write tx by -10.0% (28.48 -> 25.62 us, 6/7 wins), and 3-write tx by -9.2% (37.25 -> 33.83 us, 7/7 wins), with standalone execute faster (-3.7%, 6/7 wins).",
+            "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · 7 alternating-order AB/BA pairs vs `v1-query-api` `22df2e9` · 2026-12"
           }
         ]
       }
@@ -974,8 +1028,8 @@
       "beliefs": {
         "note": "Generated from entries[].claims — record new claims in your own signals/entries/NNN.json; never edit this block.",
         "coverage": {
-          "entriesWithClaims": 33,
-          "entriesInDirection": 68
+          "entriesWithClaims": 40,
+          "entriesInDirection": 75
         },
         "live": [
           {
@@ -1607,6 +1661,54 @@
             "source": "287",
             "text": "Tail emission latency under batched reruns is unresolved and this run does not decide it. p95 moved positive in 11 of 16 pass-deltas, which matches what static chunk assignment would predict -- a member at the end of a long chunk cannot be taken by a worker that has gone idle, which a FIFO always permits -- but the two collections disagree on the homogeneous scenario (+29.6/+52.2/+24.4, then +89.1/+196.2/-54.4/-50.6) and a 120-trial read of the whole distribution does not separate the arms at p90 or p95 in either scenario. One candidate sample reached 14.1 ms against a baseline maximum of 4.2 ms. Do not cite this as a measured regression; the rejection rests on claim 287.1.",
             "conditions": "arm64 macOS 26.2 (Darwin 25.2.0, Apple silicon), Dart 3.12.2, AOT via `dart build cli`, separate worktrees and separate processes, arm order flipped between passes. `benchmark/experiments/stream_rerun_latency.dart --trials=60`, 4 passes per collection, both scenarios: homogeneous 100 x ~100-row partitions, heterogeneous 10 x ~2000-row + 90 x ~100-row. One write dirties all 100 streams and changes exactly one; timed from write issue to that stream's emission. Host load average 1.7-2.1; plus two 120-trial single-shot runs per arm per scenario read at p50/p75/p90/p95/p99/max"
+          },
+          {
+            "id": "288.1",
+            "source": "288",
+            "text": "Self-interning the caller's lookup key into RowSchema.names on first HashMap hit for schemas of at most 32 columns reduces 15-column 10,000-row literal lookup time by -67.4% (2928 -> 954 us, 7/7 wins, 3.07x faster), full 6-column 5,000-row select-and-consume by -19.7% (1842 -> 1479 us, 7/7 wins), multi-view reactive projection by -11.2% (6/7 wins), and downstream Loonie 20k-tx fxbook_select_and_convert_20000 by -14.9% (272.07 -> 231.62 ms), with 1-row guards neutral.",
+            "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · 7 alternating-order AB/BA pairs vs `v1-query-api` `ff45d03` · 2026-12"
+          },
+          {
+            "id": "290.1",
+            "source": "290",
+            "text": "Caching per-SQL TableDependencies on _WorkerSlot keyed by a monotonic native prepare_seq (resqlite_reader_last_stmt_seq) and skipping FFI/SendPort dependency transfer on warm SelectRowsWithDeps / SelectBytesWithDeps hits reduces view-heavy db.query().stream() reruns by -16.2% (159.85 -> 133.90 us, 7/7 wins) with standalone point reads neutral (+1.1%).",
+            "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · 7 alternating-order AB/BA pairs vs `v1-query-api` `ff45d03` · 2026-12"
+          },
+          {
+            "id": "291.1",
+            "source": "291",
+            "text": "Pre-sizing reader->json_buf from a two-execution minimum byte hint stored on resqlite_cached_stmt moved post-shrink 2 MB selectBytes() by only -1.3% (4107 -> 4054 us, 5/7 wins) and -1.5% (4231 -> 4168 us, 7/7 wins), below the threshold needed to justify persistent native cache state; runtime reverted.",
+            "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · 7 alternating-order AB/BA pairs vs `v1-query-api` `ff45d03` · 2026-12"
+          },
+          {
+            "id": "292.1",
+            "source": "292",
+            "text": "Mirroring RowSchema by monotonic per-worker schemaId on _WorkerSlot via WireResultSet improves 15-col 1-row select+consume by -12.9% / -8.7% across two independent 7-pair AOT sweeps (11/14 wins), 15-col 10-row reads by -5.4% / -2.6% (14/14 wins), and 4-select db.query() by -12.4% / -2.3% (10/14 wins), while 1-col, 5k-row, and 75k-slot sacrifice guards stay faster or neutral.",
+            "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · two independent 7-pair AB/BA sweeps vs `v1-query-api` `7775d29` · 2026-12"
+          },
+          {
+            "id": "292.2",
+            "source": "292",
+            "text": "On 15-col 1-row reads (6.80 -> 5.92 us, -0.88 us total), skipping the SendPort RowSchema/HashMap copy accounts for -0.17 us (fetch-only 6.08 -> 5.91 us) and persisting exp 288's literal self-interning across queries accounts for the remaining -0.71 us (reducing 15 literal row-0 lookups from +0.72 us to +0.01 us).",
+            "conditions": "arm64 macOS 27.2.1 · Dart 3.14.1 · AOT CLI · `point_15col_1row_fetch` vs `point_15col_1row_read` decomposition · 2026-12"
+          },
+          {
+            "id": "294.1",
+            "source": "294",
+            "text": "Packing short (<= 256 B) ASCII TEXT cells into a persistent 4 KiB native scratch buffer during resqlite_step_row_packed improved ascii_8col_3k by -4.6% (1313 -> 1252 us, 7/7 wins) but regressed short 3-16 B ASCII (ascii_6col_5k) by +4.8% (1398 -> 1465 us, 0/7 wins) and leaned +2.2% slower on UTF-8 (313 -> 320 us, 2/7 wins); runtime reverted.",
+            "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · 7 alternating-order AB/BA pairs vs `v1-query-api` `a02c824` · 2026-12"
+          },
+          {
+            "id": "297.1",
+            "source": "297",
+            "text": "Extending exp 292's WireResultSet schema mirror to the writer isolate improves 15-col 1-row tx.select+consume by -13.4% (5.30 -> 4.59 us, 7/7 wins), 15-col 10-row tx.select+consume by -8.6% (9.29 -> 8.49 us, 7/7 wins), and 1-col tx.select guard by -3.5% (3.81 -> 3.67 us, 5/7 wins).",
+            "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · 7 alternating-order AB/BA pairs vs `v1-query-api` `8598470` · 2026-12"
+          },
+          {
+            "id": "299.1",
+            "source": "299",
+            "text": "Dynamically sizing read_tables and dep_columns on resqlite_cached_stmt cuts peak RSS across 5 warmed 128-statement connections by -1.58 MB (-5.6%, 28,656 -> 27,040 KiB, 5/5 wins) and improves rotating statement read latency by -3.3% / -5.2% at 64 statements (11/14 wins), -3.6% / -5.4% at 128 statements (9/14 wins), and -3.6% at 16 statements (5/7 wins), with point1 (-1.1%) and churn_unique (+1.8%) neutral.",
+            "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · two 7-pair AB/BA latency sweeps + 5-pair AB/BA peak-RSS sweep vs `v1-query-api` `6fb001c` · 2026-12"
           }
         ],
         "superseded": [
@@ -6128,6 +6230,340 @@
         "`benchmark/experiments/stream_rerun_latency.dart` has now caught two distinct defects in two experiments (exp 249's verdict, and this run's flush-policy starvation in its first collection). Keep running it on any stream-dispatch change, and keep both of its scenarios: the heterogeneous one is what caught the defect."
       ],
       "outcomeNote": "Moonshot. The mechanism worked and the prize was not there. Streaming the batch's replies reverses the emission-latency regression exp 249 was rejected for, confirming that rejection's own account of itself; with the reply fixed, cutting fan-out rerun messages 24:1 and replies 4:1 moves backlog drain by nothing, which closes the batching family from the throughput side that exp 249 never measured. Runtime reverted, prototype at `archive/exp-287`."
+    },
+    "288": {
+      "directions": [
+        "result-transfer-shape"
+      ],
+      "outcomeClass": "accepted",
+      "outcomeReason": "performance",
+      "changedBeliefs": [
+        "RowSchema.indexOf's identical() scan for <= 32 columns was effectively dead on real SQLite queries: column names decoded from sqlite3_column_name and deep-copied across SendPort are == to caller string literals but never identical(), so every cell read in a multi-thousand-row loop missed the identity scan and fell through to HashMap lookup.",
+        "Self-interning names[idx] = name on the first HashMap hit (after ensuring RowSchema owns a mutable fixed-length names list) activates the identical() fast path for rows 1..N without changing any public Map/Row contract."
+      ],
+      "claims": [
+        {
+          "id": "288.1",
+          "text": "Self-interning the caller's lookup key into RowSchema.names on first HashMap hit for schemas of at most 32 columns reduces 15-column 10,000-row literal lookup time by -67.4% (2928 -> 954 us, 7/7 wins, 3.07x faster), full 6-column 5,000-row select-and-consume by -19.7% (1842 -> 1479 us, 7/7 wins), multi-view reactive projection by -11.2% (6/7 wins), and downstream Loonie 20k-tx fxbook_select_and_convert_20000 by -14.9% (272.07 -> 231.62 ms), with 1-row guards neutral.",
+          "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · 7 alternating-order AB/BA pairs vs `v1-query-api` `ff45d03` · 2026-12"
+        }
+      ],
+      "nextSignals": [
+        "Closed immediately by exp 292: persisting the same RowSchema instance per (worker, schemaId) on the main isolate carries exp 288's self-interned literals across queries so even row 0 of 1-row point reads hits identical()."
+      ]
+    },
+    "289": {
+      "directions": [
+        "transaction-control-paths",
+        "stream-rerun-dispatch"
+      ],
+      "outcomeClass": "accepted",
+      "outcomeReason": "performance",
+      "changedBeliefs": [
+        "ReaderLease.release() does not need to await a cross-isolate ROLLBACK reply: Dart SendPort delivery to a single worker isolate is strictly FIFO, so enqueuing EndReadTransactionRequest(expectReply: false) guarantees ROLLBACK runs before the slot's next query while letting release() return null synchronously when idle.",
+        "Fire-and-forget ROLLBACK only requires a shutdown fence (_hasPendingRollback -> synchronous expectReply: true in _WorkerSlot.close()) so an immediate db.close() after db.query() never races resqliteClose."
+      ],
+      "claims": [
+        {
+          "id": "289.1",
+          "text": "Sending EndReadTransactionRequest fire-and-forget on ReaderLease.release() (with a synchronous close() fence when _hasPendingRollback is set) reduces 2-select db.query().get() by -10.9% (15.08 -> 13.44 us, 5/7 wins), 4-select db.query().get() by -6.7% (23.56 -> 21.97 us, 6/7 wins), and 4x parallel db.query() snapshots by -14.2% (71.98 -> 61.74 us, 6/7 wins), while keeping standalone point_select_1row neutral (-1.1%).",
+          "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · 7 alternating-order AB/BA pairs vs `v1-query-api` `ff45d03` · 2026-12"
+        }
+      ],
+      "nextSignals": [
+        "The same FIFO property on a leased worker SendPort applies to concurrent reads inside a db.query() body — pursued and shipped in exp 293."
+      ]
+    },
+    "290": {
+      "directions": [
+        "stream-rerun-dispatch",
+        "result-transfer-shape"
+      ],
+      "outcomeClass": "accepted",
+      "outcomeReason": "performance",
+      "changedBeliefs": [
+        "Because native get_or_prepare_reader already serves cached read_tables and dep_columns straight from reader->last_entry on cache hits, a monotonic per-reader uint64_t prepare_seq assigned on cache insert has the exact lifetime and invalidation semantics of the C dependency cache.",
+        "Skipping FFI dependency marshaling and SendPort dep-graph copying when knownDepsSeq matches stmtSeq removes the bulk of per-rerun dependency overhead on view-heavy db.query().stream() blocks while preserving dynamic branch tracking."
+      ],
+      "claims": [
+        {
+          "id": "290.1",
+          "text": "Caching per-SQL TableDependencies on _WorkerSlot keyed by a monotonic native prepare_seq (resqlite_reader_last_stmt_seq) and skipping FFI/SendPort dependency transfer on warm SelectRowsWithDeps / SelectBytesWithDeps hits reduces view-heavy db.query().stream() reruns by -16.2% (159.85 -> 133.90 us, 7/7 wins) with standalone point reads neutral (+1.1%).",
+          "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · 7 alternating-order AB/BA pairs vs `v1-query-api` `ff45d03` · 2026-12"
+        }
+      ],
+      "nextSignals": [
+        "Because warm hits now return pointer-identical cached TableDependencies instances on the main isolate, SnapshotReader and StreamEngine can short-circuit unchanged dependency sets in O(1) — pursued and shipped in exp 295."
+      ]
+    },
+    "291": {
+      "directions": [
+        "result-transfer-shape"
+      ],
+      "outcomeClass": "rejected",
+      "outcomeReason": "below_signal",
+      "changedBeliefs": [
+        "Post-exp-183 json_buf doubling reallocs are a negligible share (~50-60 us, ~1.3-1.5%) of a 4.2 ms 2 MB selectBytes() call on macOS arm64; JSON formatting dominates total wall and libmalloc extends large buffers cheaply, so per-statement json_buf pre-sizing does not repay persistent native cache state."
+      ],
+      "claims": [
+        {
+          "id": "291.1",
+          "text": "Pre-sizing reader->json_buf from a two-execution minimum byte hint stored on resqlite_cached_stmt moved post-shrink 2 MB selectBytes() by only -1.3% (4107 -> 4054 us, 5/7 wins) and -1.5% (4231 -> 4168 us, 7/7 wins), below the threshold needed to justify persistent native cache state; runtime reverted.",
+          "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · 7 alternating-order AB/BA pairs vs `v1-query-api` `ff45d03` · 2026-12"
+        }
+      ],
+      "nextSignals": [
+        "Do not reopen json_buf pre-sizing on macOS unless JSON serialization itself becomes ~5x faster or a platform allocator (e.g. Android/Windows) shows multi-hundred-microsecond realloc stalls."
+      ]
+    },
+    "292": {
+      "directions": [
+        "result-transfer-shape"
+      ],
+      "outcomeClass": "accepted",
+      "outcomeReason": "performance",
+      "changedBeliefs": [
+        "Mirroring each worker's 128-entry schemaCache on _WorkerSlot by monotonic schemaId (with exact eviction propagation and sacrifice/crash/close clearing) lets warm select replies omit RowSchema, its HashMap, and column-name strings from SendPort graph copies entirely.",
+        "Sharing one RowSchema instance on the main isolate across calls makes exp 288's literal self-interning persist across queries, collapsing 15 literal column reads on row 0 of a 1-row result from +0.72 us down to +0.01 us."
+      ],
+      "claims": [
+        {
+          "id": "292.1",
+          "text": "Mirroring RowSchema by monotonic per-worker schemaId on _WorkerSlot via WireResultSet improves 15-col 1-row select+consume by -12.9% / -8.7% across two independent 7-pair AOT sweeps (11/14 wins), 15-col 10-row reads by -5.4% / -2.6% (14/14 wins), and 4-select db.query() by -12.4% / -2.3% (10/14 wins), while 1-col, 5k-row, and 75k-slot sacrifice guards stay faster or neutral.",
+          "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · two independent 7-pair AB/BA sweeps vs `v1-query-api` `7775d29` · 2026-12",
+          "edges": [
+            {
+              "type": "dependsOn",
+              "target": "288.1"
+            }
+          ]
+        },
+        {
+          "id": "292.2",
+          "text": "On 15-col 1-row reads (6.80 -> 5.92 us, -0.88 us total), skipping the SendPort RowSchema/HashMap copy accounts for -0.17 us (fetch-only 6.08 -> 5.91 us) and persisting exp 288's literal self-interning across queries accounts for the remaining -0.71 us (reducing 15 literal row-0 lookups from +0.72 us to +0.01 us).",
+          "conditions": "arm64 macOS 27.2.1 · Dart 3.14.1 · AOT CLI · `point_15col_1row_fetch` vs `point_15col_1row_read` decomposition · 2026-12",
+          "edges": [
+            {
+              "type": "dependsOn",
+              "target": "288.1"
+            }
+          ]
+        }
+      ],
+      "nextSignals": [
+        "The writer isolate (tx.select) still uses RawQueryResult.toResultSet() and sends RowSchema on every call; if read-heavy write transactions emerge as a hot path, the same WireResultSet mirror applies directly to the writer port."
+      ]
+    },
+    "293": {
+      "directions": [
+        "transaction-control-paths",
+        "stream-rerun-dispatch"
+      ],
+      "outcomeClass": "accepted",
+      "outcomeReason": "performance",
+      "changedBeliefs": [
+        "Unlike exp 213's rejected tx.execute write coalescing, concurrent reads inside db.query((r) async { ... }) via Future.wait / (r.select(...), ...).wait are a primary 1.0 API pattern and require no hidden transaction batching: pipelining over the leased worker's FIFO SendPort preserves exact snapshot semantics and per-call error isolation.",
+        "Replacing ReaderLease._serialized with an _inFlight counter + lazy _pipelinedCompleters queue on _WorkerSlot also removes a per-query Completer and async frame from sequential await db.query() calls."
+      ],
+      "claims": [
+        {
+          "id": "293.1",
+          "text": "Pipelining concurrent ReaderLease reads over _WorkerSlot's FIFO SendPort (requestPipelined + lazy _pipelinedCompleters) improves 4-select concurrent db.query().stream() reruns by -20.1% (104.00 -> 83.10 us, 7/7 wins), 6-select .wait snapshots by -14.2% (63.40 -> 54.42 us, 7/7 wins), 4-select .wait snapshots by -13.2% (38.39 -> 33.33 us, 7/7 wins), and sequential 4-select db.query() by -3.4% (23.70 -> 22.90 us, 6/7 wins), with standalone point reads neutral (+1.1%).",
+          "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · 7 alternating-order AB/BA pairs vs `v1-query-api` `a3cce07` · 2026-12",
+          "edges": [
+            {
+              "type": "dependsOn",
+              "target": "289.1"
+            }
+          ]
+        }
+      ],
+      "nextSignals": [
+        "Keep testing error isolation under ParallelWaitError and early body throws with unawaited reads whenever ReaderLease or _WorkerSlot reply handling changes."
+      ]
+    },
+    "294": {
+      "directions": [
+        "result-transfer-shape"
+      ],
+      "outcomeClass": "rejected",
+      "outcomeReason": "regression",
+      "changedBeliefs": [
+        "On short ASCII strings (3-16 B), fusing exp 259's native ASCII check with copying bytes into a persistent 4 KiB native scratch view so Dart can call String.fromCharCodes(view, start, end) regresses against Pointer.fromAddress().asTypedList(len) + String.fromCharCodes(view): the 3-arg slice overload plus speculative C writes cost more than the short-lived external Uint8List wrapper allocation.",
+        "Speculative copying during ASCII classification also penalizes non-ASCII UTF-8 cells (+2.2%) because bytes are written to scratch before discovering a high bit."
+      ],
+      "claims": [
+        {
+          "id": "294.1",
+          "text": "Packing short (<= 256 B) ASCII TEXT cells into a persistent 4 KiB native scratch buffer during resqlite_step_row_packed improved ascii_8col_3k by -4.6% (1313 -> 1252 us, 7/7 wins) but regressed short 3-16 B ASCII (ascii_6col_5k) by +4.8% (1398 -> 1465 us, 0/7 wins) and leaned +2.2% slower on UTF-8 (313 -> 320 us, 2/7 wins); runtime reverted.",
+          "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · 7 alternating-order AB/BA pairs vs `v1-query-api` `a02c824` · 2026-12"
+        }
+      ],
+      "nextSignals": [
+        "Do not try to beat Dart's 0-offset String.fromCharCodes(asTypedList(len)) by copying short strings into a scratch buffer unless a Dart VM intrinsic exists for direct native-pointer one-byte string allocation without an intermediate view."
+      ]
+    },
+    "295": {
+      "directions": [
+        "stream-rerun-dispatch"
+      ],
+      "outcomeClass": "accepted",
+      "outcomeReason": "performance",
+      "changedBeliefs": [
+        "Because exp 290 caches pointer-identical TableDependencies on _WorkerSlot and exp 293 preserves FIFO completion order, warm db.query().stream() reruns can match their dependency sequence in O(1) by pointer identity inside SnapshotReader, avoiding _dependencies map allocation, column-set unions, and _tableIndex tear-down/re-insertion entirely.",
+        "Pairing prefix-replay fallback in SnapshotReader with a structural equality guard in StreamEngine._updateDependencies preserves exact dynamic-branch tracking with zero miss-path tax (-0.1% when flipping branches every write)."
+      ],
+      "claims": [
+        {
+          "id": "295.1",
+          "text": "Fast-matching expected cached TableDependencies by pointer identity in SnapshotReader (plus a structural equality guard in StreamEngine._updateDependencies) reduces 8-table multi-query db.query().stream() reruns by -4.1% (81.80 -> 78.44 us, 7/7 wins) and 32-stream fan-out by -2.0% (1396.60 -> 1368.20 us, 5/7 wins), while a dynamic-branching guard that flips tables every write stays neutral (-0.1%).",
+          "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · 7 alternating-order AB/BA pairs vs `v1-query-api` `a02c824` · 2026-12",
+          "edges": [
+            {
+              "type": "dependsOn",
+              "target": "290.1"
+            },
+            {
+              "type": "dependsOn",
+              "target": "293.1"
+            }
+          ]
+        },
+        {
+          "id": "295.2",
+          "text": "Combined across the 1.0.0 performance wave (Exps 288, 289, 290, 292, 293, 295; `669f50d` vs `ff45d03`), 7-pair AOT AB/BA improves 15-col 10k-row lookup by -67.7% (7/7), 8-view db.query().stream() reruns by -31.3% (7/7), 2-select db.query().get() by -25.2% (7/7), mixed reactive projection by -18.3% (7/7), 6-col 5k-row consume by -18.0% (7/7), 4-select db.query().get() by -17.9% (7/7), 4x parallel snapshots by -17.6% (7/7), and 2-select query stream reruns by -13.1% (6/7), with all guards neutral or faster.",
+          "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · 7 alternating-order AB/BA pairs (`669f50d` vs `ff45d03`) · 2026-12",
+          "edges": [
+            {
+              "type": "dependsOn",
+              "target": "288.1"
+            },
+            {
+              "type": "dependsOn",
+              "target": "289.1"
+            },
+            {
+              "type": "dependsOn",
+              "target": "290.1"
+            },
+            {
+              "type": "dependsOn",
+              "target": "292.1"
+            },
+            {
+              "type": "dependsOn",
+              "target": "293.1"
+            },
+            {
+              "type": "dependsOn",
+              "target": "295.1"
+            }
+          ]
+        }
+      ],
+      "nextSignals": [
+        "All six accepted 1.0.0 read/query/stream optimizations are now landed and covered by tests; next performance work should wait for post-1.0 real-world production traces before opening new micro-paths."
+      ]
+    },
+    "296": {
+      "directions": [
+        "transaction-control-paths"
+      ],
+      "outcomeClass": "accepted",
+      "outcomeReason": "performance",
+      "changedBeliefs": [
+        "Sending BeginRequest fire-and-forget onto the writer isolate's FIFO SendPort removes the BEGIN IMMEDIATE / SAVEPOINT cross-isolate round trip on every db.transaction() and nested tx.transaction() without changing lock-acquisition timing or empty-transaction semantics (unlike exp 212's lazy-begin deferral).",
+        "Latching a failed fire-and-forget BEGIN/SAVEPOINT on _WriterState (failedBeginDepth + failedBeginError) and unwinding it on COMMIT/ROLLBACK preserves exact ResqliteTransactionException propagation under SQLITE_BUSY and clean depth-0 recovery."
+      ],
+      "claims": [
+        {
+          "id": "296.1",
+          "text": "Sending BeginRequest(expectReply: false) fire-and-forget on the writer's FIFO SendPort improves empty db.transaction() by -29.0% (9.60 -> 6.81 us, 7/7 wins), 5x nested savepoints by -19.6% (82.17 -> 66.10 us, 7/7 wins), read-modify-write tx by -10.1% (32.98 -> 29.65 us, 7/7 wins), 1-write tx by -10.0% (28.48 -> 25.62 us, 6/7 wins), and 3-write tx by -9.2% (37.25 -> 33.83 us, 7/7 wins), with standalone execute faster (-3.7%, 6/7 wins).",
+          "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · 7 alternating-order AB/BA pairs vs `v1-query-api` `22df2e9` · 2026-12",
+          "edges": [
+            {
+              "type": "dependsOn",
+              "target": "289.1"
+            }
+          ]
+        }
+      ],
+      "nextSignals": [
+        "Both top-level BEGIN IMMEDIATE and nested SAVEPOINT entry hops are now eliminated; COMMIT remains a required synchronous boundary to confirm durability and harvest dirty tables."
+      ]
+    },
+    "297": {
+      "directions": [
+        "result-transfer-shape"
+      ],
+      "outcomeClass": "accepted",
+      "outcomeReason": "performance",
+      "changedBeliefs": [
+        "Sharing WireResultSet.materialize between ReaderPool and Writer gives tx.select() the same schemaId RowSchema mirror and cross-query literal self-interning persistence as ReaderPool with minimal code (net +17 lines across lib/)."
+      ],
+      "claims": [
+        {
+          "id": "297.1",
+          "text": "Extending exp 292's WireResultSet schema mirror to the writer isolate improves 15-col 1-row tx.select+consume by -13.4% (5.30 -> 4.59 us, 7/7 wins), 15-col 10-row tx.select+consume by -8.6% (9.29 -> 8.49 us, 7/7 wins), and 1-col tx.select guard by -3.5% (3.81 -> 3.67 us, 5/7 wins).",
+          "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · 7 alternating-order AB/BA pairs vs `v1-query-api` `8598470` · 2026-12",
+          "edges": [
+            {
+              "type": "dependsOn",
+              "target": "292.1"
+            }
+          ]
+        }
+      ],
+      "nextSignals": [
+        "All isolate-to-main row read paths (ReaderPool and Writer) now use WireResultSet schema mirroring."
+      ]
+    },
+    "298": {
+      "directions": [
+        "stream-rerun-dispatch"
+      ],
+      "outcomeClass": "rejected",
+      "outcomeReason": "below_signal",
+      "changedBeliefs": [
+        "Removing the async Future wrapper on StreamEngine.onDependencyChanges, the per-write dirtyEntries Set, and _flushQueue's temporary dequeued List produces <= 1.7% movement on 100-stream dirty writes and flat/noisy results on 0-stream and column-elided writes, confirming exp 121's bound that invalidation collection allocations are not a material bottleneck."
+      ],
+      "claims": [
+        {
+          "id": "298.1",
+          "text": "Converting StreamEngine.onDependencyChanges to synchronous void and eliminating dirtyEntries and _flushQueue list allocations moved 100-stream dirty writes by -1.7% (63.02 -> 61.92 us, 5/7 wins), col-elided 100-stream writes by +0.3%, 0-stream writes by -0.6%, and 1-stream emit by +2.3%; rejected below signal and reverted.",
+          "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · 7 alternating-order AB/BA pairs vs `v1-query-api` `6fb001c` · 2026-12"
+        }
+      ],
+      "nextSignals": [
+        "Do not reopen StreamEngine.onDependencyChanges / _flushQueue allocation trimming without a trace showing thousands of active streams dominating main-isolate write wall."
+      ]
+    },
+    "299": {
+      "directions": [
+        "result-transfer-shape"
+      ],
+      "outcomeClass": "accepted",
+      "outcomeReason": "performance",
+      "changedBeliefs": [
+        "Replacing resqlite_cached_stmt's fixed inline read_tables[64] (512 B) and dep_columns[64] (1,024 B) arrays with prepare-time dynamic allocations shrinks each cache slot ~15x (1,632 B -> ~104 B), packing all 128 headers into ~13 KiB (L1d-resident) and eliminating ~1.58 MB of peak RSS across 5 warmed connections.",
+        "The ~15x smaller stride and promote-by-swap size (4,896 B -> ~312 B) delivers a reproduced -3.3% to -5.4% latency win on 16-128 rotating statement workloads while keeping churn-unique cold prepares within noise (+1.8%)."
+      ],
+      "claims": [
+        {
+          "id": "299.1",
+          "text": "Dynamically sizing read_tables and dep_columns on resqlite_cached_stmt cuts peak RSS across 5 warmed 128-statement connections by -1.58 MB (-5.6%, 28,656 -> 27,040 KiB, 5/5 wins) and improves rotating statement read latency by -3.3% / -5.2% at 64 statements (11/14 wins), -3.6% / -5.4% at 128 statements (9/14 wins), and -3.6% at 16 statements (5/7 wins), with point1 (-1.1%) and churn_unique (+1.8%) neutral.",
+          "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · two 7-pair AB/BA latency sweeps + 5-pair AB/BA peak-RSS sweep vs `v1-query-api` `6fb001c` · 2026-12",
+          "edges": [
+            {
+              "type": "dependsOn",
+              "target": "267.1"
+            }
+          ]
+        }
+      ],
+      "nextSignals": [
+        "With each resqlite_cached_stmt down to ~104 B (~13 KiB per 128-entry connection), raising STMT_CACHE_MAX further if a downstream trace exceeds 128 hot statements is now cheap in both RSS and L1/L2 cache stride."
+      ]
     }
   }
 }
