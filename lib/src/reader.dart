@@ -1,9 +1,6 @@
-import 'dart:async';
-import 'dart:typed_data';
+part of 'database.dart';
 
-import 'dependency_tracking.dart';
-import 'reader/reader_pool.dart';
-import 'transaction.dart';
+const _activeReaderZoneKey = #_resqliteActiveReader;
 
 /// The result of [SqlQuery.bytes] and [Reader.selectBytes]: the JSON-encoded
 /// result [bytes] and the [rowCount] of rows serialized into them.
@@ -23,21 +20,18 @@ final class BytesResult {
 
 /// A read-only handle executing queries against a consistent database state.
 ///
-/// Passed to callbacks in `Database.query((r) async { ... })` (running on the
-/// reader pool inside a `BEGIN DEFERRED` snapshot) and implemented by
-/// [Transaction] (running on the writer connection so reads see uncommitted
-/// writes).
+/// Passed to callbacks in [Database.query] (running on the reader pool inside
+/// a `BEGIN DEFERRED` snapshot) and implemented by [Transaction] (running on
+/// the writer connection so reads see uncommitted writes).
 ///
 /// Shared read helpers can accept [Reader] once and work seamlessly inside
 /// both multi-query read snapshots and write transactions.
 abstract interface class Reader {
-  /// Zone key storing the active [Reader] when inside a `Database.query` body.
-  static const currentZoneKey = #_activeReader;
-
-  /// Returns the current [Reader] if executing inside a `Database.query` body
-  /// or a `Database.transaction` body (since [Transaction] implements [Reader]).
+  /// Returns the current [Reader] if executing inside a [Database.query] body
+  /// or a [Database.transaction] body (since [Transaction] implements
+  /// [Reader]).
   static Reader? get current =>
-      (Zone.current[currentZoneKey] as Reader?) ?? Transaction.current;
+      (Zone.current[_activeReaderZoneKey] as Reader?) ?? Transaction.current;
 
   /// Runs a read query and returns all matching rows.
   Future<List<Map<String, Object?>>> select(
@@ -75,6 +69,7 @@ final class SnapshotReader implements Reader {
 
   bool _active = true;
   bool _depsMatched;
+  bool _prefixMaterialized = false;
   int _matchIndex = 0;
   bool _unknownDependencies = false;
   TableDependencies? _firstDep;
@@ -92,6 +87,15 @@ final class SnapshotReader implements Reader {
     }
   }
 
+  void _materializeMatchedPrefixIfNeeded() {
+    if (_prefixMaterialized || !_depsMatched || _matchIndex == 0) return;
+    _prefixMaterialized = true;
+    final expected = _expectedDeps!;
+    for (var i = 0; i < _matchIndex; i++) {
+      _collectDep(expected[i]);
+    }
+  }
+
   void _mergeDependencies(TableDependencies deps) {
     if (_depsMatched) {
       final expected = _expectedDeps!;
@@ -105,10 +109,8 @@ final class SnapshotReader implements Reader {
       }
       // Dependency sequence diverged (dynamic branch or different worker slot):
       // replay the matched prefix and fall back to full dependency collection.
+      _materializeMatchedPrefixIfNeeded();
       _depsMatched = false;
-      for (var i = 0; i < _matchIndex; i++) {
-        _collectDep(expected[i]);
-      }
     }
     _collectDep(deps);
   }
@@ -157,12 +159,15 @@ final class SnapshotReader implements Reader {
 
   /// Distinct [TableDependencies] objects observed in order during full
   /// collection (`null` if native tracking fell back to unknown).
-  List<TableDependencies>? get observedDependencies =>
-      _unknownDependencies ? null : (_observedDeps ?? const []);
+  List<TableDependencies>? get observedDependencies {
+    _materializeMatchedPrefixIfNeeded();
+    return _unknownDependencies ? null : (_observedDeps ?? const []);
+  }
 
   /// The union of all table and column dependencies observed across every
   /// [select] and [selectBytes] executed on this reader.
   TableDependencies get collectedDependencies {
+    _materializeMatchedPrefixIfNeeded();
     if (_unknownDependencies) return TableDependencies.unknown;
     final map = _dependencies;
     if (map == null || map.isEmpty) return TableDependencies.none;

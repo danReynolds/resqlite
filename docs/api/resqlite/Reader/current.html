@@ -67,15 +67,16 @@
     </section>
     
 <section class="desc markdown">
-  <p>Returns the current <a href="../../resqlite/Reader-class.html">Reader</a> if executing inside a <code>Database.query</code> body
-or a <code>Database.transaction</code> body (since <a href="../../resqlite/Transaction-class.html">Transaction</a> implements <a href="../../resqlite/Reader-class.html">Reader</a>).</p>
+  <p>Returns the current <a href="../../resqlite/Reader-class.html">Reader</a> if executing inside a <a href="../../resqlite/Database/query.html">Database.query</a> body
+or a <a href="../../resqlite/Database/transaction.html">Database.transaction</a> body (since <a href="../../resqlite/Transaction-class.html">Transaction</a> implements
+<a href="../../resqlite/Reader-class.html">Reader</a>).</p>
 </section>
 
     
 <section class="summary source-code" id="source">
   <h2><span>Implementation</span></h2>
   <pre class="language-dart"><code class="language-dart">static Reader? get current =&gt;
-    (Zone.current[currentZoneKey] as Reader?) ?? Transaction.current;</code></pre>
+    (Zone.current[_activeReaderZoneKey] as Reader?) ?? Transaction.current;</code></pre>
 </section>
 
   </section>

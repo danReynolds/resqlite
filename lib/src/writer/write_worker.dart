@@ -272,6 +272,22 @@ void writerEntrypoint(List<Object> args) {
           message.replyPort.send(true);
       }
     } on ResqliteException catch (e) {
+      if (message is BeginRequest && !message.expectReply) {
+        // Fire-and-forget begin has no completer in Writer._pending — never
+        // send a reply (which would desync every future FIFO response). Latch
+        // the failure so the next statement or COMMIT surfaces it cleanly.
+        state.txDepth++;
+        if (state.failedBeginError == null) {
+          state.failedBeginDepth = state.txDepth;
+          state.failedBeginError = e is ResqliteTransactionException
+              ? e
+              : ResqliteTransactionException(
+                  e.message,
+                  operation: state.txDepth == 1 ? 'begin' : 'savepoint',
+                );
+        }
+        return;
+      }
       // Same-group isolates (Isolate.spawn) deep-copy objects across
       // SendPort, so we send the typed exception directly. The main
       // isolate receives the exact subtype (ResqliteQueryException,
@@ -291,12 +307,21 @@ void writerEntrypoint(List<Object> args) {
           ),
         );
       }
-    } on Error catch (e, st) {
-      // Errors (StackOverflowError, OutOfMemoryError, assertion failures,
-      // etc.) indicate bugs or unrecoverable VM state — not query errors.
-      // We cannot rethrow from an isolate event handler without crashing
-      // the isolate and leaving the main side hanging on a reply, so we
-      // wrap as a ResqliteException and continue.
+    } on Object catch (e, st) {
+      if (message is BeginRequest && !message.expectReply) {
+        state.txDepth++;
+        if (state.failedBeginError == null) {
+          state.failedBeginDepth = state.txDepth;
+          state.failedBeginError = ResqliteTransactionException(
+            'Internal error in writer isolate: $e\n$st',
+            operation: state.txDepth == 1 ? 'begin' : 'savepoint',
+          );
+        }
+        return;
+      }
+      // Catch both non-ResqliteException Exceptions (e.g. FormatException on
+      // invalid UTF-8) and Errors so nothing can escape the port handler and
+      // kill the writer isolate.
       message.replyPort.send(
         ResqliteException('Internal error in writer isolate: $e\n$st'),
       );
@@ -532,8 +557,12 @@ void _handleCommit(_WriterState state, CommitRequest msg) {
     );
   } else {
     final sp = 'RELEASE s$newDepth'.toNativeUtf8();
-    final rc = resqliteExec(state.dbHandle, sp);
-    calloc.free(sp);
+    final int rc;
+    try {
+      rc = resqliteExec(state.dbHandle, sp);
+    } finally {
+      calloc.free(sp);
+    }
     if (rc != 0) {
       final errMsg = resqliteErrmsg(state.dbHandle).toDartString();
       // RELEASE failed — the savepoint is still live in SQLite.
@@ -553,11 +582,17 @@ void _handleCommit(_WriterState state, CommitRequest msg) {
       // Errors from the cleanup itself are swallowed — we are already
       // returning an error and cannot surface two.
       final rollbackSp = 'ROLLBACK TO s$newDepth'.toNativeUtf8();
+      try {
+        resqliteExec(state.dbHandle, rollbackSp);
+      } finally {
+        calloc.free(rollbackSp);
+      }
       final releaseSp = 'RELEASE s$newDepth'.toNativeUtf8();
-      resqliteExec(state.dbHandle, rollbackSp);
-      resqliteExec(state.dbHandle, releaseSp);
-      calloc.free(rollbackSp);
-      calloc.free(releaseSp);
+      try {
+        resqliteExec(state.dbHandle, releaseSp);
+      } finally {
+        calloc.free(releaseSp);
+      }
       state.txDepth = newDepth;
       throw ResqliteTransactionException(
         errMsg,
@@ -607,11 +642,19 @@ void _handleRollback(_WriterState state, RollbackRequest msg) {
     // ROLLBACK TO undoes changes since the savepoint; RELEASE then
     // removes the savepoint from SQLite's stack.
     final rollbackSp = 'ROLLBACK TO s$newDepth'.toNativeUtf8();
+    final int rc1;
+    try {
+      rc1 = resqliteExec(state.dbHandle, rollbackSp);
+    } finally {
+      calloc.free(rollbackSp);
+    }
     final releaseSp = 'RELEASE s$newDepth'.toNativeUtf8();
-    final rc1 = resqliteExec(state.dbHandle, rollbackSp);
-    final rc2 = resqliteExec(state.dbHandle, releaseSp);
-    calloc.free(rollbackSp);
-    calloc.free(releaseSp);
+    final int rc2;
+    try {
+      rc2 = resqliteExec(state.dbHandle, releaseSp);
+    } finally {
+      calloc.free(releaseSp);
+    }
     state.txDepth = newDepth;
     if (rc1 != 0) {
       throw ResqliteTransactionException(

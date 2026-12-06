@@ -28,6 +28,12 @@ import 'row.dart';
 )
 external int sqlite3ColumnCount(ffi.Pointer<ffi.Void> stmt);
 
+@ffi.Native<ffi.Int Function(ffi.Pointer<ffi.Void>)>(
+  symbol: 'sqlite3_reset',
+  isLeaf: true,
+)
+external int sqlite3Reset(ffi.Pointer<ffi.Void> stmt);
+
 @ffi.Native<ffi.Pointer<Utf8> Function(ffi.Pointer<ffi.Void>, ffi.Int)>(
   symbol: 'sqlite3_column_name',
   isLeaf: true,
@@ -189,6 +195,7 @@ Never _throwStepException(ffi.Pointer<ffi.Void> stmt, String sql, int rc) {
   final message = db == ffi.nullptr
       ? 'sqlite3_step failed with code $rc'
       : sqlite3Errmsg(db).toDartString();
+  sqlite3Reset(stmt);
   throw ResqliteQueryException(message, sql: sql, sqliteCode: rc);
 }
 
@@ -269,7 +276,7 @@ final class CachedSchema {
   final List<String> columnNames;
 
   RowSchema? _schema;
-  RowSchema get schema => _schema ??= RowSchema.owned(columnNames);
+  RowSchema get schema => _schema ??= createOwnedRowSchema(columnNames);
 
   /// Whether [columnNames] has been sent to the main isolate for [schemaId].
   /// Flipped only when building a non-sacrificing wire reply after decode
@@ -452,7 +459,7 @@ final class RawQueryResult {
   /// Threads [hasWrappedCells] across the isolate hop so the main-isolate
   /// receive boundary knows whether [materializeTransferableBlobCells] has any
   /// work; build decode-derived [ResultSet]s through this, not by hand.
-  ResultSet toResultSet() => ResultSet(
+  ResultSet toResultSet() => createResultSet(
     values,
     cachedSchema.schema,
     rowCount,
@@ -533,62 +540,71 @@ RawQueryResult decodeQuery(
   var hasWrappedCells = false;
 
   var rc = resqliteStepRow(stmt, colCount, buf);
-  while (rc == sqliteRow) {
-    rowCount++;
-    if (writeIdx + colCount > values.length) {
-      values.length = grownSlots(colCount, values.length, hint);
-    }
-    for (var i = 0; i < colCount; i++) {
-      final i32Base = i * cellI32s;
-      final i64Base = i * cellI64s;
-      final type = cellsI32[i32Base + typeI32];
+  try {
+    while (rc == sqliteRow) {
+      rowCount++;
+      if (writeIdx + colCount > values.length) {
+        values.length = grownSlots(colCount, values.length, hint);
+      }
+      for (var i = 0; i < colCount; i++) {
+        final i32Base = i * cellI32s;
+        final i64Base = i * cellI64s;
+        final type = cellsI32[i32Base + typeI32];
 
-      switch (type) {
-        case sqliteInteger:
-          values[writeIdx++] = cellsI64[i64Base + valI64];
-        case sqliteFloat:
-          values[writeIdx++] = cellsF64[i64Base + valI64];
-        case sqliteTextAscii:
-          final textLen = cellsI32[i32Base + lenI32];
-          if (textLen == 0) {
-            values[writeIdx++] = '';
-          } else {
-            values[writeIdx++] = String.fromCharCodes(
+        switch (type) {
+          case sqliteInteger:
+            values[writeIdx++] = cellsI64[i64Base + valI64];
+          case sqliteFloat:
+            values[writeIdx++] = cellsF64[i64Base + valI64];
+          case sqliteTextAscii:
+            final textLen = cellsI32[i32Base + lenI32];
+            if (textLen == 0) {
+              values[writeIdx++] = '';
+            } else {
+              values[writeIdx++] = String.fromCharCodes(
+                ffi.Pointer<ffi.Uint8>.fromAddress(
+                  cellsI64[i64Base + valI64],
+                ).asTypedList(textLen),
+              );
+            }
+          case sqliteText:
+            // Reported only when the native scan found a byte >= 0x80, so this
+            // arm goes straight to UTF-8. Empty text always classifies as ASCII.
+            values[writeIdx++] = utf8.decode(
               ffi.Pointer<ffi.Uint8>.fromAddress(
                 cellsI64[i64Base + valI64],
-              ).asTypedList(textLen),
+              ).asTypedList(cellsI32[i32Base + lenI32]),
             );
-          }
-        case sqliteText:
-          // Reported only when the native scan found a byte >= 0x80, so this
-          // arm goes straight to UTF-8. Empty text always classifies as ASCII.
-          values[writeIdx++] = utf8.decode(
-            ffi.Pointer<ffi.Uint8>.fromAddress(
-              cellsI64[i64Base + valI64],
-            ).asTypedList(cellsI32[i32Base + lenI32]),
-          );
-        case sqliteBlob:
-          final blobAddr = cellsI64[i64Base + valI64];
-          final blobLen = cellsI32[i32Base + lenI32];
-          if (blobLen == 0) {
-            values[writeIdx++] = Uint8List(0);
-          } else if (blobLen >= BlobTransfer.cellThreshold) {
-            hasWrappedCells = true;
-            // Copies native -> external instead of native -> heap; see
-            // [BlobTransfer.cellThreshold].
-            values[writeIdx++] = TransferableTypedData.fromList([
-              ffi.Pointer<ffi.Uint8>.fromAddress(blobAddr).asTypedList(blobLen),
-            ]);
-          } else {
-            values[writeIdx++] = Uint8List.fromList(
-              ffi.Pointer<ffi.Uint8>.fromAddress(blobAddr).asTypedList(blobLen),
-            );
-          }
-        default:
-          values[writeIdx++] = null;
+          case sqliteBlob:
+            final blobAddr = cellsI64[i64Base + valI64];
+            final blobLen = cellsI32[i32Base + lenI32];
+            if (blobLen == 0) {
+              values[writeIdx++] = Uint8List(0);
+            } else if (blobLen >= BlobTransfer.cellThreshold) {
+              hasWrappedCells = true;
+              // Copies native -> external instead of native -> heap; see
+              // [BlobTransfer.cellThreshold].
+              values[writeIdx++] = TransferableTypedData.fromList([
+                ffi.Pointer<ffi.Uint8>.fromAddress(
+                  blobAddr,
+                ).asTypedList(blobLen),
+              ]);
+            } else {
+              values[writeIdx++] = Uint8List.fromList(
+                ffi.Pointer<ffi.Uint8>.fromAddress(
+                  blobAddr,
+                ).asTypedList(blobLen),
+              );
+            }
+          default:
+            values[writeIdx++] = null;
+        }
       }
+      rc = resqliteStepRow(stmt, colCount, buf);
     }
-    rc = resqliteStepRow(stmt, colCount, buf);
+  } catch (_) {
+    sqlite3Reset(stmt);
+    rethrow;
   }
   if (rc != sqliteDone) _throwStepException(stmt, sql, rc);
 
@@ -633,62 +649,71 @@ RawQueryResult decodeQuery(
   initialHashSlot.value = _fnvOffsetBasis;
 
   var rc = resqliteStepRowHash(stmt, colCount, buf, initialHashSlot);
-  while (rc == sqliteRow) {
-    rowCount++;
-    if (writeIdx + colCount > values.length) {
-      values.length = grownSlots(colCount, values.length, hint);
-    }
-    for (var i = 0; i < colCount; i++) {
-      final i32Base = i * cellI32s;
-      final i64Base = i * cellI64s;
-      final type = cellsI32[i32Base + typeI32];
+  try {
+    while (rc == sqliteRow) {
+      rowCount++;
+      if (writeIdx + colCount > values.length) {
+        values.length = grownSlots(colCount, values.length, hint);
+      }
+      for (var i = 0; i < colCount; i++) {
+        final i32Base = i * cellI32s;
+        final i64Base = i * cellI64s;
+        final type = cellsI32[i32Base + typeI32];
 
-      switch (type) {
-        case sqliteInteger:
-          values[writeIdx++] = cellsI64[i64Base + valI64];
-        case sqliteFloat:
-          values[writeIdx++] = cellsF64[i64Base + valI64];
-        case sqliteTextAscii:
-          final textLen = cellsI32[i32Base + lenI32];
-          if (textLen == 0) {
-            values[writeIdx++] = '';
-          } else {
-            values[writeIdx++] = String.fromCharCodes(
+        switch (type) {
+          case sqliteInteger:
+            values[writeIdx++] = cellsI64[i64Base + valI64];
+          case sqliteFloat:
+            values[writeIdx++] = cellsF64[i64Base + valI64];
+          case sqliteTextAscii:
+            final textLen = cellsI32[i32Base + lenI32];
+            if (textLen == 0) {
+              values[writeIdx++] = '';
+            } else {
+              values[writeIdx++] = String.fromCharCodes(
+                ffi.Pointer<ffi.Uint8>.fromAddress(
+                  cellsI64[i64Base + valI64],
+                ).asTypedList(textLen),
+              );
+            }
+          case sqliteText:
+            // Reported only when the native scan found a byte >= 0x80, so this
+            // arm goes straight to UTF-8. Empty text always classifies as ASCII.
+            values[writeIdx++] = utf8.decode(
               ffi.Pointer<ffi.Uint8>.fromAddress(
                 cellsI64[i64Base + valI64],
-              ).asTypedList(textLen),
+              ).asTypedList(cellsI32[i32Base + lenI32]),
             );
-          }
-        case sqliteText:
-          // Reported only when the native scan found a byte >= 0x80, so this
-          // arm goes straight to UTF-8. Empty text always classifies as ASCII.
-          values[writeIdx++] = utf8.decode(
-            ffi.Pointer<ffi.Uint8>.fromAddress(
-              cellsI64[i64Base + valI64],
-            ).asTypedList(cellsI32[i32Base + lenI32]),
-          );
-        case sqliteBlob:
-          final blobAddr = cellsI64[i64Base + valI64];
-          final blobLen = cellsI32[i32Base + lenI32];
-          if (blobLen == 0) {
-            values[writeIdx++] = Uint8List(0);
-          } else if (blobLen >= BlobTransfer.cellThreshold) {
-            hasWrappedCells = true;
-            // Copies native -> external instead of native -> heap; see
-            // [BlobTransfer.cellThreshold].
-            values[writeIdx++] = TransferableTypedData.fromList([
-              ffi.Pointer<ffi.Uint8>.fromAddress(blobAddr).asTypedList(blobLen),
-            ]);
-          } else {
-            values[writeIdx++] = Uint8List.fromList(
-              ffi.Pointer<ffi.Uint8>.fromAddress(blobAddr).asTypedList(blobLen),
-            );
-          }
-        default:
-          values[writeIdx++] = null;
+          case sqliteBlob:
+            final blobAddr = cellsI64[i64Base + valI64];
+            final blobLen = cellsI32[i32Base + lenI32];
+            if (blobLen == 0) {
+              values[writeIdx++] = Uint8List(0);
+            } else if (blobLen >= BlobTransfer.cellThreshold) {
+              hasWrappedCells = true;
+              // Copies native -> external instead of native -> heap; see
+              // [BlobTransfer.cellThreshold].
+              values[writeIdx++] = TransferableTypedData.fromList([
+                ffi.Pointer<ffi.Uint8>.fromAddress(
+                  blobAddr,
+                ).asTypedList(blobLen),
+              ]);
+            } else {
+              values[writeIdx++] = Uint8List.fromList(
+                ffi.Pointer<ffi.Uint8>.fromAddress(
+                  blobAddr,
+                ).asTypedList(blobLen),
+              );
+            }
+          default:
+            values[writeIdx++] = null;
+        }
       }
+      rc = resqliteStepRowHash(stmt, colCount, buf, initialHashSlot);
     }
-    rc = resqliteStepRowHash(stmt, colCount, buf, initialHashSlot);
+  } catch (_) {
+    sqlite3Reset(stmt);
+    rethrow;
   }
   if (rc != sqliteDone) _throwStepException(stmt, sql, rc);
 

@@ -67,15 +67,15 @@
     </section>
     
 <section class="desc markdown">
-  <p>Returns the current <a href="../../resqlite/Transaction-class.html">Transaction</a> if any.</p>
+  <p>Returns the current <a href="../../resqlite/Transaction-class.html">Transaction</a> if executing inside a
+<a href="../../resqlite/Database/transaction.html">Database.transaction</a> or <a href="../../resqlite/Transaction/transaction.html">Transaction.transaction</a> body.</p>
 </section>
 
     
 <section class="summary source-code" id="source">
   <h2><span>Implementation</span></h2>
-  <pre class="language-dart"><code class="language-dart">static Transaction? get current {
-  return Zone.current[currentZoneKey] as Transaction?;
-}</code></pre>
+  <pre class="language-dart"><code class="language-dart">static Transaction? get current =&gt;
+    Zone.current[_activeTransactionZoneKey] as Transaction?;</code></pre>
 </section>
 
   </section>

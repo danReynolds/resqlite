@@ -75,7 +75,8 @@
   <p>Returns a new <a href="../../resqlite/Query-class.html">Query</a> that transforms each result with <code>transform</code>.</p>
 <p>When streamed, <code>transform</code> only executes after the upstream query reports
 a change (preserving C-side <code>selectIfChanged</code> elision on <a href="../../resqlite/SqlQuery-class.html">SqlQuery</a>). If
-<code>equals</code> is provided, consecutive equal transformed values are suppressed.</p>
+<code>equals</code> is provided, consecutive equal transformed values are suppressed
+(resetting on error so recovery to the prior value re-emits).</p>
 </section>
 
 

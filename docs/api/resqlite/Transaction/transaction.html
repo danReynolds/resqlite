@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta http-equiv="X-UA-Compatible" content="IE=edge">
   <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1, user-scalable=no">
-  <meta name="description" content="API docs for the executeSelect method from the Database class, for the Dart programming language.">
-  <title>executeSelect method - Database class - resqlite library - Dart API</title>
+  <meta name="description" content="API docs for the transaction method from the Transaction class, for the Dart programming language.">
+  <title>transaction method - Transaction class - resqlite library - Dart API</title>
 
 
   
@@ -26,10 +26,10 @@
   <ol class="breadcrumbs gt-separated dark hidden-xs">
     <li><a href="../../index.html">resqlite</a></li>
     <li><a href="../../resqlite/">resqlite.dart</a></li>
-    <li><a href="../../resqlite/Database-class.html">Database</a></li>
-    <li class="self-crumb">executeSelect method</li>
+    <li><a href="../../resqlite/Transaction-class.html">Transaction</a></li>
+    <li class="self-crumb">transaction&lt;<wbr><span class="type-parameter">T</span>&gt; method</li>
   </ol>
-  <div class="self-name">executeSelect</div>
+  <div class="self-name">transaction</div>
   <form class="search navbar-right" role="search">
     <input type="text" id="search-box" autocomplete="off" disabled class="form-control typeahead" placeholder="Loading search...">
   </form>
@@ -46,54 +46,62 @@
 <div
     id="dartdoc-main-content"
     class="main-content"
-    data-above-sidebar="resqlite&#47;Database-class-sidebar.html"
+    data-above-sidebar="resqlite&#47;Transaction-class-sidebar.html"
     data-below-sidebar="">
     <div>
-<h1><span class="kind-method">executeSelect</span> method 
+<h1><span class="kind-method">transaction&lt;<wbr><span class="type-parameter">T</span>&gt;</span> method 
 </h1></div>
 
     <section class="multi-line-signature">
       
-  <div>
-    <ol class="annotation-list">
-        <li>@<a href="https://api.dart.dev/stable/3.14.1/dart-core/override-constant.html">override</a></li>
-    </ol>
-  </div>
-<span class="returntype"><a href="https://api.dart.dev/stable/3.14.1/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.dart.dev/stable/3.14.1/dart-core/List-class.html">List</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.dart.dev/stable/3.14.1/dart-core/Map-class.html">Map</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.dart.dev/stable/3.14.1/dart-core/String-class.html">String</a></span>, <span class="type-parameter"><a href="https://api.dart.dev/stable/3.14.1/dart-core/Object-class.html">Object</a>?</span>&gt;</span></span>&gt;</span></span>&gt;</span></span>
-<span class="name ">executeSelect</span>(<wbr><ol class="parameter-list single-line"> <li><span class="parameter" id="executeSelect-param-sql"><span class="type-annotation"><a href="https://api.dart.dev/stable/3.14.1/dart-core/String-class.html">String</a></span> <span class="parameter-name">sql</span>, </span></li>
-<li><span class="parameter" id="executeSelect-param-parameters"><span class="type-annotation"><a href="https://api.dart.dev/stable/3.14.1/dart-core/List-class.html">List</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.dart.dev/stable/3.14.1/dart-core/Object-class.html">Object</a>?</span>&gt;</span></span> <span class="parameter-name">parameters</span></span></li>
+<span class="returntype"><a href="https://api.dart.dev/stable/3.14.1/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter">T</span>&gt;</span></span>
+<span class="name ">transaction</span>&lt;<wbr><span class="type-parameter">T</span>&gt;(<wbr><ol class="parameter-list single-line"> <li><span class="parameter" id="transaction-param-body"><span class="type-annotation"><a href="https://api.dart.dev/stable/3.14.1/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter">T</span>&gt;</span></span> <span class="parameter-name">body</span>(<ol class="parameter-list single-line"> <li><span class="parameter" id="param-tx"><span class="type-annotation"><a href="../../resqlite/Transaction-class.html">Transaction</a></span> <span class="parameter-name">tx</span></span></li>
+</ol>)</span></li>
 </ol>)
 
       
 
     </section>
     
+<section class="desc markdown">
+  <p>Initiates a nested transaction as a new savepoint. If <code>body</code> completes
+normally, the savepoint is released (changes become part of the enclosing
+transaction). If <code>body</code> throws, the savepoint is rolled back (only this
+nested transaction's changes are undone) and the exception is rethrown.</p>
+<pre class="language-dart"><code class="language-dart">await db.transaction((tx) async {
+  await tx.execute('INSERT INTO users(name) VALUES (?)', ['Ada']);
+  try {
+    await tx.transaction((inner) async {
+      await inner.execute('INSERT INTO users(name) VALUES (?)', ['Bob']);
+      throw StateError('oops');
+    });
+  } on StateError {
+    // Bob's insert is rolled back; Ada's remains.
+  }
+});
+</code></pre>
+</section>
 
 
     
 <section class="summary source-code" id="source">
   <h2><span>Implementation</span></h2>
-  <pre class="language-dart"><code class="language-dart">@override
-Future&lt;List&lt;Map&lt;String, Object?&gt;&gt;&gt; executeSelect(
-  String sql,
-  List&lt;Object?&gt; parameters,
-) {
-  final transaction = Transaction.current;
-  if (transaction != null) {
-    return transaction.select(sql, parameters);
+  <pre class="language-dart"><code class="language-dart">Future&lt;T&gt; transaction&lt;T&gt;(Future&lt;T&gt; Function(Transaction tx) body) {
+  if (!_active) {
+    return Future.error(
+      StateError(
+        &#39;Transaction is no longer active. A Transaction may only be &#39;
+        &#39;used inside the body passed to Database.transaction() or &#39;
+        &#39;Transaction.transaction(). Do not hold references past the end &#39;
+        &#39;of the body.&#39;,
+      ),
+    );
   }
-  final activeReader = Reader.current;
-  if (activeReader != null) {
-    return activeReader.select(sql, parameters);
-  }
-
-  _ensureOpen();
-
-  final runtime = _resolvedRuntime;
-  if (runtime != null &amp;&amp; !(kProfileMode &amp;&amp; kTraceliteProfileMode)) {
-    return runtime.readerPool.select(sql, parameters);
-  }
-  return _executeSelectAsync(sql, parameters);
+  return _writer.transaction(
+    body,
+    isNested: true,
+    traceCorrelationId: _traceCorrelationId,
+  );
 }</code></pre>
 </section>
 
@@ -109,11 +117,11 @@ Future&lt;List&lt;Map&lt;String, Object?&gt;&gt;&gt; executeSelect(
 <ol class="breadcrumbs gt-separated dark hidden-l" id="sidebar-nav">
     <li><a href="../../index.html">resqlite</a></li>
     <li><a href="../../resqlite/">resqlite</a></li>
-    <li><a href="../../resqlite/Database-class.html">Database</a></li>
-    <li class="self-crumb">executeSelect method</li>
+    <li><a href="../../resqlite/Transaction-class.html">Transaction</a></li>
+    <li class="self-crumb">transaction&lt;<wbr><span class="type-parameter">T</span>&gt; method</li>
 </ol>
 
-    <h5>Database class</h5>
+    <h5>Transaction class</h5>
     <div id="dartdoc-sidebar-left-content"></div>
   </div><!--/.sidebar-offcanvas-->
   <div id="dartdoc-sidebar-right" class="sidebar sidebar-offcanvas-right">

@@ -714,12 +714,32 @@ static resqlite_db* resqlite_open_impl(const char* path, int max_readers,
         sqlite3_set_authorizer(rdb, authorizer_callback,
                                &db->readers[idx].authz_ctx);
 
-        sqlite3_prepare_v3(rdb, "BEGIN DEFERRED", -1,
-                           SQLITE_PREPARE_PERSISTENT,
-                           &db->readers[idx].tx_begin_stmt, NULL);
-        sqlite3_prepare_v3(rdb, "ROLLBACK", -1,
-                           SQLITE_PREPARE_PERSISTENT,
-                           &db->readers[idx].tx_rollback_stmt, NULL);
+        if (sqlite3_prepare_v3(rdb, "BEGIN DEFERRED", -1,
+                               SQLITE_PREPARE_PERSISTENT,
+                               &db->readers[idx].tx_begin_stmt, NULL) !=
+                SQLITE_OK ||
+            sqlite3_prepare_v3(rdb, "ROLLBACK", -1,
+                               SQLITE_PREPARE_PERSISTENT,
+                               &db->readers[idx].tx_rollback_stmt, NULL) !=
+                SQLITE_OK) {
+            if (db->readers[idx].tx_begin_stmt) {
+                sqlite3_finalize(db->readers[idx].tx_begin_stmt);
+                db->readers[idx].tx_begin_stmt = NULL;
+            }
+            if (db->readers[idx].tx_rollback_stmt) {
+                sqlite3_finalize(db->readers[idx].tx_rollback_stmt);
+                db->readers[idx].tx_rollback_stmt = NULL;
+            }
+            if (db->readers[idx].json_buf.data) {
+                free(db->readers[idx].json_buf.data);
+                db->readers[idx].json_buf.data = NULL;
+                db->readers[idx].json_buf.cap = 0;
+                db->readers[idx].json_buf.len = 0;
+            }
+            sqlite3_close_v2(rdb);
+            db->readers[idx].db = NULL;
+            continue;
+        }
 
         db->reader_count++;
     }

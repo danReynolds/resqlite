@@ -70,7 +70,7 @@ serialized natively in C (see <a href="../../resqlite/BytesResult-class.html">By
     
 <section class="summary source-code" id="source">
   <h2><span>Implementation</span></h2>
-  <pre class="language-dart"><code class="language-dart">Future&lt;BytesResult&gt; bytes() =&gt; _host.executeSelectBytes(sql, parameters);</code></pre>
+  <pre class="language-dart"><code class="language-dart">Future&lt;BytesResult&gt; bytes() =&gt; _db._executeSelectBytes(sql, parameters);</code></pre>
 </section>
 
 

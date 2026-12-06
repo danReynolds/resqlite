@@ -1,28 +1,64 @@
 import 'dart:async';
 import 'dart:ffi' as ffi;
-import 'dart:isolate';
 import 'dart:io' show File, Platform;
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
-import 'package:resqlite/src/transaction.dart';
-import 'package:resqlite/src/writer/write_worker.dart';
-import 'package:resqlite/src/writer/writer.dart';
 
+import 'dependency_tracking.dart';
 import 'diagnostics.dart';
 import 'exceptions.dart';
 import 'extensions/extension.dart';
 import 'native/resqlite_bindings.dart';
 import 'profile_counters.dart';
 import 'profile_mode.dart';
-import 'query.dart';
-import 'reader.dart';
 import 'reader/reader_pool.dart';
 import 'stream_engine.dart';
 import 'tracelite_profile.dart';
+import 'writer/write_worker.dart';
+import 'writer/writer.dart';
 
 part 'extensions/registration.dart';
 part 'native/open_database.dart';
+part 'query.dart';
+part 'reader.dart';
+part 'transaction.dart';
+
+/// Package-internal helper so [Writer] can instantiate [Transaction] without
+/// exposing a public constructor on [Transaction].
+Transaction createTransaction(Writer writer, {int? traceCorrelationId}) =>
+    Transaction._(writer, traceCorrelationId: traceCorrelationId);
+
+/// Package-internal helper so [Writer] can deactivate [Transaction] on exit
+/// without exposing a public `close()` method on [Transaction].
+void closeTransaction(Transaction tx) => tx._close();
+
+/// Package-internal helper returning zone values for a [Transaction] scope,
+/// binding both the database-specific zone keys and the global ambient keys.
+Map<Object, Object?> transactionZoneValues(
+  Transaction tx, {
+  required Object txZoneKey,
+  required Object readerZoneKey,
+}) => {
+  txZoneKey: tx,
+  readerZoneKey: tx,
+  _activeTransactionZoneKey: tx,
+  _activeReaderZoneKey: tx,
+};
+
+/// Package-internal helper returning zone values for a [SnapshotReader] scope,
+/// binding both the database-specific zone keys and the global ambient keys.
+Map<Object, Object?> queryReaderZoneValues(
+  SnapshotReader reader, {
+  required Object readerZoneKey,
+  required Object txZoneKey,
+}) => {
+  readerZoneKey: reader,
+  txZoneKey: null,
+  _activeReaderZoneKey: reader,
+  _activeTransactionZoneKey: null,
+};
 
 /// A high-performance SQLite database with reactive queries.
 ///
@@ -55,18 +91,26 @@ part 'native/open_database.dart';
 /// - [Query] and [SqlQuery], for reusable one-shot and reactive reads
 /// - [Reader], for consistent read-only snapshots on the reader pool
 /// - [Transaction], for multi-statement atomic writes with read visibility
-/// - [StreamEngine], for the reactive query lifecycle internals
-final class Database implements QueryHost {
+final class Database {
   Database._(this._handle, this._path, int readerCount) {
     _runtime = Future.sync(() async {
       // Spawn the reader pool.
       final readerPool = await ReaderPool.spawn(_handle.address, readerCount);
 
       // Start the reactive query stream engine.
-      final streamEngine = StreamEngine(readerPool);
+      final streamEngine = StreamEngine(
+        readerPool,
+        readerZoneKey: _readerZoneKey,
+        txZoneKey: _txZoneKey,
+      );
 
       // Spawn the single writer isolate.
-      final writer = await Writer.spawn(streamEngine, _handle);
+      final writer = await Writer.spawn(
+        streamEngine,
+        _handle,
+        txZoneKey: _txZoneKey,
+        readerZoneKey: _readerZoneKey,
+      );
 
       final runtime = (
         readerPool: readerPool,
@@ -79,6 +123,11 @@ final class Database implements QueryHost {
   }
 
   final ffi.Pointer<ffi.Void> _handle;
+
+  /// Per-database zone keys so operations on two distinct [Database] instances
+  /// never cross-route into each other's active [Transaction] or [Reader].
+  final Object _txZoneKey = Object();
+  final Object _readerZoneKey = Object();
 
   late final Future<_DatabaseRuntime> _runtime;
   _DatabaseRuntime? _resolvedRuntime;
@@ -215,7 +264,7 @@ final class Database implements QueryHost {
   /// final json = await activeUsers.bytes();
   /// ```
   SqlQuery select(String sql, [List<Object?> parameters = const []]) =>
-      SqlQuery(this, sql, parameters);
+      SqlQuery._(this, sql, parameters);
 
   /// Builds a reusable multi-statement read-snapshot [Query].
   ///
@@ -243,23 +292,29 @@ final class Database implements QueryHost {
     Future<T> Function(Reader r) body, {
     Object? key,
     bool Function(T previous, T next)? equals,
-  }) => SnapshotQuery<T>(this, body, key: key, equals: equals);
+  }) => _SnapshotQuery<T>(this, body, key: key, equals: equals);
 
-  @override
-  Future<List<Map<String, Object?>>> executeSelect(
+  Transaction? get _activeTransaction =>
+      Zone.current[_txZoneKey] as Transaction?;
+
+  Reader? get _activeReader => Zone.current[_readerZoneKey] as Reader?;
+
+  Future<List<Map<String, Object?>>> _executeSelect(
     String sql,
     List<Object?> parameters,
   ) {
-    final transaction = Transaction.current;
+    final transaction = _activeTransaction;
     if (transaction != null) {
       return transaction.select(sql, parameters);
     }
-    final activeReader = Reader.current;
+    final activeReader = _activeReader;
     if (activeReader != null) {
       return activeReader.select(sql, parameters);
     }
 
-    _ensureOpen();
+    if (_closedCompleter != null) {
+      return Future.error(ResqliteConnectionException.databaseClosed());
+    }
 
     final runtime = _resolvedRuntime;
     if (runtime != null && !(kProfileMode && kTraceliteProfileMode)) {
@@ -295,23 +350,26 @@ final class Database implements QueryHost {
     );
   }
 
-  @override
-  Future<BytesResult> executeSelectBytes(
+  Future<BytesResult> _executeSelectBytes(
     String sql,
     List<Object?> parameters,
   ) {
-    if (Transaction.current != null) {
-      throw StateError(
-        'selectBytes() cannot be used inside a transaction. '
-        'Use select() instead, which sees uncommitted writes.',
+    if (_activeTransaction != null) {
+      return Future.error(
+        StateError(
+          'select().bytes() / selectBytes() cannot be used inside a '
+          'transaction. Use select() instead, which sees uncommitted writes.',
+        ),
       );
     }
-    final activeReader = Reader.current;
+    final activeReader = _activeReader;
     if (activeReader != null) {
       return activeReader.selectBytes(sql, parameters);
     }
 
-    _ensureOpen();
+    if (_closedCompleter != null) {
+      return Future.error(ResqliteConnectionException.databaseClosed());
+    }
 
     final runtime = _resolvedRuntime;
     if (runtime != null && !(kProfileMode && kTraceliteProfileMode)) {
@@ -341,8 +399,7 @@ final class Database implements QueryHost {
     );
   }
 
-  @override
-  Stream<List<Map<String, Object?>>> executeStreamSql(
+  Stream<List<Map<String, Object?>>> _executeStreamSql(
     String sql,
     List<Object?> parameters,
   ) {
@@ -351,18 +408,18 @@ final class Database implements QueryHost {
     if (runtime != null) {
       return runtime.streamEngine.stream(sql, parameters);
     }
-    return Stream.fromFuture(
-      _runtime,
-    ).asyncExpand((r) => r.streamEngine.stream(sql, parameters));
+    return Stream.fromFuture(_runtime).asyncExpand((r) {
+      _ensureOpen();
+      return r.streamEngine.stream(sql, parameters);
+    });
   }
 
-  @override
-  Future<T> executeQueryOnce<T>(Future<T> Function(Reader r) body) async {
-    final transaction = Transaction.current;
+  Future<T> _executeQueryOnce<T>(Future<T> Function(Reader r) body) async {
+    final transaction = _activeTransaction;
     if (transaction != null) {
       return body(transaction);
     }
-    final activeReader = Reader.current;
+    final activeReader = _activeReader;
     if (activeReader != null) {
       return body(activeReader);
     }
@@ -375,10 +432,11 @@ final class Database implements QueryHost {
     try {
       return await runZoned(
         () => body(reader),
-        zoneValues: {
-          Reader.currentZoneKey: reader,
-          Transaction.currentZoneKey: null,
-        },
+        zoneValues: queryReaderZoneValues(
+          reader,
+          readerZoneKey: _readerZoneKey,
+          txZoneKey: _txZoneKey,
+        ),
       );
     } finally {
       reader.close();
@@ -387,8 +445,7 @@ final class Database implements QueryHost {
     }
   }
 
-  @override
-  Stream<T> executeStreamQuery<T>(
+  Stream<T> _executeStreamQuery<T>(
     Future<T> Function(Reader r) body, {
     Object? key,
     bool Function(T previous, T next)? equals,
@@ -398,9 +455,10 @@ final class Database implements QueryHost {
     if (runtime != null) {
       return runtime.streamEngine.streamQuery(body, key: key, equals: equals);
     }
-    return Stream.fromFuture(_runtime).asyncExpand(
-      (r) => r.streamEngine.streamQuery(body, key: key, equals: equals),
-    );
+    return Stream.fromFuture(_runtime).asyncExpand((r) {
+      _ensureOpen();
+      return r.streamEngine.streamQuery(body, key: key, equals: equals);
+    });
   }
 
   // -------------------------------------------------------------------------
@@ -434,7 +492,7 @@ final class Database implements QueryHost {
     String sql, [
     List<Object?> parameters = const [],
   ]) async {
-    final transaction = Transaction.current;
+    final transaction = _activeTransaction;
     if (transaction != null) {
       return transaction.execute(sql, parameters);
     }
@@ -493,7 +551,7 @@ final class Database implements QueryHost {
   ///
   /// Throws a [ResqliteQueryException] if any statement fails.
   Future<void> executeBatch(String sql, List<List<Object?>> paramSets) async {
-    final transaction = Transaction.current;
+    final transaction = _activeTransaction;
     if (transaction != null) {
       return transaction.executeBatch(sql, paramSets);
     }
@@ -556,7 +614,7 @@ final class Database implements QueryHost {
   ///
   /// Returns the value returned by [body].
   Future<T> transaction<T>(Future<T> Function(Transaction tx) body) async {
-    final transaction = Transaction.current;
+    final transaction = _activeTransaction;
     if (transaction != null) {
       return transaction.transaction(body);
     }
@@ -569,7 +627,11 @@ final class Database implements QueryHost {
         ? TraceliteProfile.nextCorrelationId()
         : null;
     Future<T> run() => writer.locked(
-      () => writer.transaction(body, traceCorrelationId: correlationId),
+      () => writer.transaction(
+        body,
+        isNested: false,
+        traceCorrelationId: correlationId,
+      ),
     );
     if (correlationId == null) {
       return run();

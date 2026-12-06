@@ -49,13 +49,17 @@ void main() {
     // #docregion quickstart
 
     // Reads and writes stay off the UI thread.
-    final users = await db.select('SELECT * FROM users WHERE active = ?', [1]).get();
+    final users = await db.select('SELECT * FROM users WHERE active = ?', [
+      1,
+    ]).get();
     await db.execute('INSERT INTO users(name) VALUES (?)', ['Ada']);
 
     // Reactive queries. Dependencies are detected from the SQL itself —
     // JOINs, subqueries, views and CTEs all work, with no table lists to maintain.
     var activeUsers = <Map<String, Object?>>[];
-    db.select('SELECT * FROM users WHERE active = ?', [1]).stream().listen((rows) {
+    db.select('SELECT * FROM users WHERE active = ?', [1]).stream().listen((
+      rows,
+    ) {
       // Rebuild your UI here — in Flutter, setState(() => this.users = rows).
       activeUsers = rows;
     });

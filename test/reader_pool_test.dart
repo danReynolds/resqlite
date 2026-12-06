@@ -69,7 +69,9 @@ void main() {
 
     test('selectBytes returns valid JSON for small queries', () async {
       await _seed(db, 50);
-      final result = await db.select('SELECT * FROM items WHERE id <= 5').bytes();
+      final result = await db
+          .select('SELECT * FROM items WHERE id <= 5')
+          .bytes();
       final decoded = jsonDecode(String.fromCharCodes(result.bytes)) as List;
       expect(decoded, hasLength(5));
       expect(result.rowCount, 5);
@@ -79,7 +81,9 @@ void main() {
     test('selectBytes matches select for small queries', () async {
       await _seed(db, 50);
       final rows = await db.select('SELECT * FROM items WHERE id <= 10').get();
-      final result = await db.select('SELECT * FROM items WHERE id <= 10').bytes();
+      final result = await db
+          .select('SELECT * FROM items WHERE id <= 10')
+          .bytes();
       final decoded = jsonDecode(String.fromCharCodes(result.bytes)) as List;
       expect(decoded, hasLength(rows.length));
       expect(result.rowCount, rows.length);
@@ -141,7 +145,9 @@ void main() {
       // Fire 20 queries simultaneously — far more than pool workers.
       final futures = List.generate(
         20,
-        (i) => db.select('SELECT * FROM items WHERE category = ?', ['cat_$i']).get(),
+        (i) => db.select('SELECT * FROM items WHERE category = ?', [
+          'cat_$i',
+        ]).get(),
       );
       final results = await Future.wait(futures);
       for (var i = 0; i < 10; i++) {
@@ -174,7 +180,10 @@ void main() {
       await _seed(db, 3000);
       // 8 concurrent queries, each ~321 KB — all trigger sacrifice.
       // Pool must respawn workers between queries.
-      final futures = List.generate(8, (_) => db.select('SELECT * FROM items').get());
+      final futures = List.generate(
+        8,
+        (_) => db.select('SELECT * FROM items').get(),
+      );
       final results = await Future.wait(futures);
       for (final rows in results) {
         expect(rows, hasLength(3000));
@@ -318,9 +327,9 @@ void main() {
 
     test('empty result selectBytes', () async {
       await _seed(db, 10);
-      final result = await db.select(
-        'SELECT * FROM items WHERE id > 9999',
-      ).bytes();
+      final result = await db
+          .select('SELECT * FROM items WHERE id > 9999')
+          .bytes();
       final decoded = jsonDecode(String.fromCharCodes(result.bytes)) as List;
       expect(decoded, isEmpty);
       expect(result.rowCount, 0);

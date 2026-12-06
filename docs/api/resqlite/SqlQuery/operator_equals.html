@@ -105,9 +105,9 @@ the <a href="../../resqlite/SqlQuery/hashCode.html">hashCode</a> method as well 
 bool operator ==(Object other) =&gt;
     identical(this, other) ||
     (other is SqlQuery &amp;&amp;
-        identical(_host, other._host) &amp;&amp;
+        identical(_db, other._db) &amp;&amp;
         sql == other.sql &amp;&amp;
-        _paramsEqual(parameters, other.parameters));</code></pre>
+        queryParamsEqual(parameters, other.parameters));</code></pre>
 </section>
 
 

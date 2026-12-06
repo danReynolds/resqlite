@@ -17,8 +17,7 @@ void main() {
       expect(chatSimMeta.metricKey, equals('chat_sim_v1'));
     });
 
-    test('runs end-to-end and emits all four op-type subsections',
-        () async {
+    test('runs end-to-end and emits all four op-type subsections', () async {
       final markdown = await runChatSimBenchmark();
 
       expect(markdown, contains('## Chat Sim (v1)'));
@@ -40,8 +39,10 @@ void main() {
       // Standard 5-column header appears in each subsection.
       expect(
         markdown,
-        contains('| Library | Wall med (ms) | Wall p90 (ms) | '
-            'Main med (ms) | Main p90 (ms) |'),
+        contains(
+          '| Library | Wall med (ms) | Wall p90 (ms) | '
+          'Main med (ms) | Main p90 (ms) |',
+        ),
       );
     }, timeout: const Timeout(Duration(minutes: 3)));
   });

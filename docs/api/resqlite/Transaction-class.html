@@ -99,17 +99,6 @@ SAVEPOINTs under the hood:</p>
     </section>
 
     
-  <section class="summary offset-anchor" id="constructors">
-    <h2>Constructors</h2>
-    <dl class="constructor-summary-list">
-        <dt id="Transaction.new" class="callable">
-          <span class="name"><a href="../resqlite/Transaction/Transaction.html">Transaction</a></span><span class="signature">(<span class="parameter" id="param-_writer"><span class="type-annotation">Writer</span> <span class="parameter-name">_writer</span>, {</span><span class="parameter" id="param-traceCorrelationId"><span class="type-annotation"><a href="https://api.dart.dev/stable/3.14.1/dart-core/int-class.html">int</a>?</span> <span class="parameter-name">traceCorrelationId</span></span>})</span>
-        </dt>
-        <dd>
-          
-        </dd>
-    </dl>
-  </section>
     
   <section
       class="summary offset-anchor inherited"
@@ -149,19 +138,6 @@ SAVEPOINTs under the hood:</p>
       id="instance-methods">
     <h2>Methods</h2>
     <dl class="callables">
-        <dt id="close" class="callable">
-  <span class="name"><a href="../resqlite/Transaction/close.html">close</a></span><span class="signature">(<wbr>)
-    <span class="returntype parameter">&#8594; void</span>
-  </span>
-  
-
-</dt>
-<dd>
-  
-  
-
-</dd>
-
         <dt id="execute" class="callable">
   <span class="name"><a href="../resqlite/Transaction/execute.html">execute</a></span><span class="signature">(<wbr><span class="parameter" id="execute-param-sql"><span class="type-annotation"><a href="https://api.dart.dev/stable/3.14.1/dart-core/String-class.html">String</a></span> <span class="parameter-name">sql</span>, [</span><span class="parameter" id="execute-param-parameters"><span class="type-annotation"><a href="https://api.dart.dev/stable/3.14.1/dart-core/List-class.html">List</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.dart.dev/stable/3.14.1/dart-core/Object-class.html">Object</a>?</span>&gt;</span></span> <span class="parameter-name">parameters</span> = <span class="default-value">const []</span></span>])
     <span class="returntype parameter">&#8594; <a href="https://api.dart.dev/stable/3.14.1/dart-async/Future-class.html">Future</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="../resqlite/WriteResult-class.html">WriteResult</a></span>&gt;</span></span>
@@ -250,10 +226,10 @@ sees uncommitted writes.
 
 </dt>
 <dd>
-  Initiates a nested transaction as a new savepoint. If <code>body</code> completes normally,
-the savepoint is released (changes become part of the enclosing transaction).
-If <code>body</code> throws, the savepoint is rolled back (only this nested transaction's changes are undone)
-and the exception is rethrown.
+  Initiates a nested transaction as a new savepoint. If <code>body</code> completes
+normally, the savepoint is released (changes become part of the enclosing
+transaction). If <code>body</code> throws, the savepoint is rolled back (only this
+nested transaction's changes are undone) and the exception is rethrown.
   
 
 </dd>
@@ -292,7 +268,8 @@ and the exception is rethrown.
 
 </dt>
 <dd>
-  Returns the current <a href="../resqlite/Transaction-class.html">Transaction</a> if any.
+  Returns the current <a href="../resqlite/Transaction-class.html">Transaction</a> if executing inside a
+<a href="../resqlite/Database/transaction.html">Database.transaction</a> or <a href="../resqlite/Transaction/transaction.html">Transaction.transaction</a> body.
   <div class="features"><span class="feature">no setter</span></div>
 
 </dd>
@@ -302,25 +279,6 @@ and the exception is rethrown.
     
     
 
-  <section class="summary offset-anchor" id="constants">
-    <h2>Constants</h2>
-    <dl class="properties">
-        <dt id="currentZoneKey" class="constant">
-    <span class="name "><a href="../resqlite/Transaction/currentZoneKey-constant.html">currentZoneKey</a></span>
-  <span class="signature">&#8594; const <a href="https://api.dart.dev/stable/3.14.1/dart-core/Symbol-class.html">Symbol</a></span>
-  
-
-</dt>
-<dd>
-  Zone key storing the active <a href="../resqlite/Transaction-class.html">Transaction</a> when inside a transaction body.
-Database methods check this to transparently route through the transaction
-instead of deadlocking on the write lock.
-  
-
-</dd>
-
-    </dl>
-  </section>
   </div> <!-- /.main-content -->
   <div id="dartdoc-sidebar-left" class="sidebar sidebar-offcanvas-left">
     <!-- The search input and breadcrumbs below are only responsively visible at low resolutions. -->

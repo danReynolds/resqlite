@@ -26,13 +26,9 @@ void main() {
       expect(markdown, contains('## Sync Burst (v1)'));
       expect(
         markdown,
-        contains(
-            '### Bulk insert: 50000 rows × 500-row chunks'),
+        contains('### Bulk insert: 50000 rows × 500-row chunks'),
       );
-      expect(
-        markdown,
-        contains('### Merge rounds: 10 × 100 rows'),
-      );
+      expect(markdown, contains('### Merge rounds: 10 × 100 rows'));
       expect(
         markdown,
         contains('### Stream emissions during burst (COUNT(*))'),
@@ -47,8 +43,7 @@ void main() {
       // Stream emissions subsection: only reactive peers (resqlite,
       // sqlite_async, drift); sqlite3 has no streams so it should
       // not appear in that table.
-      final streamIdx =
-          markdown.indexOf('### Stream emissions during burst');
+      final streamIdx = markdown.indexOf('### Stream emissions during burst');
       expect(streamIdx, isPositive);
       final streamSection = markdown.substring(streamIdx);
       expect(streamSection, contains('| resqlite |'));
@@ -57,7 +52,8 @@ void main() {
       expect(
         streamSection,
         isNot(contains('| sqlite3 |')),
-        reason: 'sqlite3 has no streams — must be omitted from the '
+        reason:
+            'sqlite3 has no streams — must be omitted from the '
             'stream-emissions subsection',
       );
     }, timeout: const Timeout(Duration(minutes: 5)));

@@ -64,6 +64,9 @@
 <section class="desc markdown">
   <p>Returns a reactive stream emitting the initial result and re-emitting
 whenever underlying tracked data changes.</p>
+<p>Calling <a href="../../resqlite/Query/stream.html">stream</a> registers the subscription and starts the initial query
+immediately; cancel the returned stream's subscription (or close the
+database) when no longer needed.</p>
 </section>
 
 

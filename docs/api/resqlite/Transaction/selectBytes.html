@@ -82,9 +82,11 @@ Future&lt;BytesResult&gt; selectBytes(
   String sql, [
   List&lt;Object?&gt; parameters = const [],
 ]) {
-  throw StateError(
-    &#39;selectBytes() cannot be used inside a transaction. &#39;
-    &#39;Use select() instead, which sees uncommitted writes.&#39;,
+  return Future.error(
+    StateError(
+      &#39;select().bytes() &#47; selectBytes() cannot be used inside a &#39;
+      &#39;transaction. Use select() instead, which sees uncommitted writes.&#39;,
+    ),
   );
 }</code></pre>
 </section>

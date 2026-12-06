@@ -1,32 +1,4 @@
-import 'dart:async';
-import 'dart:typed_data';
-
-import 'reader.dart';
-
-/// Internal bridge implemented by `Database` so [SqlQuery] and [SnapshotQuery]
-/// store a single reference instead of allocating per-call method tear-offs on
-/// the `db.select(...)` hot path.
-abstract interface class QueryHost {
-  Future<List<Map<String, Object?>>> executeSelect(
-    String sql,
-    List<Object?> parameters,
-  );
-
-  Future<BytesResult> executeSelectBytes(String sql, List<Object?> parameters);
-
-  Stream<List<Map<String, Object?>>> executeStreamSql(
-    String sql,
-    List<Object?> parameters,
-  );
-
-  Future<T> executeQueryOnce<T>(Future<T> Function(Reader r) body);
-
-  Stream<T> executeStreamQuery<T>(
-    Future<T> Function(Reader r) body, {
-    Object? key,
-    bool Function(T previous, T next)? equals,
-  });
-}
+part of 'database.dart';
 
 /// A reusable, cold read query against a database.
 ///
@@ -39,27 +11,32 @@ abstract interface class Query<T> {
 
   /// Returns a reactive stream emitting the initial result and re-emitting
   /// whenever underlying tracked data changes.
+  ///
+  /// Calling [stream] registers the subscription and starts the initial query
+  /// immediately; cancel the returned stream's subscription (or close the
+  /// database) when no longer needed.
   Stream<T> stream();
 
   /// Returns a new [Query] that transforms each result with [transform].
   ///
   /// When streamed, [transform] only executes after the upstream query reports
   /// a change (preserving C-side `selectIfChanged` elision on [SqlQuery]). If
-  /// [equals] is provided, consecutive equal transformed values are suppressed.
+  /// [equals] is provided, consecutive equal transformed values are suppressed
+  /// (resetting on error so recovery to the prior value re-emits).
   Query<R> map<R>(
     R Function(T value) transform, {
     bool Function(R previous, R next)? equals,
   });
 }
 
-/// A single-statement SQL read query created by `Database.select`.
+/// A single-statement SQL read query created by [Database.select].
 ///
 /// Implements [Query] for row results (`List<Map<String, Object?>>`) and adds
 /// [bytes] for zero-copy C-serialized JSON output without Dart row allocation.
 final class SqlQuery implements Query<List<Map<String, Object?>>> {
-  const SqlQuery(this._host, this.sql, this.parameters);
+  const SqlQuery._(this._db, this.sql, this.parameters);
 
-  final QueryHost _host;
+  final Database _db;
 
   /// The SQL statement executed by this query.
   final String sql;
@@ -69,15 +46,15 @@ final class SqlQuery implements Query<List<Map<String, Object?>>> {
 
   @override
   Future<List<Map<String, Object?>>> get() =>
-      _host.executeSelect(sql, parameters);
+      _db._executeSelect(sql, parameters);
 
   /// Executes this query and returns the result as JSON-encoded UTF-8 bytes
   /// serialized natively in C (see [BytesResult]).
-  Future<BytesResult> bytes() => _host.executeSelectBytes(sql, parameters);
+  Future<BytesResult> bytes() => _db._executeSelectBytes(sql, parameters);
 
   @override
   Stream<List<Map<String, Object?>>> stream() =>
-      _host.executeStreamSql(sql, parameters);
+      _db._executeStreamSql(sql, parameters);
 
   @override
   Query<R> map<R>(
@@ -89,34 +66,30 @@ final class SqlQuery implements Query<List<Map<String, Object?>>> {
   bool operator ==(Object other) =>
       identical(this, other) ||
       (other is SqlQuery &&
-          identical(_host, other._host) &&
+          identical(_db, other._db) &&
           sql == other.sql &&
-          _paramsEqual(parameters, other.parameters));
+          queryParamsEqual(parameters, other.parameters));
 
   @override
   int get hashCode =>
-      Object.hash(identityHashCode(_host), sql, _paramsHash(parameters));
+      Object.hash(identityHashCode(_db), sql, queryParamsHash(parameters));
 }
 
-/// A multi-statement read-snapshot [Query] created by `Database.query`.
-final class SnapshotQuery<T> implements Query<T> {
-  const SnapshotQuery(this._host, this._body, {this.key, this.equals});
+/// A multi-statement read-snapshot [Query] created by [Database.query].
+final class _SnapshotQuery<T> implements Query<T> {
+  const _SnapshotQuery(this._db, this._body, {this.key, this.equals});
 
-  final QueryHost _host;
+  final Database _db;
   final Future<T> Function(Reader r) _body;
-
-  /// Optional deduplication key for sharing reactive stream subscriptions and
-  /// comparing [SnapshotQuery] instances by value.
   final Object? key;
-
-  /// Optional equality comparator used to suppress duplicate stream emissions.
   final bool Function(T previous, T next)? equals;
 
   @override
-  Future<T> get() => _host.executeQueryOnce(_body);
+  Future<T> get() => _db._executeQueryOnce(_body);
 
   @override
-  Stream<T> stream() => _host.executeStreamQuery(_body, key: key, equals: equals);
+  Stream<T> stream() =>
+      _db._executeStreamQuery(_body, key: key, equals: equals);
 
   @override
   Query<R> map<R>(
@@ -127,10 +100,10 @@ final class SnapshotQuery<T> implements Query<T> {
   @override
   bool operator ==(Object other) {
     if (identical(this, other)) return true;
-    if (other is! SnapshotQuery<T> || runtimeType != other.runtimeType) {
+    if (other is! _SnapshotQuery<T> || runtimeType != other.runtimeType) {
       return false;
     }
-    if (!identical(_host, other._host)) return false;
+    if (!identical(_db, other._db)) return false;
     final k = key;
     if (k != null || other.key != null) {
       return k == other.key;
@@ -142,9 +115,9 @@ final class SnapshotQuery<T> implements Query<T> {
   int get hashCode {
     final k = key;
     if (k != null) {
-      return Object.hash(runtimeType, identityHashCode(_host), k);
+      return Object.hash(runtimeType, identityHashCode(_db), k);
     }
-    return Object.hash(runtimeType, identityHashCode(_host), _body, equals);
+    return Object.hash(runtimeType, identityHashCode(_db), _body, equals);
   }
 }
 
@@ -162,7 +135,8 @@ final class _MappedQuery<S, R> implements Query<R> {
   Stream<R> stream() {
     final mapped = _source.stream().map(_transform);
     final eq = _equals;
-    return eq == null ? mapped : mapped.distinct(eq);
+    if (eq == null) return mapped;
+    return mapped.transform(_distinctResetOnError<R>(eq));
   }
 
   @override
@@ -184,7 +158,37 @@ final class _MappedQuery<S, R> implements Query<R> {
   int get hashCode => Object.hash(runtimeType, _source, _transform, _equals);
 }
 
-bool _paramsEqual(List<Object?> a, List<Object?> b) {
+/// Like `Stream.distinct(equals)`, but clears the cached previous value on any
+/// error event so a subsequent recovery to the prior value still emits.
+StreamTransformer<T, T> _distinctResetOnError<T>(
+  bool Function(T previous, T next) equals,
+) {
+  return StreamTransformer<T, T>.fromBind((source) {
+    var hasPrevious = false;
+    T? previous;
+    return source.transform(
+      StreamTransformer<T, T>.fromHandlers(
+        handleData: (value, sink) {
+          if (hasPrevious && equals(previous as T, value)) {
+            return;
+          }
+          previous = value;
+          hasPrevious = true;
+          sink.add(value);
+        },
+        handleError: (error, stackTrace, sink) {
+          hasPrevious = false;
+          previous = null;
+          sink.addError(error, stackTrace);
+        },
+      ),
+    );
+  });
+}
+
+/// Package-internal structural equality for SQL bind parameter lists, comparing
+/// `Uint8List` blobs by byte content (not exported publicly).
+bool queryParamsEqual(List<Object?> a, List<Object?> b) {
   if (identical(a, b)) return true;
   if (a.length != b.length) return false;
   for (var i = 0; i < a.length; i++) {
@@ -208,7 +212,9 @@ bool _bytesEqual(Uint8List a, Uint8List b) {
   return true;
 }
 
-int _paramsHash(List<Object?> params) {
+/// Package-internal hash for SQL bind parameter lists consistent with
+/// [queryParamsEqual] (not exported publicly).
+int queryParamsHash(List<Object?> params) {
   if (params.isEmpty) return 0;
   var hash = params.length;
   for (var i = 0; i < params.length; i++) {

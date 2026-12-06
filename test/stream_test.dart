@@ -119,7 +119,8 @@ void main() {
 
         final seen = <int>[];
         final sub = db
-            .select('SELECT id, name, value FROM items').stream()
+            .select('SELECT id, name, value FROM items')
+            .stream()
             .map((rows) => rows.length)
             .listen(seen.add);
         addTearDown(sub.cancel);
@@ -165,7 +166,8 @@ void main() {
 
         final seen = <int>[];
         final sub = db
-            .select("SELECT id FROM items WHERE name = 'no_such_row'").stream()
+            .select("SELECT id FROM items WHERE name = 'no_such_row'")
+            .stream()
             .map((rows) => rows.length)
             .listen(seen.add);
         addTearDown(sub.cancel);
@@ -315,7 +317,8 @@ void main() {
           final results = <List<Map<String, Object?>>>[];
 
           final sub = db
-              .select('SELECT id, name, value FROM items WHERE id = ?', [id]).stream()
+              .select('SELECT id, name, value FROM items WHERE id = ?', [id])
+              .stream()
               .listen((rows) {
                 results.add(rows);
                 if (!initial.isCompleted) {
@@ -465,19 +468,20 @@ void main() {
         final updated = Completer<void>();
         final counts = <int>[];
 
-        final sub = db.select('SELECT COUNT(*) as cnt FROM items').stream().listen((
-          rows,
-        ) {
-          final count = rows[0]['cnt'] as int;
-          counts.add(count);
-          if (!initial.isCompleted) {
-            initial.complete();
-            return;
-          }
-          if (!updated.isCompleted) {
-            updated.complete();
-          }
-        });
+        final sub = db
+            .select('SELECT COUNT(*) as cnt FROM items')
+            .stream()
+            .listen((rows) {
+              final count = rows[0]['cnt'] as int;
+              counts.add(count);
+              if (!initial.isCompleted) {
+                initial.complete();
+                return;
+              }
+              if (!updated.isCompleted) {
+                updated.complete();
+              }
+            });
 
         await initial.future.timeout(const Duration(seconds: 2));
         expect(counts, [0]);
@@ -580,7 +584,9 @@ void main() {
       );
 
       final probe = _StreamProbe(
-        db.select('SELECT label, amount, payload, optional FROM mixed').stream(),
+        db
+            .select('SELECT label, amount, payload, optional FROM mixed')
+            .stream(),
       );
       final initialRows = await probe.event(1);
       expect(initialRows, hasLength(1));
@@ -609,10 +615,12 @@ void main() {
       const changed = 'changed\u0000🚀';
 
       final probe = _StreamProbe(
-        db.select(
-          'SELECT body, hex(CAST(body AS BLOB)) AS body_hex '
-          'FROM text_values WHERE id = 1',
-        ).stream(),
+        db
+            .select(
+              'SELECT body, hex(CAST(body AS BLOB)) AS body_hex '
+              'FROM text_values WHERE id = 1',
+            )
+            .stream(),
       );
       final initialRows = await probe.event(1);
       expect(initialRows.single['body'], initial);
@@ -774,9 +782,9 @@ void main() {
         var emitCount = 0;
 
         // Each stream has unique SQL so no deduplication.
-        final stream = db.select(
-          "SELECT COUNT(*) as cnt, '$i' as sid FROM items",
-        ).stream();
+        final stream = db
+            .select("SELECT COUNT(*) as cnt, '$i' as sid FROM items")
+            .stream();
 
         subs.add(
           stream.listen((rows) {
@@ -923,14 +931,17 @@ void main() {
       final results = <int>[];
       final completer = Completer<void>();
 
-      final sub = db.select('SELECT COUNT(*) as cnt FROM items').stream().listen((rows) {
-        final count = rows[0]['cnt'] as int;
-        results.add(count);
-        if (!initial.isCompleted) {
-          initial.complete();
-        }
-        if (count == 20) completer.complete();
-      });
+      final sub = db
+          .select('SELECT COUNT(*) as cnt FROM items')
+          .stream()
+          .listen((rows) {
+            final count = rows[0]['cnt'] as int;
+            results.add(count);
+            if (!initial.isCompleted) {
+              initial.complete();
+            }
+            if (count == 20) completer.complete();
+          });
 
       await initial.future.timeout(const Duration(seconds: 2));
       expect(results, isNotEmpty);
@@ -1010,7 +1021,8 @@ void main() {
               'SELECT name FROM items '
               'WHERE id IN (SELECT id FROM stream_filter) '
               'ORDER BY id',
-            ).stream()
+            )
+            .stream()
             .listen(
               (rows) {
                 results.add(rows);
@@ -1077,13 +1089,16 @@ void main() {
       final results = <int>[];
       final completer = Completer<void>();
 
-      final sub = db.select('SELECT COUNT(*) as cnt FROM items').stream().listen((rows) {
-        results.add(rows[0]['cnt'] as int);
-        if (!initial.isCompleted) {
-          initial.complete();
-        }
-        if (results.last == 50) completer.complete();
-      });
+      final sub = db
+          .select('SELECT COUNT(*) as cnt FROM items')
+          .stream()
+          .listen((rows) {
+            results.add(rows[0]['cnt'] as int);
+            if (!initial.isCompleted) {
+              initial.complete();
+            }
+            if (results.last == 50) completer.complete();
+          });
 
       await initial.future.timeout(const Duration(seconds: 2));
 
@@ -1109,7 +1124,8 @@ void main() {
       final done = Completer<void>();
 
       final sub = db
-          .select('SELECT name FROM items ORDER BY id').stream()
+          .select('SELECT name FROM items ORDER BY id')
+          .stream()
           .listen(
             (_) {
               if (!initial.isCompleted) initial.complete();

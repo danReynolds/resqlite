@@ -91,7 +91,7 @@ violates a constraint.</p>
   String sql, [
   List&lt;Object?&gt; parameters = const [],
 ]) async {
-  final transaction = Transaction.current;
+  final transaction = _activeTransaction;
   if (transaction != null) {
     return transaction.execute(sql, parameters);
   }

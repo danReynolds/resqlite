@@ -220,7 +220,7 @@ Future<Response> handleProducts(Request request) async {
 }
 ```
 
-String escaping, number formatting, and JSON structure are handled in native code. The result crosses to Dart as a [`BytesResult`](./lib/src/database.dart) — a single [`Uint8List`](https://api.dart.dev/dart-typed_data/Uint8List-class.html) of JSON plus the `rowCount` serialized into it. At 1,000 rows this is **~10× faster** than building Dart maps and calling [`jsonEncode`](https://api.dart.dev/dart-convert/jsonEncode.html), and uses **<0.01ms of main-isolate time.**
+String escaping, number formatting, and JSON structure are handled in native code. The result crosses to Dart as a [`BytesResult`](./lib/src/reader.dart) — a single [`Uint8List`](https://api.dart.dev/dart-typed_data/Uint8List-class.html) of JSON plus the `rowCount` serialized into it. At 1,000 rows this is **~10× faster** than building Dart maps and calling [`jsonEncode`](https://api.dart.dev/dart-convert/jsonEncode.html), and uses **<0.01ms of main-isolate time.**
 
 ### Bulk sync
 
@@ -245,8 +245,8 @@ each extension on the writer and reader connections in that database pool.
 ```yaml
 dependencies:
   resqlite: ^1.0.0
-  resqlite_vector: ^0.1.0
-  resqlite_js: ^0.1.0
+  resqlite_vector: ^0.1.4
+  resqlite_js: ^0.1.4
 ```
 
 ```dart

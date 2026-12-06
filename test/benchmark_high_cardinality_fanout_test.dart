@@ -15,19 +15,20 @@ import '../benchmark/suites/high_cardinality_fanout.dart';
 void main() {
   group('High-Cardinality Stream Fan-out workload (A11b)', () {
     test('workload meta declares expected identity', () {
-      expect(highCardinalityFanoutMeta.slug,
-          equals('high_cardinality_fanout'));
+      expect(highCardinalityFanoutMeta.slug, equals('high_cardinality_fanout'));
       expect(highCardinalityFanoutMeta.version, equals(1));
-      expect(highCardinalityFanoutMeta.sectionHeading,
-          equals('High-Cardinality Stream Fan-out (v1)'));
-      expect(highCardinalityFanoutMeta.metricKey,
-          equals('high_cardinality_fanout_v1'));
+      expect(
+        highCardinalityFanoutMeta.sectionHeading,
+        equals('High-Cardinality Stream Fan-out (v1)'),
+      );
+      expect(
+        highCardinalityFanoutMeta.metricKey,
+        equals('high_cardinality_fanout_v1'),
+      );
     });
 
-    test('runs end-to-end at reduced scale and emits expected shape',
-        () async {
-      final markdown =
-          await runHighCardinalityFanoutBenchmarkSmallForTest();
+    test('runs end-to-end at reduced scale and emits expected shape', () async {
+      final markdown = await runHighCardinalityFanoutBenchmarkSmallForTest();
 
       expect(markdown, contains('## High-Cardinality Stream Fan-out (v1)'));
       expect(markdown, contains('### 20 streams × 50 writes'));
@@ -46,9 +47,11 @@ void main() {
       // burst, Emissions plus the Library column).
       expect(
         markdown,
-        contains('| Library | Wall med (ms) | Wall p90 (ms) | '
-            'Main med (ms) | Main p90 (ms) | Init drain (ms) | '
-            'Write burst (ms) | Emissions |'),
+        contains(
+          '| Library | Wall med (ms) | Wall p90 (ms) | '
+          'Main med (ms) | Main p90 (ms) | Init drain (ms) | '
+          'Write burst (ms) | Emissions |',
+        ),
       );
     }, timeout: const Timeout(Duration(minutes: 3)));
   });

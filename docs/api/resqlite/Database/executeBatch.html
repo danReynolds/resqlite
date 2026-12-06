@@ -84,7 +84,7 @@ faster than calling <a href="../../resqlite/Database/execute.html">execute</a> i
 <section class="summary source-code" id="source">
   <h2><span>Implementation</span></h2>
   <pre class="language-dart"><code class="language-dart">Future&lt;void&gt; executeBatch(String sql, List&lt;List&lt;Object?&gt;&gt; paramSets) async {
-  final transaction = Transaction.current;
+  final transaction = _activeTransaction;
   if (transaction != null) {
     return transaction.executeBatch(sql, paramSets);
   }

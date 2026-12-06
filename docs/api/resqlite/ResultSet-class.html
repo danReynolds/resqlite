@@ -59,7 +59,7 @@
 <p>Implements <code>List&lt;Row&gt;</code> (and therefore <code>List&lt;Map&lt;String, Object?&gt;&gt;</code>)
 with lazy <a href="../resqlite/Row-class.html">Row</a> creation — accessing <code>result[i]</code> creates a lightweight
 view on demand rather than materializing all rows upfront.</p>
-<pre class="language-dart"><code class="language-dart">final results = await db.select('SELECT id, name FROM users');
+<pre class="language-dart"><code class="language-dart">final results = await db.select('SELECT id, name FROM users').get();
 print(results.length);       // row count
 print(results[0]['name']);    // lazy Row created here
 </code></pre>
@@ -97,7 +97,7 @@ sacrifice decision keys on (<code>sacrificeSlotThreshold</code>).</p>
     <h2>Constructors</h2>
     <dl class="constructor-summary-list">
         <dt id="ResultSet.new" class="callable">
-          <span class="name"><a href="../resqlite/ResultSet/ResultSet.html">ResultSet</a></span><span class="signature">(<span class="parameter" id="param-_values"><span class="type-annotation"><a href="https://api.dart.dev/stable/3.14.1/dart-core/List-class.html">List</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.dart.dev/stable/3.14.1/dart-core/Object-class.html">Object</a>?</span>&gt;</span></span> <span class="parameter-name">_values</span>, </span><span class="parameter" id="param-_schema"><span class="type-annotation"><a href="../resqlite/RowSchema-class.html">RowSchema</a></span> <span class="parameter-name">_schema</span>, </span><span class="parameter" id="param-_rowCount"><span class="type-annotation"><a href="https://api.dart.dev/stable/3.14.1/dart-core/int-class.html">int</a></span> <span class="parameter-name">_rowCount</span>, {</span><span class="parameter" id="param-hasWrappedCells"><span class="type-annotation"><a href="https://api.dart.dev/stable/3.14.1/dart-core/bool-class.html">bool</a></span> <span class="parameter-name">hasWrappedCells</span> = <span class="default-value">false</span></span>})</span>
+          <span class="name"><a href="../resqlite/ResultSet/ResultSet.html">ResultSet</a></span><span class="signature">(<span class="parameter" id="param-_values"><span class="type-annotation"><a href="https://api.dart.dev/stable/3.14.1/dart-core/List-class.html">List</a><span class="signature">&lt;<wbr><span class="type-parameter"><a href="https://api.dart.dev/stable/3.14.1/dart-core/Object-class.html">Object</a>?</span>&gt;</span></span> <span class="parameter-name">_values</span>, </span><span class="parameter" id="param-_schema"><span class="type-annotation"><a href="../resqlite/RowSchema-class.html">RowSchema</a></span> <span class="parameter-name">_schema</span>, </span><span class="parameter" id="param-_rowCount"><span class="type-annotation"><a href="https://api.dart.dev/stable/3.14.1/dart-core/int-class.html">int</a></span> <span class="parameter-name">_rowCount</span></span>)</span>
         </dt>
         <dd>
           
@@ -131,20 +131,6 @@ sacrifice decision keys on (<code>sacrificeSlotThreshold</code>).</p>
 <dd class="inherited">
   The hash code for this object.
   <div class="features"><span class="feature">no setter</span><span class="feature">inherited</span></div>
-
-</dd>
-
-        <dt id="hasWrappedCells" class="property">
-  <span class="name"><a href="../resqlite/ResultSet/hasWrappedCells.html">hasWrappedCells</a></span>
-  <span class="signature">&#8594; <a href="https://api.dart.dev/stable/3.14.1/dart-core/bool-class.html">bool</a></span>
-  
-
-</dt>
-<dd>
-  Whether any cell crossed as <a href="https://api.dart.dev/stable/3.14.1/dart-isolate/TransferableTypedData-class.html">TransferableTypedData</a>; see
-<code>materializeTransferableBlobCells</code>. Decode-derived results must be built
-via <code>RawQueryResult.toResultSet</code>, which threads this correctly.
-  <div class="features"><span class="feature">final</span></div>
 
 </dd>
 

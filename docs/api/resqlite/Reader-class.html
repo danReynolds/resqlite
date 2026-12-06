@@ -57,10 +57,9 @@
     
 <section class="desc markdown">
   <p>A read-only handle executing queries against a consistent database state.</p>
-<p>Passed to callbacks in <code>Database.query((r) async { ... })</code> (running on the
-reader pool inside a <code>BEGIN DEFERRED</code> snapshot) and implemented by
-<a href="../resqlite/Transaction-class.html">Transaction</a> (running on the writer connection so reads see uncommitted
-writes).</p>
+<p>Passed to callbacks in <a href="../resqlite/Database/query.html">Database.query</a> (running on the reader pool inside
+a <code>BEGIN DEFERRED</code> snapshot) and implemented by <a href="../resqlite/Transaction-class.html">Transaction</a> (running on
+the writer connection so reads see uncommitted writes).</p>
 <p>Shared read helpers can accept <a href="../resqlite/Reader-class.html">Reader</a> once and work seamlessly inside
 both multi-query read snapshots and write transactions.</p>
 </section>
@@ -212,8 +211,9 @@ serialized natively in C (see <a href="../resqlite/BytesResult-class.html">Bytes
 
 </dt>
 <dd>
-  Returns the current <a href="../resqlite/Reader-class.html">Reader</a> if executing inside a <code>Database.query</code> body
-or a <code>Database.transaction</code> body (since <a href="../resqlite/Transaction-class.html">Transaction</a> implements <a href="../resqlite/Reader-class.html">Reader</a>).
+  Returns the current <a href="../resqlite/Reader-class.html">Reader</a> if executing inside a <a href="../resqlite/Database/query.html">Database.query</a> body
+or a <a href="../resqlite/Database/transaction.html">Database.transaction</a> body (since <a href="../resqlite/Transaction-class.html">Transaction</a> implements
+<a href="../resqlite/Reader-class.html">Reader</a>).
   <div class="features"><span class="feature">no setter</span></div>
 
 </dd>
@@ -223,23 +223,6 @@ or a <code>Database.transaction</code> body (since <a href="../resqlite/Transact
     
     
 
-  <section class="summary offset-anchor" id="constants">
-    <h2>Constants</h2>
-    <dl class="properties">
-        <dt id="currentZoneKey" class="constant">
-    <span class="name "><a href="../resqlite/Reader/currentZoneKey-constant.html">currentZoneKey</a></span>
-  <span class="signature">&#8594; const <a href="https://api.dart.dev/stable/3.14.1/dart-core/Symbol-class.html">Symbol</a></span>
-  
-
-</dt>
-<dd>
-  Zone key storing the active <a href="../resqlite/Reader-class.html">Reader</a> when inside a <code>Database.query</code> body.
-  
-
-</dd>
-
-    </dl>
-  </section>
   </div> <!-- /.main-content -->
   <div id="dartdoc-sidebar-left" class="sidebar sidebar-offcanvas-left">
     <!-- The search input and breadcrumbs below are only responsively visible at low resolutions. -->

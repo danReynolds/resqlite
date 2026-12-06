@@ -152,7 +152,9 @@ void main() {
         );
 
         final probe = _StreamProbe(
-          db.select('SELECT id, $watchedColumn FROM wide WHERE id = 1').stream(),
+          db
+              .select('SELECT id, $watchedColumn FROM wide WHERE id = 1')
+              .stream(),
         );
         await probe.event(1);
 
@@ -228,7 +230,9 @@ void main() {
         }
 
         // Watch d68 — past the dirty-set cap of 64.
-        final probe = _StreamProbe(db.select('SELECT id FROM d68 ORDER BY id').stream());
+        final probe = _StreamProbe(
+          db.select('SELECT id FROM d68 ORDER BY id').stream(),
+        );
         await probe.event(1);
 
         await db.transaction((tx) async {
@@ -258,7 +262,9 @@ void main() {
           await db.execute('CREATE TABLE d$i(id INTEGER PRIMARY KEY)');
         }
 
-        final probe = _StreamProbe(db.select('SELECT id FROM d0 ORDER BY id').stream());
+        final probe = _StreamProbe(
+          db.select('SELECT id FROM d0 ORDER BY id').stream(),
+        );
         await probe.event(1);
 
         expect((await db.diagnostics()).unknownDependencyFallbackCount, 0);

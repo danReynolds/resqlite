@@ -210,7 +210,9 @@ void main() {
           [1, 0, 0],
         );
         final probe = _StreamProbe(
-          db.select('SELECT watched FROM batch_noop_mask WHERE id = 1').stream(),
+          db
+              .select('SELECT watched FROM batch_noop_mask WHERE id = 1')
+              .stream(),
         );
         expect((await probe.event(1)).single['watched'], 0);
 
@@ -254,7 +256,9 @@ void main() {
           ],
         );
         final probe = _StreamProbe(
-          db.select('SELECT watched FROM batch_error_mask WHERE id = 1').stream(),
+          db
+              .select('SELECT watched FROM batch_error_mask WHERE id = 1')
+              .stream(),
         );
         expect((await probe.event(1)).single['watched'], 0);
 
@@ -284,9 +288,9 @@ void main() {
           ''');
         });
 
-        final values = await db.select(
-          'SELECT unrelated FROM batch_error_mask ORDER BY id',
-        ).get();
+        final values = await db
+            .select('SELECT unrelated FROM batch_error_mask ORDER BY id')
+            .get();
         expect(values.map((row) => row['unrelated']), [10, 20]);
         final after = await probe.event(2);
         expect(after.single['watched'], 1);

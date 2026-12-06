@@ -334,34 +334,49 @@ Tracelite decision artifacts live under build/.
       if (benchmarkRun != null) 'benchmarkRun': benchmarkRun,
     };
 
-    test('flags a chartable experiment >= cutoff with no run and no opt-out', () {
-      final issues = generate_history.findUndeclaredMissingRunExperiments([
-        exp(id: '178', status: 'accepted'),
-      ], const <String>{}, cutoff: 178);
-      expect(issues, hasLength(1));
-      expect(issues.single, contains('exp 178'));
-      expect(issues.single, contains('no **Benchmark Run:** declaration'));
-    });
+    test(
+      'flags a chartable experiment >= cutoff with no run and no opt-out',
+      () {
+        final issues = generate_history.findUndeclaredMissingRunExperiments(
+          [exp(id: '178', status: 'accepted')],
+          const <String>{},
+          cutoff: 178,
+        );
+        expect(issues, hasLength(1));
+        expect(issues.single, contains('exp 178'));
+        expect(issues.single, contains('no **Benchmark Run:** declaration'));
+      },
+    );
 
     test('stays silent when the experiment declares the opt-out header', () {
-      final issues = generate_history.findUndeclaredMissingRunExperiments([
-        exp(id: '178', status: 'accepted'),
-      ], <String>{'178'}, cutoff: 178);
+      final issues = generate_history.findUndeclaredMissingRunExperiments(
+        [exp(id: '178', status: 'accepted')],
+        <String>{'178'},
+        cutoff: 178,
+      );
       expect(issues, isEmpty);
     });
 
     test('stays silent when a benchmark run is linked', () {
-      final issues = generate_history.findUndeclaredMissingRunExperiments([
-        exp(id: '178', status: 'in_review', benchmarkRun: {'id': 'exp178-x'}),
-      ], const <String>{}, cutoff: 178);
+      final issues = generate_history.findUndeclaredMissingRunExperiments(
+        [
+          exp(id: '178', status: 'in_review', benchmarkRun: {'id': 'exp178-x'}),
+        ],
+        const <String>{},
+        cutoff: 178,
+      );
       expect(issues, isEmpty);
     });
 
     test('grandfathers experiments below the cutoff', () {
-      final issues = generate_history.findUndeclaredMissingRunExperiments([
-        exp(id: '177', status: 'in_review'),
-        exp(id: '116', status: 'in_review'),
-      ], const <String>{}, cutoff: 178);
+      final issues = generate_history.findUndeclaredMissingRunExperiments(
+        [
+          exp(id: '177', status: 'in_review'),
+          exp(id: '116', status: 'in_review'),
+        ],
+        const <String>{},
+        cutoff: 178,
+      );
       expect(issues, isEmpty);
     });
 
@@ -369,19 +384,25 @@ Tracelite decision artifacts live under build/.
       // After the exp 188 backfill, every accepted/in-review experiment must
       // either link a run or declare opt-out. The pure detector should flag a
       // chartable id of any number when no declaration is present.
-      final issues = generate_history.findUndeclaredMissingRunExperiments([
-        exp(id: '003', status: 'accepted'),
-        exp(id: '083', status: 'in_review'),
-      ], const <String>{}, cutoff: 1);
+      final issues = generate_history.findUndeclaredMissingRunExperiments(
+        [
+          exp(id: '003', status: 'accepted'),
+          exp(id: '083', status: 'in_review'),
+        ],
+        const <String>{},
+        cutoff: 1,
+      );
       expect(issues, hasLength(2));
       expect(issues[0], contains('exp 003'));
       expect(issues[1], contains('exp 083'));
     });
 
     test('ignores rejected experiments (they may legitimately lack a run)', () {
-      final issues = generate_history.findUndeclaredMissingRunExperiments([
-        exp(id: '200', status: 'rejected'),
-      ], const <String>{}, cutoff: 178);
+      final issues = generate_history.findUndeclaredMissingRunExperiments(
+        [exp(id: '200', status: 'rejected')],
+        const <String>{},
+        cutoff: 178,
+      );
       expect(issues, isEmpty);
     });
 
@@ -447,7 +468,11 @@ Tracelite decision artifacts live under build/.
       Directory('${tmp.path}/index').createSync(recursive: true);
       Directory('${tmp.path}/signals/entries').createSync(recursive: true);
       File('${tmp.path}/index/100.json').writeAsStringSync(
-        jsonEncode({'file': '100-test.md', 'title': 'T', 'status': indexStatus}),
+        jsonEncode({
+          'file': '100-test.md',
+          'title': 'T',
+          'status': indexStatus,
+        }),
       );
       File(
         '${tmp.path}/100-test.md',
@@ -495,14 +520,17 @@ Tracelite decision artifacts live under build/.
       expect(issues.single, contains('entries/100.json'));
     });
 
-    test('stays silent for terminal dispositions with descriptive text', () async {
-      final dir = await fixture(
-        indexStatus: 'rejected',
-        writeupStatus: 'Rejected (below noise floor)',
-        outcomeClass: 'rejected_below_signal',
-      );
-      expect(dispositions.findStrandedInReview(root: dir.path), isEmpty);
-    });
+    test(
+      'stays silent for terminal dispositions with descriptive text',
+      () async {
+        final dir = await fixture(
+          indexStatus: 'rejected',
+          writeupStatus: 'Rejected (below noise floor)',
+          outcomeClass: 'rejected_below_signal',
+        );
+        expect(dispositions.findStrandedInReview(root: dir.path), isEmpty);
+      },
+    );
 
     test('the live experiment set has no stranded in-review experiments', () {
       // Regression anchor: once reconciled, the real tree must stay terminal so

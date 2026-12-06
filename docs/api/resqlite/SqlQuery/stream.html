@@ -69,6 +69,9 @@
 <section class="desc markdown">
   <p>Returns a reactive stream emitting the initial result and re-emitting
 whenever underlying tracked data changes.</p>
+<p>Calling <a href="../../resqlite/SqlQuery/stream.html">stream</a> registers the subscription and starts the initial query
+immediately; cancel the returned stream's subscription (or close the
+database) when no longer needed.</p>
 </section>
 
 
@@ -77,7 +80,7 @@ whenever underlying tracked data changes.</p>
   <h2><span>Implementation</span></h2>
   <pre class="language-dart"><code class="language-dart">@override
 Stream&lt;List&lt;Map&lt;String, Object?&gt;&gt;&gt; stream() =&gt;
-    _host.executeStreamSql(sql, parameters);</code></pre>
+    _db._executeStreamSql(sql, parameters);</code></pre>
 </section>
 
 

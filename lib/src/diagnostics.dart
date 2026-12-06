@@ -71,7 +71,7 @@ final class Diagnostics {
   int get sqliteTotalBytes =>
       sqlitePageCacheBytes + sqliteSchemaBytes + sqliteStmtBytes;
 
-  /// Number of stream registrations (stream(sql) + listen).
+  /// Number of active stream registrations (`select().stream()` and `query().stream()`).
   final int streamLength;
 
   /// Number of writes that forced the conservative all-streams re-query
@@ -92,12 +92,12 @@ final class Diagnostics {
   /// `realloc`-doubling to fit the largest result the reader has
   /// produced. After exp 174 stopped sacrificing readers on the bytes
   /// path, the buffer never shrinks for the lifetime of the connection,
-  /// so this counter is the high-water mark of `selectBytes`-driven
+  /// so this counter is the high-water mark of `select().bytes()`-driven
   /// native RSS retention.
   ///
   /// A bounded, expected number for steady-state workloads (one warm
   /// buffer per reader, sized to the largest payload). A surprise spike
-  /// after a one-off oversized `selectBytes` call means subsequent
+  /// after a one-off oversized `select().bytes()` call means subsequent
   /// readers still hold that capacity even though they no longer need
   /// it — at which point a future memory-reclaim mechanism (e.g., a
   /// high-threshold C-side shrink) is the right remediation.

@@ -105,7 +105,7 @@ like <a href="https://api.dart.dev/stable/3.14.1/dart-collection/HashSet-class.h
   <h2><span>Implementation</span></h2>
   <pre class="language-dart"><code class="language-dart">@override
 int get hashCode =&gt;
-    Object.hash(identityHashCode(_host), sql, _paramsHash(parameters));</code></pre>
+    Object.hash(identityHashCode(_db), sql, queryParamsHash(parameters));</code></pre>
 </section>
 
   </section>

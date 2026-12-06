@@ -44,7 +44,9 @@ void main() {
       expect(firstVector, isNot(secondVector));
       expect(firstVector.debugName, 'sqlite_vector');
 
-      final version = await db.select('SELECT vector_version() AS version').get();
+      final version = await db
+          .select('SELECT vector_version() AS version')
+          .get();
       expect(version.single['version'], isA<String>());
 
       await db.execute('CREATE TABLE items (embedding BLOB)');
@@ -52,9 +54,9 @@ void main() {
         'INSERT INTO items (embedding) VALUES (vector_as_f32(?))',
         ['[1.0, 2.0, 3.0, 4.0]'],
       );
-      final stored = await db.select(
-        'SELECT typeof(embedding) AS type FROM items',
-      ).get();
+      final stored = await db
+          .select('SELECT typeof(embedding) AS type FROM items')
+          .get();
       expect(stored.single['type'], 'blob');
 
       final stillPlain = await Database.open('${tempDir.path}/still_plain.db');
@@ -302,8 +304,9 @@ void main() {
     await db.execute('INSERT INTO items(embedding) VALUES (vector_as_f32(?))', [
       '[1.0, 2.0, 3.0, 4.0]',
     ]);
-    final rows = await db.select(
-      '''
+    final rows = await db
+        .select(
+          '''
       SELECT i.id, v.distance
       FROM items AS i
       JOIN vector_full_scan(
@@ -313,8 +316,9 @@ void main() {
         1
       ) AS v ON i.rowid = v.rowid
       ''',
-      ['[1.0, 2.0, 3.0, 4.0]'],
-    ).get();
+          ['[1.0, 2.0, 3.0, 4.0]'],
+        )
+        .get();
     expect(rows.single['id'], 1);
   });
 
@@ -341,8 +345,9 @@ void main() {
     await db.execute('INSERT INTO items(embedding) VALUES (vector_as_f32(?))', [
       '[1.0, 2.0, 3.0, 4.0]',
     ]);
-    final rows = await db.select(
-      '''
+    final rows = await db
+        .select(
+          '''
       SELECT i.id
       FROM items AS i
       JOIN vector_full_scan(
@@ -352,8 +357,9 @@ void main() {
         1
       ) AS v ON i.rowid = v.rowid
       ''',
-      ['[1.0, 2.0, 3.0, 4.0]'],
-    ).get();
+          ['[1.0, 2.0, 3.0, 4.0]'],
+        )
+        .get();
     expect(rows.single['id'], 1);
   });
 

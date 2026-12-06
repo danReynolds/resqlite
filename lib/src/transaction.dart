@@ -1,10 +1,6 @@
-import 'dart:async';
+part of 'database.dart';
 
-import 'package:resqlite/resqlite.dart';
-import 'package:resqlite/src/profile_counters.dart';
-import 'package:resqlite/src/profile_mode.dart';
-import 'package:resqlite/src/tracelite_profile.dart';
-import 'package:resqlite/src/writer/writer.dart';
+const _activeTransactionZoneKey = #_resqliteActiveTransaction;
 
 /// A transaction proxy object for executing writes and reads atomically.
 ///
@@ -35,18 +31,13 @@ final class Transaction implements Reader {
 
   bool _active = true;
 
-  Transaction(this._writer, {int? traceCorrelationId})
+  Transaction._(this._writer, {int? traceCorrelationId})
     : _traceCorrelationId = traceCorrelationId;
 
-  /// Zone key storing the active [Transaction] when inside a transaction body.
-  /// Database methods check this to transparently route through the transaction
-  /// instead of deadlocking on the write lock.
-  static const currentZoneKey = #_activeTransaction;
-
-  /// Returns the current [Transaction] if any.
-  static Transaction? get current {
-    return Zone.current[currentZoneKey] as Transaction?;
-  }
+  /// Returns the current [Transaction] if executing inside a
+  /// [Database.transaction] or [Transaction.transaction] body.
+  static Transaction? get current =>
+      Zone.current[_activeTransactionZoneKey] as Transaction?;
 
   void _ensureActive() {
     if (!_active) {
@@ -135,9 +126,11 @@ final class Transaction implements Reader {
     String sql, [
     List<Object?> parameters = const [],
   ]) {
-    throw StateError(
-      'selectBytes() cannot be used inside a transaction. '
-      'Use select() instead, which sees uncommitted writes.',
+    return Future.error(
+      StateError(
+        'select().bytes() / selectBytes() cannot be used inside a '
+        'transaction. Use select() instead, which sees uncommitted writes.',
+      ),
     );
   }
 
@@ -192,10 +185,10 @@ final class Transaction implements Reader {
     }
   }
 
-  /// Initiates a nested transaction as a new savepoint. If [body] completes normally,
-  /// the savepoint is released (changes become part of the enclosing transaction).
-  /// If [body] throws, the savepoint is rolled back (only this nested transaction's changes are undone)
-  /// and the exception is rethrown.
+  /// Initiates a nested transaction as a new savepoint. If [body] completes
+  /// normally, the savepoint is released (changes become part of the enclosing
+  /// transaction). If [body] throws, the savepoint is rolled back (only this
+  /// nested transaction's changes are undone) and the exception is rethrown.
   ///
   /// ```dart
   /// await db.transaction((tx) async {
@@ -211,11 +204,24 @@ final class Transaction implements Reader {
   /// });
   /// ```
   Future<T> transaction<T>(Future<T> Function(Transaction tx) body) {
-    _ensureActive();
-    return _writer.transaction(body, traceCorrelationId: _traceCorrelationId);
+    if (!_active) {
+      return Future.error(
+        StateError(
+          'Transaction is no longer active. A Transaction may only be '
+          'used inside the body passed to Database.transaction() or '
+          'Transaction.transaction(). Do not hold references past the end '
+          'of the body.',
+        ),
+      );
+    }
+    return _writer.transaction(
+      body,
+      isNested: true,
+      traceCorrelationId: _traceCorrelationId,
+    );
   }
 
-  void close() {
+  void _close() {
     _active = false;
   }
 }

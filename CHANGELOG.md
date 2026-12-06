@@ -42,7 +42,7 @@ savepoint latency, **−20.1%** concurrent multi-query snapshot streams, and
 - **`Query<T>.map(transform, {equals})`** — derives a transformed reusable
   query while preserving C-side hash elision on `SqlQuery.stream()`.
 - **`Query` value equality (`==` / `hashCode`)** — `SqlQuery`, keyed
-  `SnapshotQuery`, and static-tear-off mapped queries compare by value so
+  `db.query(...)` snapshots, and static-tear-off mapped queries compare by value so
   Flutter widgets can construct queries safely without tearing down streams on
   rebuild.
 - **`Reader` interface & `Reader.current`** — shared read-only interface

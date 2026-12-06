@@ -257,7 +257,7 @@ class _TaskDashboardState extends State&lt;TaskDashboard&gt; {
   return Response.ok(result.bytes, headers: {'content-type': 'application/json'});
 }
 </code></pre>
-<p>String escaping, number formatting, and JSON structure are handled in native code. The result crosses to Dart as a <a href="./lib/src/database.dart"><code>BytesResult</code></a> — a single <a href="https://api.dart.dev/dart-typed_data/Uint8List-class.html"><code>Uint8List</code></a> of JSON plus the <code>rowCount</code> serialized into it. At 1,000 rows this is <strong>~10× faster</strong> than building Dart maps and calling <a href="https://api.dart.dev/dart-convert/jsonEncode.html"><code>jsonEncode</code></a>, and uses <strong>&lt;0.01ms of main-isolate time.</strong></p>
+<p>String escaping, number formatting, and JSON structure are handled in native code. The result crosses to Dart as a <a href="./lib/src/reader.dart"><code>BytesResult</code></a> — a single <a href="https://api.dart.dev/dart-typed_data/Uint8List-class.html"><code>Uint8List</code></a> of JSON plus the <code>rowCount</code> serialized into it. At 1,000 rows this is <strong>~10× faster</strong> than building Dart maps and calling <a href="https://api.dart.dev/dart-convert/jsonEncode.html"><code>jsonEncode</code></a>, and uses <strong>&lt;0.01ms of main-isolate time.</strong></p>
 <h3 id="bulk-sync">Bulk sync</h3>
 <p><a href="./lib/src/database.dart"><code>executeBatch</code></a> runs one prepared statement across many parameter sets in a single transaction — one prepare, one commit, no per-row overhead:</p>
 <pre class="language-dart"><code class="language-dart">await db.executeBatch(
@@ -273,8 +273,8 @@ extension list belongs to the database being opened, and resqlite registers
 each extension on the writer and reader connections in that database pool.</p>
 <pre class="language-yaml"><code class="language-yaml">dependencies:
   resqlite: ^1.0.0
-  resqlite_vector: ^0.1.0
-  resqlite_js: ^0.1.0
+  resqlite_vector: ^0.1.4
+  resqlite_js: ^0.1.4
 </code></pre>
 <pre class="language-dart"><code class="language-dart">import 'package:resqlite/resqlite.dart';
 import 'package:resqlite_js/resqlite_js.dart';

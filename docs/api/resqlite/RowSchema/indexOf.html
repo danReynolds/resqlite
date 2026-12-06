@@ -72,7 +72,7 @@
   <h2><span>Implementation</span></h2>
   <pre class="language-dart"><code class="language-dart">int indexOf(String name) {
   final len = names.length;
-  if (len &lt;= _identityLookupMaxColumns) {
+  if (len &lt;= _identityLookupMaxColumns &amp;&amp; !_hasDuplicates) {
     for (var i = 0; i &lt; len; i++) {
       if (identical(names[i], name)) return i;
     }

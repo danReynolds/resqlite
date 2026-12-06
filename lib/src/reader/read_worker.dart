@@ -175,6 +175,7 @@ void readerEntrypoint(List<Object> args) {
   eventPort.send(receivePort.sendPort);
 
   var inReadTransaction = false;
+  ResqliteTransactionException? failedReadTxError;
 
   receivePort.handler = (Object? message) {
     if (message == null) {
@@ -210,16 +211,26 @@ void readerEntrypoint(List<Object> args) {
       );
     }
     try {
-      if (request.beginReadTx && !inReadTransaction) {
-        final rc = resqliteReaderTxBegin(dbHandle, readerId);
-        if (rc != 0) {
-          throw ResqliteTransactionException(
-            'BEGIN DEFERRED failed on reader $readerId (rc=$rc)',
-            operation: 'BEGIN DEFERRED',
-            sqliteCode: rc,
-          );
+      if (request is! EndReadTransactionRequest) {
+        if (failedReadTxError case final err?) {
+          // A prior beginReadTx on this lease failed; reject any pipelined or
+          // follow-up reads with the latched error rather than running them
+          // outside a snapshot or sacrificing the leased worker.
+          throw err;
         }
-        inReadTransaction = true;
+        if (request.beginReadTx && !inReadTransaction) {
+          final rc = resqliteReaderTxBegin(dbHandle, readerId);
+          if (rc != 0) {
+            final err = ResqliteTransactionException(
+              'BEGIN DEFERRED failed on reader $readerId (rc=$rc)',
+              operation: 'BEGIN DEFERRED',
+              sqliteCode: rc,
+            );
+            failedReadTxError = err;
+            throw err;
+          }
+          inReadTransaction = true;
+        }
       }
 
       final Object? result;
@@ -316,9 +327,24 @@ void readerEntrypoint(List<Object> args) {
           sacrifice = false;
 
         case EndReadTransactionRequest(:final expectReply):
+          failedReadTxError = null;
           if (inReadTransaction) {
             inReadTransaction = false;
-            resqliteReaderTxRollback(dbHandle, readerId);
+            final rc = resqliteReaderTxRollback(dbHandle, readerId);
+            if (rc != 0) {
+              if (expectReply) {
+                throw ResqliteTransactionException(
+                  'ROLLBACK failed on reader $readerId (rc=$rc)',
+                  operation: 'ROLLBACK',
+                  sqliteCode: rc,
+                );
+              }
+              // Fire-and-forget rollback failed: exit so the pool respawns a
+              // clean worker instead of silently serving future reads in an
+              // unexpected transaction state.
+              receivePort.close();
+              return;
+            }
           }
           if (!expectReply) {
             return;
@@ -540,22 +566,20 @@ RawQueryResult executeQuery(
   int knownDepsSeq = 0,
   int rowHint = 0,
   int initialRowHint = 0,
-]) => _withAcquiredStmt(handleAddr, readerId, sql, parameters, (
-  dbHandle,
-  stmt,
-) {
-  final raw = decodeQuery(
-    stmt,
-    sql,
-    rowHint: rowHint,
-    initialRowHint: initialRowHint,
-  );
-  final stmtSeq = resqliteReaderLastStmtSeq(dbHandle, readerId);
-  if (knownDepsSeq != 0 && stmtSeq == knownDepsSeq) {
-    return (raw, stmtSeq, null);
-  }
-  return (raw, stmtSeq, getReadTableDependencies(dbHandle, readerId));
-});
+]) =>
+    _withAcquiredStmt(handleAddr, readerId, sql, parameters, (dbHandle, stmt) {
+      final raw = decodeQuery(
+        stmt,
+        sql,
+        rowHint: rowHint,
+        initialRowHint: initialRowHint,
+      );
+      final stmtSeq = resqliteReaderLastStmtSeq(dbHandle, readerId);
+      if (knownDepsSeq != 0 && stmtSeq == knownDepsSeq) {
+        return (raw, stmtSeq, null);
+      }
+      return (raw, stmtSeq, getReadTableDependencies(dbHandle, readerId));
+    });
 
 /// Execute a stream's initial query.
 ///

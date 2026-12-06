@@ -12,7 +12,7 @@ const _identityLookupMaxColumns = 32;
 /// other observer yet. Lives here, not blob_transfer.dart, for private access
 /// to [ResultSet]'s values.
 void materializeTransferableBlobCells(List<Map<String, Object?>> rows) {
-  if (rows is! ResultSet || !rows.hasWrappedCells) return;
+  if (rows is! ResultSet || !rows._hasWrappedCells) return;
   final values = rows._values;
   for (var i = 0; i < values.length; i++) {
     final value = values[i];
@@ -22,26 +22,38 @@ void materializeTransferableBlobCells(List<Map<String, Object?>> rows) {
   }
 }
 
+/// Package-internal zero-copy [RowSchema] factory when the caller already owns
+/// a fresh fixed-length mutable [names] list (not exported publicly).
+RowSchema createOwnedRowSchema(List<String> names) => RowSchema._owned(names);
+
+/// Package-internal [ResultSet] factory threading [_hasWrappedCells] (not
+/// exported publicly).
+ResultSet createResultSet(
+  List<Object?> values,
+  RowSchema schema,
+  int rowCount, {
+  bool hasWrappedCells = false,
+}) => ResultSet._(values, schema, rowCount, hasWrappedCells: hasWrappedCells);
+
 /// Column metadata shared across all rows in a [ResultSet].
 ///
 /// Created once per query and reused by every [Row]. Contains the column
 /// names and a precomputed name-to-index map for O(1) lookups.
 final class RowSchema {
   RowSchema(List<String> names)
-    : this.owned(List<String>.of(names, growable: false));
+    : this._owned(List<String>.of(names, growable: false));
 
-  /// Internal constructor when the caller already owns a fresh fixed-length
-  /// mutable [names] list (e.g. freshly copied across `SendPort`), avoiding a
-  /// redundant list allocation.
-  RowSchema.owned(this.names) : _indexByName = HashMap<String, int>() {
+  RowSchema._owned(this.names) : _indexByName = HashMap<String, int>() {
     for (var i = 0; i < names.length; i++) {
       _indexByName[names[i]] = i;
     }
+    _hasDuplicates = _indexByName.length != names.length;
   }
 
   /// Column names in query order, matching the SELECT clause.
   final List<String> names;
   final Map<String, int> _indexByName;
+  late final bool _hasDuplicates;
 
   /// The number of columns in this schema.
   int get columnCount => names.length;
@@ -49,7 +61,7 @@ final class RowSchema {
   /// Returns the column index for [name], or -1 if not found.
   int indexOf(String name) {
     final len = names.length;
-    if (len <= _identityLookupMaxColumns) {
+    if (len <= _identityLookupMaxColumns && !_hasDuplicates) {
       for (var i = 0; i < len; i++) {
         if (identical(names[i], name)) return i;
       }
@@ -84,7 +96,7 @@ final class RowSchema {
 /// view on demand rather than materializing all rows upfront.
 ///
 /// ```dart
-/// final results = await db.select('SELECT id, name FROM users');
+/// final results = await db.select('SELECT id, name FROM users').get();
 /// print(results.length);       // row count
 /// print(results[0]['name']);    // lazy Row created here
 /// ```
@@ -95,21 +107,20 @@ final class RowSchema {
 /// count is also what transfer cost scales with, so it is what the reader's
 /// sacrifice decision keys on (`sacrificeSlotThreshold`).
 final class ResultSet with ListMixin<Row> {
-  ResultSet(
+  ResultSet(this._values, this._schema, this._rowCount)
+    : _hasWrappedCells = false;
+
+  ResultSet._(
     this._values,
     this._schema,
     this._rowCount, {
-    this.hasWrappedCells = false,
-  });
+    required bool hasWrappedCells,
+  }) : _hasWrappedCells = hasWrappedCells;
 
   final List<Object?> _values;
   final RowSchema _schema;
   final int _rowCount;
-
-  /// Whether any cell crossed as [TransferableTypedData]; see
-  /// [materializeTransferableBlobCells]. Decode-derived results must be built
-  /// via `RawQueryResult.toResultSet`, which threads this correctly.
-  final bool hasWrappedCells;
+  final bool _hasWrappedCells;
 
   @override
   int get length => _rowCount;
@@ -171,12 +182,12 @@ final class WireResultSet {
     final names = columnNames;
     final RowSchema schema;
     if (names != null) {
-      schema = RowSchema.owned(names);
+      schema = RowSchema._owned(names);
       if (schemaId != 0) schemas[schemaId] = schema;
     } else {
       schema = schemas[schemaId]!;
     }
-    return ResultSet(
+    return ResultSet._(
       values,
       schema,
       rowCount,

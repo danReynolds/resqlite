@@ -14,7 +14,7 @@ import '../exceptions.dart';
 import '../profile_counters.dart';
 import '../profile_mode.dart';
 import '../query_decoder.dart' show RowSizeMemory, initialResultRows;
-import '../reader.dart' show BytesResult;
+import '../database.dart' show BytesResult;
 import '../row.dart' show RowSchema, WireResultSet;
 import '../blob_transfer.dart' show blobTransfer;
 import '../tracelite_profile.dart';
@@ -284,7 +284,8 @@ final class ReaderPool {
         if (slot.isAvailable) {
           _preferred = index;
           slot._leased = true;
-          return ReaderLease._(this, slot);
+          slot._leaseEpoch++;
+          return ReaderLease._(this, slot, slot._leaseEpoch);
         }
       }
 
@@ -464,6 +465,19 @@ class _WorkerSlot {
   /// multi-statement read snapshot.
   bool _leased = false;
 
+  /// Monotonic ownership epoch incremented on lease acquisition and worker
+  /// crash, preventing a stale [ReaderLease] from touching or rolling back a
+  /// newer lease after an unexpected worker exit.
+  int _leaseEpoch = 0;
+
+  /// Tracks an in-flight [spawn] so [close] never orphans a respawning isolate.
+  Future<void>? _spawnFuture;
+
+  /// Completed when the current worker isolate's `onExit` notification arrives,
+  /// guaranteeing the isolate has finished all native cleanup before
+  /// `Database.close()` frees the native database handle.
+  Completer<void>? _exitCompleter;
+
   /// Whether a fire-and-forget `EndReadTransactionRequest` was sent on this
   /// slot since the last completed round-trip reply. Cleared once any normal
   /// reply arrives (FIFO proves the rollback completed before that request) or
@@ -524,11 +538,23 @@ class _WorkerSlot {
   bool get isAvailable =>
       _sendPort != null && _pendingCompleter == null && !_leased;
 
-  Future<void> spawn(int dbHandleAddr) async {
+  Future<void> spawn(int dbHandleAddr) {
+    if (_closed) return Future.value();
+    final future = _spawnImpl(dbHandleAddr);
+    _spawnFuture = future;
+    future.whenComplete(() {
+      if (identical(_spawnFuture, future)) _spawnFuture = null;
+    });
+    return future;
+  }
+
+  Future<void> _spawnImpl(int dbHandleAddr) async {
     if (_closed) return;
     _dbHandleAddr = dbHandleAddr;
 
     final completer = Completer<SendPort>.sync();
+    final exitCompleter = Completer<void>.sync();
+    _exitCompleter = exitCompleter;
 
     final workerPort = _workerPort = RawReceivePort();
     workerPort.handler = (Object? msg) {
@@ -544,6 +570,7 @@ class _WorkerSlot {
       // was already resolved by a prior event, this is a normal
       // post-sacrifice/post-close exit and we ignore it.
       if (msg == null) {
+        if (!exitCompleter.isCompleted) exitCompleter.complete();
         // If the worker has been respawned by the preceding [Isolate.exit] message, then this exit message is a no-op.
         if (_workerPort != workerPort) {
           return;
@@ -552,7 +579,7 @@ class _WorkerSlot {
         _workerPort?.close();
         _workerPort = null;
 
-        // An exit on startup indicates some crash most have occurred.
+        // An exit on startup indicates some crash must have occurred.
         if (!completer.isCompleted) {
           completer.completeError(
             StateError('Worker isolate crashed during startup'),
@@ -560,24 +587,34 @@ class _WorkerSlot {
           return;
         }
 
-        // An exit with a pending completer indicates a crash during query execution.
-        if (_pendingCompleter case Completer first) {
-          _pendingCompleter = null;
-          final queued = _pipelinedCompleters;
-          _pipelinedCompleters = null;
-          _sendPort = null;
+        // Always clear live slot state on unexpected exit — even when idle or
+        // during a fire-and-forget rollback — so a dead SendPort is never left
+        // marked available.
+        _sendPort = null;
+        _hasPendingRollback = false;
+        _schemas.clear();
+        if (_leased) {
           _leased = false;
-          _schemas.clear();
+          _leaseEpoch++;
+        }
+
+        final first = _pendingCompleter;
+        final queued = _pipelinedCompleters;
+        _pendingCompleter = null;
+        _pipelinedCompleters = null;
+        if (first != null || (queued != null && queued.isNotEmpty)) {
           final err = StateError(
             'Worker isolate crashed during query execution',
           );
-          first.completeError(err);
+          first?.completeError(err);
           if (queued != null) {
             while (queued.isNotEmpty) {
               queued.removeFirst().completeError(err);
             }
           }
-          if (!_closed) unawaited(spawn(dbHandleAddr));
+        }
+        if (!_closed) {
+          unawaited(spawn(dbHandleAddr));
           _notifyPool();
         }
         return;
@@ -606,7 +643,7 @@ class _WorkerSlot {
           msg as (Object?, bool, ResqliteException?);
       final result = error == null ? _materializeReply(rawResult) : null;
 
-      // If the isolate has sacrified itself in order to return a large response,
+      // If the isolate has sacrificed itself in order to return a large response,
       // then the pending request is resolved with the response and the worker
       // spawns a new isolate to replace it.
       if (sacrificed) {
@@ -614,6 +651,24 @@ class _WorkerSlot {
         _schemas.clear();
         _workerPort?.close();
         _workerPort = null;
+        if (!exitCompleter.isCompleted) exitCompleter.complete();
+
+        // Defensively fail any unexpectedly remaining pipelined completers so
+        // callers never hang if a sacrifice ever occurs with queued work.
+        final remainingFirst = _pendingCompleter;
+        final remainingQueued = _pipelinedCompleters;
+        _pendingCompleter = null;
+        _pipelinedCompleters = null;
+        if (remainingFirst != null ||
+            (remainingQueued != null && remainingQueued.isNotEmpty)) {
+          final err = StateError('Worker isolate exited before pipelined read');
+          remainingFirst?.completeError(err);
+          if (remainingQueued != null) {
+            while (remainingQueued.isNotEmpty) {
+              remainingQueued.removeFirst().completeError(err);
+            }
+          }
+        }
 
         if (error != null) {
           pending.completeError(error);
@@ -652,7 +707,15 @@ class _WorkerSlot {
       workerPort.sendPort,
     ], onExit: workerPort.sendPort);
 
-    _sendPort = await completer.future;
+    final sendPort = await completer.future;
+    if (_closed) {
+      // close() ran while this respawn was in flight — shut the newly-spawned
+      // isolate down cleanly so it never leaks or touches a freed handle.
+      sendPort.send(null);
+      await exitCompleter.future;
+      return;
+    }
+    _sendPort = sendPort;
     _notifyPool();
   }
 
@@ -702,6 +765,14 @@ class _WorkerSlot {
   /// `Database.close()` frees it a few lines later.
   Future<void> close() async {
     _closed = true;
+    final inFlightSpawn = _spawnFuture;
+    if (inFlightSpawn != null) {
+      try {
+        await inFlightSpawn;
+      } catch (_) {
+        // Best-effort wait for an in-flight respawn to shut down cleanly.
+      }
+    }
     while (_pendingCompleter != null) {
       try {
         await _pendingCompleter!.future;
@@ -716,9 +787,17 @@ class _WorkerSlot {
         // Best-effort fence if worker exited.
       }
     }
-    _sendPort?.send(null);
+    final port = _sendPort;
     _sendPort = null;
+    if (port != null) {
+      port.send(null);
+      final exitCompleter = _exitCompleter;
+      if (exitCompleter != null && !exitCompleter.isCompleted) {
+        await exitCompleter.future;
+      }
+    }
     _leased = false;
+    _leaseEpoch++;
     _hasPendingRollback = false;
     _pipelinedCompleters = null;
     _depsCache.clear();
@@ -731,17 +810,18 @@ class _WorkerSlot {
 /// An exclusive checkout of a single reader worker for a consistent read-only
 /// snapshot (`BEGIN DEFERRED` … `ROLLBACK`).
 final class ReaderLease {
-  ReaderLease._(this._pool, this._slot);
+  ReaderLease._(this._pool, this._slot, this._epoch);
 
   final ReaderPool _pool;
   final _WorkerSlot _slot;
+  final int _epoch;
   bool _txStarted = false;
   bool _released = false;
   int _inFlight = 0;
   Completer<void>? _idleCompleter;
 
   Future<Object?> _send(ReadRequest request, RowSizeMemory? memory) {
-    if (_released || _pool._closed) {
+    if (_released || _pool._closed || _slot._leaseEpoch != _epoch) {
       throw ResqliteConnectionException('Reader lease is closed.');
     }
     request.rowHint = memory?.hint ?? 0;
@@ -877,11 +957,13 @@ final class ReaderLease {
     if (_released) return null;
     _released = true;
     if (_inFlight == 0) {
-      if (_txStarted && !_pool._closed) {
-        _slot.sendRollbackFireAndForget();
+      if (_slot._leaseEpoch == _epoch) {
+        if (_txStarted && !_pool._closed) {
+          _slot.sendRollbackFireAndForget();
+        }
+        _slot._leased = false;
+        _pool._notifyAvailable();
       }
-      _slot._leased = false;
-      _pool._notifyAvailable();
       return null;
     }
     return _releaseAfterPending(
@@ -892,12 +974,14 @@ final class ReaderLease {
   Future<void> _releaseAfterPending(Future<void> pending) async {
     try {
       await pending;
-      if (_txStarted && !_pool._closed) {
+      if (_slot._leaseEpoch == _epoch && _txStarted && !_pool._closed) {
         _slot.sendRollbackFireAndForget();
       }
     } finally {
-      _slot._leased = false;
-      _pool._notifyAvailable();
+      if (_slot._leaseEpoch == _epoch) {
+        _slot._leased = false;
+        _pool._notifyAvailable();
+      }
     }
   }
 }
