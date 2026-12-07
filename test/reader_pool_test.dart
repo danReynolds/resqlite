@@ -256,30 +256,32 @@ void main() {
 
       final closeFuture = pool.close();
 
-      await Future.wait(
-        parkedReadExpectations,
-      ).timeout(const Duration(seconds: 5));
+      await Future.wait(parkedReadExpectations)
+          .timeout(const Duration(seconds: 5));
 
       expect(await inFlight, hasLength(1));
       await closeFuture;
     });
 
-    test('select works correctly after stream setup (selectWithDeps)', () async {
-      await _seed(db, 100);
+    test(
+      'select works correctly after stream setup (selectWithDeps)',
+      () async {
+        await _seed(db, 100);
 
-      // Stream setup uses selectWithDeps internally.
-      final stream = db.select('SELECT * FROM items WHERE category = ?', [
-        'cat_0',
-      ]).stream();
-      final first = await stream.first;
-      expect(first, hasLength(10));
+        // Stream setup uses selectWithDeps internally.
+        final stream = db.select('SELECT * FROM items WHERE category = ?', [
+          'cat_0',
+        ]).stream();
+        final first = await stream.first;
+        expect(first, hasLength(10));
 
-      // Regular selects should still work after selectWithDeps exercised the pool.
-      final rows = await db.select('SELECT * FROM items WHERE category = ?', [
-        'cat_1',
-      ]).get();
-      expect(rows, hasLength(10));
-    });
+        // Regular selects should still work after selectWithDeps exercised the pool.
+        final rows = await db.select('SELECT * FROM items WHERE category = ?', [
+          'cat_1',
+        ]).get();
+        expect(rows, hasLength(10));
+      },
+    );
 
     // -----------------------------------------------------------------
     // Correctness under write pressure
@@ -633,6 +635,42 @@ void main() {
         await pool.close();
         expect(pool.spawnedWorkerCount, 1);
       });
+
+      test(
+        'close drains in-flight lazy spawns without leaking isolates',
+        () async {
+          await _seed(db, 200);
+          final pool = await ReaderPool.spawn(
+            db.handle.address,
+            poolSize,
+            initialWorkers: 1,
+          );
+          expect(pool.spawnedWorkerCount, 1);
+
+          // Trigger concurrent reads to kick off lazy spawns, then close
+          // immediately while lazy spawns are still booting.
+          final reads = [
+            for (var i = 0; i < poolSize * 2; i++)
+              pool
+                  .select('SELECT * FROM items WHERE id = ?', [i + 1])
+                  .then<Object?>((r) => r, onError: (Object e) => e),
+          ];
+          expect(pool.spawnedWorkerCount, greaterThan(1));
+
+          await pool.close();
+          final outcomes = await Future.wait(reads);
+          expect(outcomes, hasLength(poolSize * 2));
+          for (final outcome in outcomes) {
+            expect(
+              outcome,
+              anyOf(
+                isA<List<Map<String, Object?>>>(),
+                isA<ResqliteConnectionException>(),
+              ),
+            );
+          }
+        },
+      );
     });
   });
 }

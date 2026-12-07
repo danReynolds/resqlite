@@ -173,13 +173,17 @@ final class ReaderPool {
   }
 
   /// Ensures lazy workers are spawning when a queued stream burst exceeds
-  /// currently available workers.
+  /// currently idle + spawning worker capacity.
   void growForQueue(int queuedCount) {
     if (_closed || _spawnedCount >= _workers.length) return;
-    final available = availableWorkerCount;
-    if (queuedCount <= available) return;
-    final needed = queuedCount - available;
-    final target = (_spawnedCount + needed).clamp(
+    var busyCount = 0;
+    for (var i = 0; i < _spawnedCount; i++) {
+      final slot = _workers[i];
+      if (slot._pendingCompleter != null || slot._leased) {
+        busyCount++;
+      }
+    }
+    final target = (busyCount + queuedCount).clamp(
       _spawnedCount,
       _workers.length,
     );
