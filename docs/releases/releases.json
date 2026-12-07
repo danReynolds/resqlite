@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-07T23:50:38.226488",
+  "generated": "2026-12-07T23:53:59.757458",
   "metricGroups": [
     "Reads",
     "Writes",
@@ -12,6 +12,14 @@
       "sinceVersion": "1.0.0",
       "bodyMarkdown": "",
       "experiments": [
+        {
+          "id": "308",
+          "title": "Chunked executeBatch and direct UTF-8 encoding for narrow batches",
+          "date": "2026-12-07",
+          "status": "accepted",
+          "summary": "Streams large executeBatch/tx.executeBatch calls in bounded chunks (<= 2,048 params / <= 512 rows per chunk inside one SQLite transaction, reusing the 64 KiB param buffer) and replaces _allocateBatchParamsGeneric with direct ASCII/UTF-8 writes across all widths. Across 6-pass AOT A/B: narrow-10k RSS delta -76.8% (36.13 -> 8.40 MB, 6/6) and peak RSS -52.8% (71.97 -> 33.95 MB, 6/6), wide-10k peak RSS -8.2% (6/6) and latency -4.1%, narrow-1k latency -16.4% (5/6), narrow-100 latency -6.1%.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/308-chunked-batch-memory.md"
+        },
         {
           "id": "307",
           "title": "Lazy json_buf allocation on reader connections",
@@ -2319,7 +2327,7 @@
           "date": "2026-04-09",
           "status": "accepted",
           "summary": "Keeps the fast transport shape intact while materially improving main-isolate `Map` operations",
-          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/032-completer-sync.md"
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/032-row-map-facade.md"
         },
         {
           "id": "031",

@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-07T23:50:35.183252",
+  "generated": "2026-12-07T23:53:54.746897",
   "runs": [
     {
       "id": "baseline-before-authorizer-hooks",
@@ -30806,6 +30806,19 @@
       "approach": "- [`native/resqlite.c`](../native/resqlite.c): removed eager `buf_init` from\n  `resqlite_open_impl` and added a single `!reader->json_buf.data` lazy-init\n  check in `resqlite_query_bytes` (+13/-6 LOC). `resqlite_reader_json_buf_total`,\n  `resqlite_reader_maybe_shrink_json_buf`, and `resqlite_close` already handle\n  `NULL`/`0` cleanly.\n- [`test/diagnostics_test.dart`](../test/diagnostics_test.dart): added a test\n  asserting `readerJsonBufHighWaterBytes == 0` after `select()` and `> 0`\n  after `select().bytes()`.",
       "results": "6-pass order-flipped AOT A/B (`92f49c03` vs candidate):\n\n- `json_buf_before`: `65,536 B → 0 B` (**−100.0%**, **6/6 wins**)\n- `json_buf_after1`: `65,536 B → 16,384 B` (**−75.0%**, **6/6 wins**)\n- `first_bytes_us`: `232 → 150 µs` (no regression, 4/6 wins)\n- `warm_bytes_100x_ms`: `1.77 → 1.66 ms` (neutral/faster)\n- `open_select_10x_ms`: `30.08 → 26.50 ms` (**−11.9%**, 4/6 wins)",
       "reasoning": "Accepted. Eliminates 64 KiB of unused native JSON buffer per database in 7 net\nlines of C with zero warm `selectBytes` regression and faster database opens."
+    },
+    {
+      "id": "308",
+      "title": "Chunked executeBatch and direct UTF-8 encoding for narrow batches",
+      "date": "2026-12-07",
+      "status": "accepted",
+      "summary": "Streams large executeBatch/tx.executeBatch calls in bounded chunks (<= 2,048 params / <= 512 rows per chunk inside one SQLite transaction, reusing the 64 KiB param buffer) and replaces _allocateBatchParamsGeneric with direct ASCII/UTF-8 writes across all widths. Across 6-pass AOT A/B: narrow-10k RSS delta -76.8% (36.13 -> 8.40 MB, 6/6) and peak RSS -52.8% (71.97 -> 33.95 MB, 6/6), wide-10k peak RSS -8.2% (6/6) and latency -4.1%, narrow-1k latency -16.4% (5/6), narrow-100 latency -6.1%.",
+      "commit": null,
+      "problem": "In the Memory release suite (`Batch insert 10k rows`), `resqlite executeBatch()`\nrecorded `2.34 MB` median (`6.38 MB` p90) RSS delta vs `0.00 MB` median for\n`sqlite3`, `sqlite_async`, and `drift`. Auditing\n[`lib/src/native/resqlite_bindings.dart`](../lib/src/native/resqlite_bindings.dart)\nrevealed two causes:\n\n1. Narrow batches (`paramCount < 6`, including the standard 4-column `items`\n   table) bypassed `_allocateAsciiBatchParams` / `_allocateUtf8BatchParams` and\n   fell into `_allocateBatchParamsGeneric`, which allocated a `totalCount`-slot\n   `List<Uint8List?>` (40,000 slots) plus tens of thousands of temporary\n   `utf8.encode()` `Uint8List` objects on the writer heap.\n2. Large batches allocated one monolithic native `calloc` buffer for all\n   10,000 rows at once (~1.5–6 MB), exceedi...",
+      "hypothesis": "Streaming large `executeBatch` / `tx.executeBatch` calls in bounded chunks\n(target ≤ 2,048 params / ≤ 512 rows per chunk inside the same single SQLite\ntransaction) and using direct ASCII/UTF-8 packed writing across *all* column\nwidths eliminates both the temporary `utf8.encode()` Dart heap churn and the\nmonolithic multi-MB native buffer, reusing the 64 KiB `_reusableParamStructBuf`\nfor every chunk while keeping latency equal or faster.",
+      "approach": "- [`lib/src/native/resqlite_bindings.dart`](../lib/src/native/resqlite_bindings.dart):\n  - Removed `_allocateBatchParamsGeneric`, `_firstBatchRowMayContainText`,\n    `_asciiBatchMinParamCount`, and `_asciiBatchMinTotalParamCount` (and the\n    now-unused `dart:convert` import); all batch widths now use zero-allocation\n    direct `_measureBatchPayload` + ASCII/UTF-8 packed writes into a slice\n    (`allocateBatchParamsSlice(paramSets, start, end)`).\n  - Updated `executeBatchWrite` (when `paramSets.length > rowsPerChunk`) to\n    open one `resqliteTxBeginImmediate`, stream bounded chunks via\n    `resqliteRunBatchNested`, and `resqliteTxCommit` (with atomic\n    `resqliteTxRollback` + `discardDirtyTableDependencies` on any chunk error).\n    Small batches (`<= rowsPerChunk`) still use single-ca...",
+      "results": "6-pass order-flipped AOT A/B (`92f49c03` vs candidate):\n\n- `narrow-10k` (10k × 4 params):\n  - `rss_delta_mb`: `36.13 → 8.40 MB` (**−76.8%**, **6/6 wins**)\n  - `max_rss_mb`: `71.97 → 33.95 MB` (**−52.8% / −38.0 MB**, **6/6 wins**)\n  - `med_ms`: `10.70 → 10.90 ms` (+1.9% med, 4/6 passes faster — neutral)\n- `wide-10k` (10k × 20 params):\n  - `max_rss_mb`: `73.44 → 67.41 MB` (**−8.2% / −6.0 MB**, **6/6 wins**)\n  - `med_ms`: `26.83 → 25.72 ms` (**−4.1% faster**)\n- `narrow-1k` (1k × 4 params): `0.77 → 0.64 ms` (**−16.4% faster**, **5/6 wins**)\n- `narrow-100` (100 × 4 params): `0.12 → 0.11 ms` (**−6.1% faster**)",
+      "reasoning": "Accepted. Cuts peak RSS on 10k-row narrow batches by −52.8% (−38 MB) and wide\nbatches by −8.2% (−6 MB) while speeding up 100-row, 1k-row (−16.4%), and\nwide-10k batches and removing `_allocateBatchParamsGeneric`."
     }
   ],
   "tracked": [
