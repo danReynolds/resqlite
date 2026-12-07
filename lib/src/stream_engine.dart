@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:ffi' as ffi;
 
+import 'package:ffi/ffi.dart' show StringUtf8Pointer, calloc;
+
 import 'database.dart'
     show
         Reader,
@@ -11,6 +13,7 @@ import 'database.dart'
         queryReaderZoneValues;
 import 'dependency_tracking.dart'
     show
+        DirtyColumnKeys,
         FixedTableDependencies,
         TableColumnDependency,
         TableDependencies,
@@ -18,10 +21,16 @@ import 'dependency_tracking.dart'
         UnknownTableDependencies;
 import 'exceptions.dart';
 import 'extensions/set.dart';
-import 'native/resqlite_bindings.dart' show resqliteWriteGen;
+import 'native/resqlite_bindings.dart'
+    show
+        resqliteSchemaGen,
+        resqliteUnwatchTableCol,
+        resqliteWatchTableCol,
+        resqliteWriteGen;
 import 'profile_counters.dart';
 import 'profile_mode.dart';
 import 'reader/reader_pool.dart';
+import 'sql_predicate.dart' show ParsedTablePredicate, parseTablePredicate;
 import 'tracelite_profile.dart';
 
 // ---------------------------------------------------------------------------
@@ -65,6 +74,7 @@ final class StreamEngine {
     Object? txZoneKey,
   }) : _dbHandle = dbHandle,
        _processedWriteGen = dbHandle != null ? resqliteWriteGen(dbHandle) : 0,
+       _lastSchemaGen = dbHandle != null ? resqliteSchemaGen(dbHandle) : 0,
        _readerZoneKey = readerZoneKey ?? Object(),
        _txZoneKey = txZoneKey ?? Object();
 
@@ -74,7 +84,21 @@ final class StreamEngine {
   final Object _txZoneKey;
   bool _closed = false;
   int _processedWriteGen;
+  int _lastSchemaGen;
   List<({int targetGen, Completer<void> completer})>? _writeGenWaiters;
+
+  /// Secondary skip-only index for verified single-table equality predicate
+  /// streams: `tableLower -> colIdx -> _PredicateColumnBucket`.
+  ///
+  /// Entries registered here are excluded from `_tableIndex[table]` so writes
+  /// touching unrelated row keys skip them in O(1). Any uncertainty (overflow,
+  /// DDL, dynamic-type mismatch, trigger/unknown fallback) sweeps every entry
+  /// in the bucket conservatively.
+  final Map<String, Map<int, _PredicateColumnBucket>> _predicateIndex = {};
+
+  /// Cached base-table schema metadata keyed by lowercased table name.
+  /// Cleared whenever `resqlite_schema_gen` advances (any DDL).
+  final Map<String, TableSchemaMeta> _tableSchemaCache = {};
 
   /// Records that dirty-table invalidations up through WAL commit generation
   /// [writeGen] have been applied on the main isolate.
@@ -227,6 +251,150 @@ final class StreamEngine {
     return subscriberStream;
   }
 
+  bool _watchNativeTableCol(String tableLower, int colIdx) {
+    final handle = _dbHandle;
+    if (handle == null) return false;
+    final ptr = tableLower.toNativeUtf8();
+    try {
+      return resqliteWatchTableCol(handle, ptr, colIdx) == 0;
+    } finally {
+      calloc.free(ptr);
+    }
+  }
+
+  void _unwatchNativeTableCol(String tableLower, int colIdx) {
+    final handle = _dbHandle;
+    if (handle == null || _closed) return;
+    final ptr = tableLower.toNativeUtf8();
+    try {
+      resqliteUnwatchTableCol(handle, ptr, colIdx);
+    } finally {
+      calloc.free(ptr);
+    }
+  }
+
+  /// Checks whether any DDL statement ran since the last check. If so, clears
+  /// cached base-table schemas and demotes all predicate-indexed streams back
+  /// to `_tableIndex` so stale column indices can never cause missed updates.
+  bool _checkSchemaGen() {
+    final handle = _dbHandle;
+    if (handle == null) return false;
+    final current = resqliteSchemaGen(handle);
+    if (current == _lastSchemaGen) return false;
+    _lastSchemaGen = current;
+    _tableSchemaCache.clear();
+    if (_predicateIndex.isNotEmpty) {
+      for (final byCol in _predicateIndex.values) {
+        for (final bucket in byCol.values) {
+          for (final entries in bucket.byValue.values) {
+            for (final entry in entries) {
+              final binding = entry.predicateBinding;
+              entry.predicateBinding = null;
+              if (binding != null) {
+                _unwatchNativeTableCol(binding.tableLower, binding.colIdx);
+              }
+              for (final table in entry.dependencies.keys) {
+                (_tableIndex[table] ??= {}).add(entry);
+              }
+            }
+          }
+        }
+      }
+      _predicateIndex.clear();
+    }
+    return true;
+  }
+
+  _StreamPredicateBinding? _selectVerifiedPredicate(
+    ParsedTablePredicate parsed,
+    List<TableDependency> authorizerTables,
+    TableSchemaMeta schema,
+  ) {
+    if (authorizerTables.length != 1) return null;
+    final authTableLower = authorizerTables.single.table.toLowerCase();
+    if (authTableLower != parsed.table.toLowerCase()) return null;
+    if (!schema.isEligibleBaseTable || schema.hasHiddenColumns) return null;
+
+    _StreamPredicateBinding? fallbackCandidate;
+    for (final pred in parsed.predicates) {
+      final colLower = pred.column.toLowerCase();
+      if (parsed.selectAliases.contains(colLower)) continue;
+
+      final colMeta = schema.columnsByLower[colLower];
+      if (colMeta != null) {
+        if (colMeta.isIntegerPrimaryKey) {
+          if (pred.isInt) {
+            return _StreamPredicateBinding(
+              tableLower: authTableLower,
+              colIdx: -1,
+              value: pred.value,
+              isInt: true,
+            );
+          }
+        } else if (colMeta.affinity == 'INT' && pred.isInt) {
+          fallbackCandidate ??= _StreamPredicateBinding(
+            tableLower: authTableLower,
+            colIdx: colMeta.cid,
+            value: pred.value,
+            isInt: true,
+          );
+        } else if (colMeta.affinity == 'TEXT' &&
+            !pred.isInt &&
+            !schema.hasCollate) {
+          fallbackCandidate ??= _StreamPredicateBinding(
+            tableLower: authTableLower,
+            colIdx: colMeta.cid,
+            value: pred.value,
+            isInt: false,
+          );
+        }
+      } else if (!schema.isWithoutRowid &&
+          pred.isInt &&
+          (colLower == 'rowid' || colLower == '_rowid_' || colLower == 'oid')) {
+        return _StreamPredicateBinding(
+          tableLower: authTableLower,
+          colIdx: -1,
+          value: pred.value,
+          isInt: true,
+        );
+      }
+    }
+    return fallbackCandidate;
+  }
+
+  bool _registerPredicateBinding(
+    StreamEntry entry,
+    _StreamPredicateBinding binding,
+  ) {
+    if (!_watchNativeTableCol(binding.tableLower, binding.colIdx)) {
+      return false;
+    }
+    final byCol = _predicateIndex[binding.tableLower] ??= {};
+    final bucket = byCol[binding.colIdx] ??= _PredicateColumnBucket(
+      expectInt: binding.isInt,
+    );
+    (bucket.byValue[binding.value] ??= {}).add(entry);
+    entry.predicateBinding = binding;
+    return true;
+  }
+
+  void _unregisterPredicateBinding(StreamEntry entry) {
+    final binding = entry.predicateBinding;
+    if (binding == null) return;
+    entry.predicateBinding = null;
+
+    final byCol = _predicateIndex[binding.tableLower];
+    final bucket = byCol?[binding.colIdx];
+    final set = bucket?.byValue[binding.value];
+    if (set != null) {
+      set.remove(entry);
+      if (set.isEmpty) bucket!.byValue.remove(binding.value);
+      if (bucket!.byValue.isEmpty) byCol!.remove(binding.colIdx);
+      if (byCol!.isEmpty) _predicateIndex.remove(binding.tableLower);
+    }
+    _unwatchNativeTableCol(binding.tableLower, binding.colIdx);
+  }
+
   /// Apply table dependency updates from a write.
   ///
   /// [TableDependencies.none] means there are no stream-visible changes for
@@ -243,6 +411,7 @@ final class StreamEngine {
     if (changes case FixedTableDependencies(
       :final tables,
     ) when tables.isEmpty) {
+      _checkSchemaGen();
       return;
     }
 
@@ -258,42 +427,112 @@ final class StreamEngine {
       );
     }
 
+    void addIfColumnMatches(TableDependency dep, _BaseStreamEntry entry) {
+      switch (dep) {
+        case TableColumnDependency(columns: final changedCols):
+          switch (entry.dependencies[dep.table]) {
+            case TableColumnDependency(columns: final entryCols):
+              bool intersects;
+              if (kProfileMode) {
+                intersectionEntries++;
+                intersectionSw!.start();
+                intersects = entryCols.intersects(changedCols);
+                intersectionSw.stop();
+              } else {
+                intersects = entryCols.intersects(changedCols);
+              }
+              if (intersects) {
+                dirtyEntries.add(entry);
+              }
+            case TableDependency _:
+              dirtyEntries.add(entry);
+          }
+        case TableDependency():
+          dirtyEntries.add(entry);
+      }
+    }
+
     try {
       switch (changes) {
         case UnknownTableDependencies():
           _unknownDependencyFallbackCount++;
+          _checkSchemaGen();
           dirtyEntries.addAll(_unknownDepsEntries);
           for (final entries in _tableIndex.values) {
             dirtyEntries.addAll(entries);
           }
-        case FixedTableDependencies(tables: final deps):
+          for (final byCol in _predicateIndex.values) {
+            for (final bucket in byCol.values) {
+              for (final entries in bucket.byValue.values) {
+                dirtyEntries.addAll(entries);
+              }
+            }
+          }
+        case FixedTableDependencies(tables: final deps, :final dirtyKeys):
+          _checkSchemaGen();
           dirtyEntries.addAll(_unknownDepsEntries);
 
           for (final dep in deps) {
             if (_tableIndex[dep.table] case Set<_BaseStreamEntry> entries) {
               switch (dep) {
-                case TableColumnDependency(columns: final changedCols):
+                case TableColumnDependency():
                   for (final entry in entries) {
-                    switch (entry.dependencies[dep.table]) {
-                      case TableColumnDependency(columns: final entryCols):
-                        bool intersects;
-                        if (kProfileMode) {
-                          intersectionEntries++;
-                          intersectionSw!.start();
-                          intersects = entryCols.intersects(changedCols);
-                          intersectionSw.stop();
-                        } else {
-                          intersects = entryCols.intersects(changedCols);
-                        }
-                        if (intersects) {
-                          dirtyEntries.add(entry);
-                        }
-                      case TableDependency _:
-                        dirtyEntries.add(entry);
-                    }
+                    addIfColumnMatches(dep, entry);
                   }
                 case TableDependency():
                   dirtyEntries.addAll(entries);
+              }
+            }
+
+            if (_predicateIndex.isNotEmpty) {
+              final tableLower = dep.table.toLowerCase();
+              final byCol = _predicateIndex[tableLower];
+              if (byCol != null) {
+                for (final colEntry in byCol.entries) {
+                  final colIdx = colEntry.key;
+                  final bucket = colEntry.value;
+
+                  DirtyColumnKeys? keyInfo;
+                  if (dirtyKeys != null) {
+                    for (var i = 0; i < dirtyKeys.length; i++) {
+                      final candidate = dirtyKeys[i];
+                      if (candidate.colIdx == colIdx &&
+                          candidate.table == tableLower) {
+                        keyInfo = candidate;
+                        break;
+                      }
+                    }
+                  }
+
+                  final usePrecise =
+                      keyInfo != null &&
+                      keyInfo.precise &&
+                      (bucket.expectInt
+                          ? !keyInfo.hasStringKey
+                          : !keyInfo.hasIntKey);
+
+                  if (usePrecise) {
+                    final keys = keyInfo.keys;
+                    for (var i = 0; i < keys.length; i++) {
+                      final matched = bucket.byValue[keys[i]];
+                      if (matched != null) {
+                        for (final entry in matched) {
+                          addIfColumnMatches(dep, entry);
+                        }
+                      }
+                    }
+                  } else {
+                    // Fail closed: overflow, missing key metadata, float/blob
+                    // write, or dynamic-type affinity mismatch invalidates all
+                    // streams in this column bucket (still respecting column
+                    // intersection).
+                    for (final entries in bucket.byValue.values) {
+                      for (final entry in entries) {
+                        addIfColumnMatches(dep, entry);
+                      }
+                    }
+                  }
+                }
               }
             }
           }
@@ -381,6 +620,8 @@ final class StreamEngine {
     _entries.clear();
     _queryEntries.clear();
     _tableIndex.clear();
+    _predicateIndex.clear();
+    _tableSchemaCache.clear();
     _unknownDepsEntries.clear();
     _requeryQueue.clear();
   }
@@ -465,29 +706,83 @@ final class StreamEngine {
 
     Future.sync(() async {
       try {
-        final result = await _pool.selectWithDeps(sql, params);
+        _checkSchemaGen();
+        final parsedPredicate = _dbHandle == null
+            ? null
+            : parseTablePredicate(sql, params);
+        final schemaGenBefore = _dbHandle != null
+            ? resqliteSchemaGen(_dbHandle)
+            : 0;
+        final cachedSchema = parsedPredicate == null
+            ? null
+            : _tableSchemaCache[parsedPredicate.table.toLowerCase()];
+        final inspectTable = (parsedPredicate != null && cachedSchema == null)
+            ? parsedPredicate.table
+            : null;
+
+        final result = await _pool.selectWithDeps(
+          sql,
+          params,
+          null,
+          inspectTable,
+        );
 
         // Cancelled before query finished.
         if (entry.subscribers.isEmpty) {
           return;
         }
 
-        final (initialRows, dependencies, initialHash, initialRowCount) =
-            result;
+        final (
+          initialRows,
+          dependencies,
+          initialHash,
+          initialRowCount,
+          inspectedSchema,
+        ) = result;
 
         entry.lastResult = initialRows;
         entry.lastResultHash = initialHash;
         entry.lastRowCount = initialRowCount;
 
+        final schemaStable =
+            _dbHandle != null &&
+            resqliteSchemaGen(_dbHandle) == schemaGenBefore;
+        if (schemaStable && inspectedSchema != null) {
+          _tableSchemaCache.putIfAbsent(
+            inspectedSchema.tableLower,
+            () => inspectedSchema,
+          );
+        }
+
         if (dependencies case FixedTableDependencies(tables: final tables)) {
           _unknownDepsEntries.remove(entry);
 
-          for (final dependency in tables) {
-            (_tableIndex[dependency.table] ??= {}).add(entry);
-          }
           entry.dependencies = {
             for (final dependency in tables) dependency.table: dependency,
           };
+
+          var indexedByPredicate = false;
+          if (schemaStable && parsedPredicate != null) {
+            final schema =
+                cachedSchema ??
+                inspectedSchema ??
+                _tableSchemaCache[parsedPredicate.table.toLowerCase()];
+            if (schema != null) {
+              final binding = _selectVerifiedPredicate(
+                parsedPredicate,
+                tables,
+                schema,
+              );
+              if (binding != null) {
+                indexedByPredicate = _registerPredicateBinding(entry, binding);
+              }
+            }
+          }
+          if (!indexedByPredicate) {
+            for (final dependency in tables) {
+              (_tableIndex[dependency.table] ??= {}).add(entry);
+            }
+          }
         }
 
         // A write landed while this initial query was in flight, so these rows
@@ -738,6 +1033,7 @@ final class StreamEngine {
         if (identical(_entries[entry.key], entry)) {
           _entries.remove(entry.key);
         }
+        _unregisterPredicateBinding(entry);
       case _QueryStreamEntry():
         if (identical(_queryEntries[entry.mapKey], entry)) {
           _queryEntries.remove(entry.mapKey);
@@ -823,6 +1119,10 @@ final class StreamEntry extends _BaseStreamEntry {
   /// result, used to pick one-pass decode+hash over hash-first two-pass.
   bool lastRerunChanged = false;
 
+  /// Verified skip-only preupdate predicate binding, or `null` when this
+  /// stream is indexed in `_tableIndex`.
+  _StreamPredicateBinding? predicateBinding;
+
   void emit(List<Map<String, Object?>> rows) {
     final emitSw = kProfileMode ? (Stopwatch()..start()) : null;
     for (final sub in subscribers) {
@@ -907,4 +1207,25 @@ final class _QueryStreamEntry<T> extends _BaseStreamEntry {
     }
     subscribers.clear();
   }
+}
+
+final class _StreamPredicateBinding {
+  const _StreamPredicateBinding({
+    required this.tableLower,
+    required this.colIdx,
+    required this.value,
+    required this.isInt,
+  });
+
+  final String tableLower;
+  final int colIdx;
+  final Object value;
+  final bool isInt;
+}
+
+final class _PredicateColumnBucket {
+  _PredicateColumnBucket({required this.expectInt});
+
+  final bool expectInt;
+  final Map<Object, Set<StreamEntry>> byValue = {};
 }

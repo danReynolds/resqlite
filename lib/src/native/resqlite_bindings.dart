@@ -59,6 +59,45 @@ external ffi.Pointer<Utf8> resqliteErrmsg(ffi.Pointer<ffi.Void> db);
 )
 external int resqliteWriteGen(ffi.Pointer<ffi.Void> db);
 
+@ffi.Native<ffi.Uint64 Function(ffi.Pointer<ffi.Void>)>(
+  symbol: 'resqlite_schema_gen',
+  isLeaf: true,
+)
+external int resqliteSchemaGen(ffi.Pointer<ffi.Void> db);
+
+@ffi.Native<
+  ffi.Int Function(ffi.Pointer<ffi.Void>, ffi.Pointer<Utf8>, ffi.Int)
+>(symbol: 'resqlite_watch_table_col', isLeaf: true)
+external int resqliteWatchTableCol(
+  ffi.Pointer<ffi.Void> db,
+  ffi.Pointer<Utf8> table,
+  int colIdx,
+);
+
+@ffi.Native<
+  ffi.Int Function(ffi.Pointer<ffi.Void>, ffi.Pointer<Utf8>, ffi.Int)
+>(symbol: 'resqlite_unwatch_table_col', isLeaf: true)
+external int resqliteUnwatchTableCol(
+  ffi.Pointer<ffi.Void> db,
+  ffi.Pointer<Utf8> table,
+  int colIdx,
+);
+
+@ffi.Native<
+  ffi.Int Function(ffi.Pointer<ffi.Void>, ffi.Pointer<ffi.Uint8>, ffi.Int)
+>(symbol: 'resqlite_drain_dirty_keys', isLeaf: true)
+external int resqliteDrainDirtyKeys(
+  ffi.Pointer<ffi.Void> db,
+  ffi.Pointer<ffi.Uint8> outBuf,
+  int bufCap,
+);
+
+@ffi.Native<ffi.Void Function(ffi.Pointer<ffi.Void>)>(
+  symbol: 'resqlite_discard_dirty_keys',
+  isLeaf: true,
+)
+external void resqliteDiscardDirtyKeys(ffi.Pointer<ffi.Void> db);
+
 @ffi.Native<ffi.Int Function(ffi.Pointer<ffi.Void>, ffi.Pointer<Utf8>)>(
   symbol: 'resqlite_exec',
   isLeaf: true,
@@ -624,20 +663,103 @@ TableDependencies getReadTableDependencies(
   return _decodeTableDependencies(tableCount, _readTablesBuf, columnDetails);
 }
 
+const int _dirtyKeysBufCap = 16384;
+final ffi.Pointer<ffi.Uint8> _dirtyKeysBuf = calloc<ffi.Uint8>(
+  _dirtyKeysBufCap,
+);
+
+List<DirtyColumnKeys>? _drainDirtyKeys(ffi.Pointer<ffi.Void> dbHandle) {
+  final byteLen = resqliteDrainDirtyKeys(
+    dbHandle,
+    _dirtyKeysBuf,
+    _dirtyKeysBufCap,
+  );
+  if (byteLen <= 0) return null;
+
+  final bytes = _dirtyKeysBuf.asTypedList(byteLen);
+  final bd = ByteData.sublistView(bytes);
+  var pos = 0;
+  final slotCount = bd.getUint16(pos, Endian.little);
+  pos += 2;
+  if (slotCount == 0) return null;
+
+  final result = List<DirtyColumnKeys>.filled(
+    slotCount,
+    const DirtyColumnKeys(
+      table: '',
+      colIdx: -1,
+      precise: false,
+      keys: [],
+      hasIntKey: false,
+      hasStringKey: false,
+    ),
+    growable: false,
+  );
+
+  for (var s = 0; s < slotCount; s++) {
+    final tlen = bd.getUint16(pos, Endian.little);
+    pos += 2;
+    final table = utf8.decode(bytes.sublist(pos, pos + tlen));
+    pos += tlen;
+    final colIdx = bd.getInt32(pos, Endian.little);
+    pos += 4;
+    final precise = bytes[pos++] != 0;
+    final kcount = bd.getUint16(pos, Endian.little);
+    pos += 2;
+
+    var hasInt = false;
+    var hasString = false;
+    final keys = kcount == 0
+        ? const <Object>[]
+        : List<Object>.filled(kcount, 0, growable: false);
+    for (var k = 0; k < kcount; k++) {
+      final type = bytes[pos++];
+      if (type == 1) {
+        hasInt = true;
+        keys[k] = bd.getInt64(pos, Endian.little);
+        pos += 8;
+      } else {
+        hasString = true;
+        final slen = bd.getUint16(pos, Endian.little);
+        pos += 2;
+        keys[k] = slen == 0 ? '' : utf8.decode(bytes.sublist(pos, pos + slen));
+        pos += slen;
+      }
+    }
+    result[s] = DirtyColumnKeys(
+      table: table,
+      colIdx: colIdx,
+      precise: precise,
+      keys: keys,
+      hasIntKey: hasInt,
+      hasStringKey: hasString,
+    );
+  }
+  return result;
+}
+
 /// Dirty dependencies for the completed write cycle, draining native state.
 ///
-/// This drains both native dirty-table and dirty-column accumulators before
-/// constructing a single [TableDependencies] value.
+/// This drains native dirty-table, dirty-column, and (when watched) dirty-key
+/// accumulators before constructing a single [TableDependencies] value.
 TableDependencies getDirtyTableDependencies(ffi.Pointer<ffi.Void> dbHandle) {
   final tableCount = resqliteGetDirtyTables(dbHandle, _dirtyTablesBuf, 64);
   final columnDetails = _getDirtyColumnDetails(dbHandle);
-  return _decodeTableDependencies(tableCount, _dirtyTablesBuf, columnDetails);
+  final dirtyKeys = _drainDirtyKeys(dbHandle);
+  if (tableCount == _dependencyCountUnknown) return TableDependencies.unknown;
+  if (tableCount == 0) return TableDependencies.none;
+  final decoded =
+      _decodeTableDependencies(tableCount, _dirtyTablesBuf, columnDetails)
+          as FixedTableDependencies;
+  if (dirtyKeys == null) return decoded;
+  return TableDependencies.fixed(decoded.tables, dirtyKeys: dirtyKeys);
 }
 
 /// Drain dirty dependency state when a write rolls back or is discarded.
 void discardDirtyTableDependencies(ffi.Pointer<ffi.Void> dbHandle) {
   resqliteGetDirtyTables(dbHandle, _dirtyTablesBuf, 64);
   resqliteGetDirtyColumns(dbHandle, _columnTablesBuf, _columnNamesBuf, 64);
+  resqliteDiscardDirtyKeys(dbHandle);
 }
 
 /// Read a sqlite3_db_status aggregate across the writer and any idle

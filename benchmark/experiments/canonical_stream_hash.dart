@@ -96,7 +96,8 @@ Future<({int growthUs, int unchangedUs, int redundantNoOpDecode})> _runRound(
       ],
     );
 
-    final (initialRows, _, initialHash, initialCount) = await runtime.readerPool
+    final (initialRows, _, initialHash, initialCount, _) = await runtime
+        .readerPool
         .selectWithDeps(_sql);
     if (initialRows.length != _seedRows || initialCount != _seedRows) {
       throw StateError('Unexpected initial row count: $initialCount.');

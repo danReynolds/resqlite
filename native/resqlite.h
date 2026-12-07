@@ -72,6 +72,25 @@ sqlite3* resqlite_writer_handle(resqlite_db* db);
 // every WAL commit. Lock-free acquire load for reader/stream freshness checks.
 uint64_t resqlite_write_gen(resqlite_db* db);
 
+// Monotonic DDL schema generation counter, incremented when the writer
+// prepares CREATE/ALTER/DROP TABLE/VIEW statements.
+uint64_t resqlite_schema_gen(resqlite_db* db);
+
+// Opt-in preupdate key capture for skip-only predicate filtering.
+// col_idx == -1 watches rowid (old_rowid / new_rowid directly); col_idx >= 0
+// watches that 0-based column via sqlite3_preupdate_old / sqlite3_preupdate_new.
+// Refcounted per (table, col_idx). Returns 0 on success, -1 if capacity is full.
+int resqlite_watch_table_col(resqlite_db* db, const char* table, int col_idx);
+int resqlite_unwatch_table_col(resqlite_db* db, const char* table, int col_idx);
+
+// Drain accumulated dirty keys from the last write cycle into `out_buf`
+// (compact binary framing). Returns byte count written (0 when no watched
+// table was modified), or -1 if `out_buf` was too small (caller fails closed).
+int resqlite_drain_dirty_keys(resqlite_db* db, uint8_t* out_buf, int buf_cap);
+
+// Discard accumulated dirty keys on rollback.
+void resqlite_discard_dirty_keys(resqlite_db* db);
+
 // Open-time extension setup scopes. These values are mirrored by
 // ResqliteConnectionScope in Dart.
 #define RESQLITE_SETUP_SCOPE_ALL     0

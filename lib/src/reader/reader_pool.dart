@@ -20,6 +20,8 @@ import '../blob_transfer.dart' show blobTransfer;
 import '../tracelite_profile.dart';
 import 'read_worker.dart';
 
+export 'read_worker.dart' show TableColumnMeta, TableSchemaMeta;
+
 /// A pool of persistent reader isolates with automatic replacement.
 ///
 /// Each worker handles one query at a time. All worker events flow through a
@@ -194,23 +196,34 @@ final class ReaderPool {
   /// canonical baselines.
   /// [EXP-106](../../../experiments/106-column-level-deps.md) nests optional
   /// column detail under each table dependency.
-  Future<(List<Map<String, Object?>>, TableDependencies, int, int)>
+  Future<
+    (List<Map<String, Object?>>, TableDependencies, int, int, TableSchemaMeta?)
+  >
   selectWithDeps(
     String sql, [
     List<Object?> parameters = const [],
     int? traceCorrelationId,
+    String? inspectTable,
   ]) async {
     final memory = _rowHints[sql];
     final result = await _dispatch(
       SelectWithDepsRequest(
         sql,
         parameters,
+        inspectTable: inspectTable,
         traceCorrelationId: traceCorrelationId,
       ),
       memory,
     );
     final typed =
-        result as (List<Map<String, Object?>>, TableDependencies, int, int);
+        result
+            as (
+              List<Map<String, Object?>>,
+              TableDependencies,
+              int,
+              int,
+              TableSchemaMeta?,
+            );
     _record(sql, memory, typed.$4);
     blobTransfer.materializeCells(typed.$1);
     return typed;
@@ -518,8 +531,9 @@ class _WorkerSlot {
         final TableDependencies deps,
         final int hash,
         final int count,
+        final TableSchemaMeta? schemaMeta,
       ) =>
-        (wire.materialize(_schemas), deps, hash, count),
+        (wire.materialize(_schemas), deps, hash, count, schemaMeta),
       (
         final WireResultSet wire,
         final int seq,

@@ -105,7 +105,7 @@ void main() {
       );
 
       const sql = 'SELECT id, value FROM items ORDER BY id';
-      final (_, _, initialHash, initialCount) = executeQueryWithDeps(
+      final (_, _, initialHash, initialCount, _) = executeQueryWithDeps(
         db.address,
         0,
         sql,

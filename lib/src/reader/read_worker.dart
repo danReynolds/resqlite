@@ -20,6 +20,7 @@ import '../native/resqlite_bindings.dart';
 import '../profile_mode.dart';
 import '../query_decoder.dart';
 import '../row.dart';
+import '../sql_predicate.dart' show inspectCreateTableDdl;
 import '../tracelite_profile.dart';
 
 // ---------------------------------------------------------------------------
@@ -64,14 +65,58 @@ final class SelectRequest extends ReadRequest {
   SelectRequest(super.sql, super.parameters, {super.traceCorrelationId});
 }
 
+/// Verified column metadata for one column in a base table, used by
+/// [StreamEngine] to validate skip-only preupdate predicates.
+final class TableColumnMeta {
+  const TableColumnMeta({
+    required this.cid,
+    required this.nameLower,
+    required this.affinity,
+    required this.isIntegerPrimaryKey,
+  });
+
+  final int cid;
+  final String nameLower;
+
+  /// `'INT'`, `'TEXT'`, or `'OTHER'`.
+  final String affinity;
+  final bool isIntegerPrimaryKey;
+}
+
+/// Verified schema metadata for a base table, piggybacked onto the first
+/// [SelectWithDepsRequest] for that table (zero extra isolate round-trips).
+final class TableSchemaMeta {
+  const TableSchemaMeta({
+    required this.tableLower,
+    required this.isEligibleBaseTable,
+    required this.isWithoutRowid,
+    required this.hasCollate,
+    required this.hasHiddenColumns,
+    required this.columnsByLower,
+  });
+
+  final String tableLower;
+  final bool isEligibleBaseTable;
+  final bool isWithoutRowid;
+  final bool hasCollate;
+  final bool hasHiddenColumns;
+  final Map<String, TableColumnMeta> columnsByLower;
+}
+
 /// Row query that also captures read table dependencies via the SQLite
 /// authorizer hook. Used for initial stream registration in [StreamEngine].
 final class SelectWithDepsRequest extends ReadRequest {
   SelectWithDepsRequest(
     super.sql,
     super.parameters, {
+    this.inspectTable,
     super.traceCorrelationId,
   });
+
+  /// When non-null, the worker also inspects this base table's schema on the
+  /// same round-trip so [StreamEngine] can cache column indices/affinities for
+  /// skip-only predicate filtering.
+  final String? inspectTable;
 }
 
 /// Row query that captures read table/column dependencies without computing a
@@ -254,7 +299,11 @@ void readerEntrypoint(List<Object> args) {
           sacrifice = !inReadTransaction && _shouldSacrifice(raw);
           result = raw.toWireResultSet(sacrifice: sacrifice);
 
-        case SelectWithDepsRequest(:final sql, :final parameters):
+        case SelectWithDepsRequest(
+          :final sql,
+          :final parameters,
+          :final inspectTable,
+        ):
           // Initial stream query produces hash + row-count baselines
           // ([EXP-075](../../../experiments/075-native-hash-selectifchanged.md)
           // + [EXP-077](../../../experiments/077-cheap-check-first-sweep.md))
@@ -267,6 +316,7 @@ void readerEntrypoint(List<Object> args) {
             dependencies,
             initialHash,
             initialRowCount,
+            schemaMeta,
           ) = executeQueryWithDeps(
             dbHandleAddr,
             readerId,
@@ -274,6 +324,7 @@ void readerEntrypoint(List<Object> args) {
             parameters,
             request.rowHint,
             request.initialRowHint,
+            inspectTable,
           );
           sacrifice = !inReadTransaction && _shouldSacrifice(raw);
           result = (
@@ -281,6 +332,7 @@ void readerEntrypoint(List<Object> args) {
             dependencies,
             initialHash,
             initialRowCount,
+            schemaMeta,
           );
 
         case SelectRowsWithDepsRequest(
@@ -592,31 +644,162 @@ RawQueryResult executeQuery(
 /// ([EXP-075](../../../experiments/075-native-hash-selectifchanged.md)), and
 /// the row count ([EXP-077](../../../experiments/077-cheap-check-first-sweep.md)
 /// — cached as an additional equality guard for subsequent reruns).
-(RawQueryResult, TableDependencies, int, int) executeQueryWithDeps(
+(RawQueryResult, TableDependencies, int, int, TableSchemaMeta?)
+executeQueryWithDeps(
   int handleAddr,
   int readerId,
   String sql,
   List<Object?> parameters, [
   int rowHint = 0,
   int initialRowHint = 0,
-]) => _withAcquiredStmt(handleAddr, readerId, sql, parameters, (
-  dbHandle,
-  stmt,
-) {
-  final (raw, hash) = decodeQueryWithInitialHash(
-    stmt,
+  String? inspectTable,
+]) {
+  final (raw, deps, hash, rowCount) = _withAcquiredStmt(
+    handleAddr,
+    readerId,
     sql,
-    rowHint: rowHint,
-    initialRowHint: initialRowHint,
+    parameters,
+    (dbHandle, stmt) {
+      final (decoded, computedHash) = decodeQueryWithInitialHash(
+        stmt,
+        sql,
+        rowHint: rowHint,
+        initialRowHint: initialRowHint,
+      );
+      // Capture read deps BEFORE any optional schema inspection query reuses
+      // this reader connection's `last_entry`.
+      return (
+        decoded,
+        getReadTableDependencies(dbHandle, readerId),
+        computedHash,
+        decoded.rowCount,
+      );
+    },
   );
-  // Collect dependency metadata from the reader's most recent cached stmt entry.
-  return (
-    raw,
-    getReadTableDependencies(dbHandle, readerId),
-    hash,
-    raw.rowCount,
-  );
-});
+  final schemaMeta = inspectTable == null
+      ? null
+      : _inspectBaseTableSchema(handleAddr, readerId, inspectTable);
+  return (raw, deps, hash, rowCount, schemaMeta);
+}
+
+String _classifySqliteAffinity(String declaredType) {
+  final upper = declaredType.toUpperCase();
+  if (upper.contains('INT')) return 'INT';
+  if (upper.contains('CHAR') ||
+      upper.contains('CLOB') ||
+      upper.contains('TEXT')) {
+    return 'TEXT';
+  }
+  return 'OTHER';
+}
+
+TableSchemaMeta _inspectBaseTableSchema(
+  int handleAddr,
+  int readerId,
+  String tableName,
+) {
+  final tableLower = tableName.toLowerCase();
+  try {
+    final ddlRaw = executeQuery(
+      handleAddr,
+      readerId,
+      "SELECT name, sql FROM main.sqlite_schema WHERE type = 'table' AND lower(name) = lower(?)",
+      [tableName],
+    );
+    if (ddlRaw.rowCount != 1) {
+      return TableSchemaMeta(
+        tableLower: tableLower,
+        isEligibleBaseTable: false,
+        isWithoutRowid: true,
+        hasCollate: true,
+        hasHiddenColumns: true,
+        columnsByLower: const {},
+      );
+    }
+    final ddlRows = ddlRaw.toResultSet();
+    final exactName = ddlRows.first['name'];
+    final createSql = ddlRows.first['sql'];
+    if (exactName is! String || createSql is! String) {
+      return TableSchemaMeta(
+        tableLower: tableLower,
+        isEligibleBaseTable: false,
+        isWithoutRowid: true,
+        hasCollate: true,
+        hasHiddenColumns: true,
+        columnsByLower: const {},
+      );
+    }
+
+    final flags = inspectCreateTableDdl(createSql);
+    if (flags.isVirtualTable) {
+      return TableSchemaMeta(
+        tableLower: tableLower,
+        isEligibleBaseTable: false,
+        isWithoutRowid: flags.isWithoutRowid,
+        hasCollate: flags.hasCollate,
+        hasHiddenColumns: false,
+        columnsByLower: const {},
+      );
+    }
+
+    final escaped = exactName.replaceAll('"', '""');
+    final infoRows = executeQuery(
+      handleAddr,
+      readerId,
+      'PRAGMA main.table_xinfo("$escaped")',
+      const [],
+    ).toResultSet();
+
+    var pkCount = 0;
+    var hasHidden = false;
+    for (final row in infoRows) {
+      final pk = (row['pk'] as int?) ?? 0;
+      if (pk > 0) pkCount++;
+      final hidden = (row['hidden'] as int?) ?? 0;
+      if (hidden != 0) hasHidden = true;
+    }
+
+    final cols = <String, TableColumnMeta>{};
+    for (final row in infoRows) {
+      final cid = row['cid'];
+      final name = row['name'];
+      final type = (row['type'] as String?) ?? '';
+      final pk = (row['pk'] as int?) ?? 0;
+      final hidden = (row['hidden'] as int?) ?? 0;
+      if (cid is! int || name is! String || hidden != 0) continue;
+      final nameLower = name.toLowerCase();
+      final isIntPk =
+          !flags.isWithoutRowid &&
+          pkCount == 1 &&
+          pk == 1 &&
+          type.trim().toUpperCase() == 'INTEGER';
+      cols[nameLower] = TableColumnMeta(
+        cid: cid,
+        nameLower: nameLower,
+        affinity: _classifySqliteAffinity(type),
+        isIntegerPrimaryKey: isIntPk,
+      );
+    }
+
+    return TableSchemaMeta(
+      tableLower: tableLower,
+      isEligibleBaseTable: true,
+      isWithoutRowid: flags.isWithoutRowid,
+      hasCollate: flags.hasCollate,
+      hasHiddenColumns: hasHidden,
+      columnsByLower: cols,
+    );
+  } catch (_) {
+    return TableSchemaMeta(
+      tableLower: tableLower,
+      isEligibleBaseTable: false,
+      isWithoutRowid: true,
+      hasCollate: true,
+      hasHiddenColumns: true,
+      columnsByLower: const {},
+    );
+  }
+}
 
 /// Two-pass selectIfChanged
 /// ([EXP-075](../../../experiments/075-native-hash-selectifchanged.md)).

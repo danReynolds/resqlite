@@ -36,6 +36,34 @@ static char* resqlite_strdup(const char* s) {
     return copy;
 }
 
+// Portable ASCII case-insensitive comparison (avoids POSIX strcasecmp on MSVC).
+static int resqlite_strcasecmp(const char* a, const char* b) {
+    while (*a && *b) {
+        unsigned char ca = (unsigned char)*a++;
+        unsigned char cb = (unsigned char)*b++;
+        if (ca >= 'A' && ca <= 'Z') ca = (unsigned char)(ca + ('a' - 'A'));
+        if (cb >= 'A' && cb <= 'Z') cb = (unsigned char)(cb + ('a' - 'A'));
+        if (ca != cb) return (int)ca - (int)cb;
+    }
+    unsigned char ca = (unsigned char)*a;
+    unsigned char cb = (unsigned char)*b;
+    if (ca >= 'A' && ca <= 'Z') ca = (unsigned char)(ca + ('a' - 'A'));
+    if (cb >= 'A' && cb <= 'Z') cb = (unsigned char)(cb + ('a' - 'A'));
+    return (int)ca - (int)cb;
+}
+
+static void resqlite_copy_lower(char* dst, size_t cap, const char* src) {
+    if (cap == 0) return;
+    size_t i = 0;
+    while (src[i] && i + 1 < cap) {
+        unsigned char c = (unsigned char)src[i];
+        if (c >= 'A' && c <= 'Z') c = (unsigned char)(c + ('a' - 'A'));
+        dst[i] = (char)c;
+        i++;
+    }
+    dst[i] = '\0';
+}
+
 // ---------------------------------------------------------------------------
 // Statement cache (per connection)
 // ---------------------------------------------------------------------------
@@ -308,6 +336,9 @@ typedef struct resqlite_authz_ctx_s {
     // SQLITE_UPDATE / SQLITE_INSERT / SQLITE_DELETE actions. Reader
     // contexts leave this zero.
     int track_writes;
+    // Non-NULL on writer: incremented on DDL statements that can alter
+    // table schemas (CREATE/DROP/ALTER TABLE, CREATE/DROP VIEW).
+    atomic_ullong* schema_gen;
 } resqlite_authz_ctx;
 
 typedef struct {
@@ -350,6 +381,47 @@ typedef struct {
 // ---------------------------------------------------------------------------
 // Connection pool + dirty tracking
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Opt-in preupdate key capture (skip-only predicate filtering)
+// ---------------------------------------------------------------------------
+
+#define RESQLITE_MAX_WATCHED_TABLES 32
+#define RESQLITE_MAX_WATCHED_COLS_PER_TABLE 8
+#define RESQLITE_MAX_DIRTY_KEY_SLOTS 16
+#define RESQLITE_MAX_DIRTY_KEYS_PER_SLOT 64
+#define RESQLITE_MAX_DIRTY_KEY_TEXT_LEN 128
+#define RESQLITE_WATCH_TABLE_NAME_CAP 128
+
+#define RESQLITE_KEY_TYPE_INT  1
+#define RESQLITE_KEY_TYPE_TEXT 2
+
+typedef struct {
+    char table[RESQLITE_WATCH_TABLE_NAME_CAP];
+    int col_indices[RESQLITE_MAX_WATCHED_COLS_PER_TABLE];
+    int col_refcounts[RESQLITE_MAX_WATCHED_COLS_PER_TABLE];
+    int col_count;
+} resqlite_watched_table;
+
+typedef struct {
+    int type;
+    long long int_val;
+    int text_len;
+    char text_val[RESQLITE_MAX_DIRTY_KEY_TEXT_LEN];
+} resqlite_dirty_key_val;
+
+typedef struct {
+    char table[RESQLITE_WATCH_TABLE_NAME_CAP];
+    int col_idx;
+    int precise;
+    int key_count;
+    resqlite_dirty_key_val keys[RESQLITE_MAX_DIRTY_KEYS_PER_SLOT];
+} resqlite_dirty_key_slot;
+
+typedef struct {
+    resqlite_dirty_key_slot slots[RESQLITE_MAX_DIRTY_KEY_SLOTS];
+    int slot_count;
+} resqlite_dirty_keys;
 
 struct resqlite_db {
     // Set atomically before freeing any resources in resqlite_close().
@@ -397,6 +469,16 @@ struct resqlite_db {
     int writer_checkpoint_running;
     // Monotonic WAL commit generation incremented in writer_wal_hook.
     atomic_ullong write_gen;
+    // Monotonic DDL generation incremented when writer authorizer sees DDL.
+    atomic_ullong schema_gen;
+
+    // Opt-in preupdate key watch registry (zero-cost when watch_table_count == 0).
+    atomic_int watch_table_count;
+    sqlite3_mutex* watch_mutex;
+    resqlite_watched_table watched_tables[RESQLITE_MAX_WATCHED_TABLES];
+    int watched_table_len;
+    // Writer-owned dirty-key accumulator, lazily allocated on first watched write.
+    resqlite_dirty_keys* dirty_keys;
 
     // Reader pool.
     resqlite_reader readers[MAX_READERS];
@@ -460,6 +542,17 @@ static int authorizer_callback(
                 resqlite_column_set_add(ctx->columns, arg1, "*");
             }
             break;
+        case SQLITE_CREATE_TABLE:
+        case SQLITE_DROP_TABLE:
+        case SQLITE_ALTER_TABLE:
+        case SQLITE_CREATE_VIEW:
+        case SQLITE_DROP_VIEW:
+            if (ctx->schema_gen != NULL) {
+                unsigned long long next =
+                    atomic_load_explicit(ctx->schema_gen, memory_order_relaxed) + 1;
+                atomic_store_explicit(ctx->schema_gen, next, memory_order_release);
+            }
+            break;
         default:
             break;
     }
@@ -499,6 +592,166 @@ static void dirty_columns_add_for_active_stmt(resqlite_db* sdb,
     }
 }
 
+static resqlite_dirty_key_slot* dirty_keys_find_or_create_slot(
+    resqlite_db* sdb,
+    const char* table_name,
+    int col_idx
+) {
+    if (!sdb->dirty_keys) {
+        sdb->dirty_keys = (resqlite_dirty_keys*)calloc(1, sizeof(resqlite_dirty_keys));
+        if (!sdb->dirty_keys) return NULL;
+    }
+    resqlite_dirty_keys* dk = sdb->dirty_keys;
+    for (int i = 0; i < dk->slot_count; i++) {
+        if (dk->slots[i].col_idx == col_idx &&
+            resqlite_strcasecmp(dk->slots[i].table, table_name) == 0) {
+            return &dk->slots[i];
+        }
+    }
+    if (dk->slot_count >= RESQLITE_MAX_DIRTY_KEY_SLOTS) {
+        return NULL;
+    }
+    resqlite_dirty_key_slot* slot = &dk->slots[dk->slot_count++];
+    resqlite_copy_lower(slot->table, RESQLITE_WATCH_TABLE_NAME_CAP, table_name);
+    slot->col_idx = col_idx;
+    slot->precise = 1;
+    slot->key_count = 0;
+    return slot;
+}
+
+static void dirty_key_slot_add_int(resqlite_dirty_key_slot* slot, long long v) {
+    if (!slot->precise) return;
+    for (int i = 0; i < slot->key_count; i++) {
+        if (slot->keys[i].type == RESQLITE_KEY_TYPE_INT &&
+            slot->keys[i].int_val == v) {
+            return;
+        }
+    }
+    if (slot->key_count >= RESQLITE_MAX_DIRTY_KEYS_PER_SLOT) {
+        slot->precise = 0;
+        return;
+    }
+    resqlite_dirty_key_val* k = &slot->keys[slot->key_count++];
+    k->type = RESQLITE_KEY_TYPE_INT;
+    k->int_val = v;
+    k->text_len = 0;
+}
+
+static void dirty_key_slot_add_value(
+    resqlite_dirty_key_slot* slot,
+    sqlite3_value* val
+) {
+    if (!slot->precise || !val) return;
+    int t = sqlite3_value_type(val);
+    if (t == SQLITE_NULL) {
+        // `col = <non-null>` never matches NULL in SQL.
+        return;
+    }
+    if (t == SQLITE_INTEGER) {
+        dirty_key_slot_add_int(slot, (long long)sqlite3_value_int64(val));
+        return;
+    }
+    if (t == SQLITE_TEXT) {
+        int len = sqlite3_value_bytes(val);
+        if (len < 0 || len > RESQLITE_MAX_DIRTY_KEY_TEXT_LEN) {
+            slot->precise = 0;
+            return;
+        }
+        const unsigned char* bytes = sqlite3_value_text(val);
+        if (!bytes && len > 0) {
+            slot->precise = 0;
+            return;
+        }
+        for (int i = 0; i < slot->key_count; i++) {
+            if (slot->keys[i].type == RESQLITE_KEY_TYPE_TEXT &&
+                slot->keys[i].text_len == len &&
+                (len == 0 || memcmp(slot->keys[i].text_val, bytes, (size_t)len) == 0)) {
+                return;
+            }
+        }
+        if (slot->key_count >= RESQLITE_MAX_DIRTY_KEYS_PER_SLOT) {
+            slot->precise = 0;
+            return;
+        }
+        resqlite_dirty_key_val* k = &slot->keys[slot->key_count++];
+        k->type = RESQLITE_KEY_TYPE_TEXT;
+        k->int_val = 0;
+        k->text_len = len;
+        if (len > 0) {
+            memcpy(k->text_val, bytes, (size_t)len);
+        }
+        return;
+    }
+    // SQLITE_FLOAT or SQLITE_BLOB: fail closed so numeric/affinity edge cases
+    // never cause a false negative.
+    slot->precise = 0;
+}
+
+static void capture_dirty_keys_for_row(
+    resqlite_db* sdb,
+    sqlite3* db,
+    int op,
+    const char* table_name,
+    sqlite3_int64 old_rowid,
+    sqlite3_int64 new_rowid
+) {
+    int cols[RESQLITE_MAX_WATCHED_COLS_PER_TABLE];
+    int col_count = 0;
+
+    sqlite3_mutex_enter(sdb->watch_mutex);
+    for (int i = 0; i < sdb->watched_table_len; i++) {
+        if (resqlite_strcasecmp(sdb->watched_tables[i].table, table_name) == 0) {
+            col_count = sdb->watched_tables[i].col_count;
+            for (int j = 0; j < col_count; j++) {
+                cols[j] = sdb->watched_tables[i].col_indices[j];
+            }
+            break;
+        }
+    }
+    sqlite3_mutex_leave(sdb->watch_mutex);
+
+    if (col_count == 0) return;
+
+    for (int j = 0; j < col_count; j++) {
+        int col_idx = cols[j];
+        resqlite_dirty_key_slot* slot =
+            dirty_keys_find_or_create_slot(sdb, table_name, col_idx);
+        if (!slot || !slot->precise) continue;
+
+        if (col_idx == -1) {
+            if (op == SQLITE_INSERT) {
+                dirty_key_slot_add_int(slot, (long long)new_rowid);
+            } else if (op == SQLITE_DELETE) {
+                dirty_key_slot_add_int(slot, (long long)old_rowid);
+            } else {
+                dirty_key_slot_add_int(slot, (long long)old_rowid);
+                if (new_rowid != old_rowid) {
+                    dirty_key_slot_add_int(slot, (long long)new_rowid);
+                }
+            }
+        } else {
+            if (op == SQLITE_DELETE || op == SQLITE_UPDATE) {
+                sqlite3_value* old_val = NULL;
+                if (sqlite3_preupdate_old(db, col_idx, &old_val) != SQLITE_OK ||
+                    old_val == NULL) {
+                    slot->precise = 0;
+                    continue;
+                }
+                dirty_key_slot_add_value(slot, old_val);
+            }
+            if ((op == SQLITE_INSERT || op == SQLITE_UPDATE) && slot->precise) {
+                sqlite3_value* new_val = NULL;
+                if (sqlite3_preupdate_new(db, col_idx, &new_val) != SQLITE_OK ||
+                    new_val == NULL) {
+                    slot->precise = 0;
+                    continue;
+                }
+                dirty_key_slot_add_value(slot, new_val);
+            }
+        }
+    }
+}
+
 static void preupdate_hook(
     void* user_data,
     sqlite3* db,
@@ -508,10 +761,14 @@ static void preupdate_hook(
     sqlite3_int64 old_rowid,
     sqlite3_int64 new_rowid
 ) {
-    (void)db; (void)op; (void)db_name; (void)old_rowid; (void)new_rowid;
     resqlite_db* sdb = (resqlite_db*)user_data;
     resqlite_dirty_set_add(&sdb->dirty_tables, table_name);
     dirty_columns_add_for_active_stmt(sdb, table_name);
+    if (atomic_load_explicit(&sdb->watch_table_count, memory_order_acquire) > 0 &&
+        table_name != NULL && db_name != NULL &&
+        resqlite_strcasecmp(db_name, "main") == 0) {
+        capture_dirty_keys_for_row(sdb, db, op, table_name, old_rowid, new_rowid);
+    }
 }
 
 static int writer_wal_hook(
@@ -653,6 +910,8 @@ static resqlite_db* resqlite_open_impl(const char* path, int max_readers,
     resqlite_db* db = (resqlite_db*)calloc(1, sizeof(resqlite_db));
     atomic_init(&db->closed, 0);
     atomic_init(&db->write_gen, 0);
+    atomic_init(&db->schema_gen, 0);
+    atomic_init(&db->watch_table_count, 0);
     db->writer = writer;
     db->path = resqlite_strdup(path);
     stmt_cache_init(&db->writer_cache);
@@ -662,6 +921,7 @@ static resqlite_db* resqlite_open_impl(const char* path, int max_readers,
     db->writer_active_entry = NULL;
     db->writer_mutex = sqlite3_mutex_alloc(SQLITE_MUTEX_FAST);
     db->pool_mutex = sqlite3_mutex_alloc(SQLITE_MUTEX_FAST);
+    db->watch_mutex = sqlite3_mutex_alloc(SQLITE_MUTEX_FAST);
 
     // Pre-prepare transaction-control stmts
     // ([EXP-101](../experiments/101-tx-stmt-cache.md)). These are
@@ -688,6 +948,7 @@ static resqlite_db* resqlite_open_impl(const char* path, int max_readers,
     db->writer_authz_ctx.tables = NULL;
     db->writer_authz_ctx.columns = &db->writer_authz_scratch;
     db->writer_authz_ctx.track_writes = 1;
+    db->writer_authz_ctx.schema_gen = &db->schema_gen;
     sqlite3_set_authorizer(writer, authorizer_callback, &db->writer_authz_ctx);
 
     // Open reader connections with authorizer hooks for dependency tracking.
@@ -865,6 +1126,8 @@ void resqlite_close(resqlite_db* db) {
 
     sqlite3_mutex_free(db->writer_mutex);
     sqlite3_mutex_free(db->pool_mutex);
+    sqlite3_mutex_free(db->watch_mutex);
+    if (db->dirty_keys) free(db->dirty_keys);
     free(db->path);
     free(db);
 }
@@ -887,6 +1150,165 @@ sqlite3* resqlite_writer_handle(resqlite_db* db) {
 uint64_t resqlite_write_gen(resqlite_db* db) {
     if (!db || atomic_load_explicit(&db->closed, memory_order_acquire)) return 0;
     return (uint64_t)atomic_load_explicit(&db->write_gen, memory_order_acquire);
+}
+
+uint64_t resqlite_schema_gen(resqlite_db* db) {
+    if (!db || atomic_load_explicit(&db->closed, memory_order_acquire)) return 0;
+    return (uint64_t)atomic_load_explicit(&db->schema_gen, memory_order_acquire);
+}
+
+int resqlite_watch_table_col(resqlite_db* db, const char* table, int col_idx) {
+    if (!db || !table || table[0] == '\0' || col_idx < -1 ||
+        atomic_load_explicit(&db->closed, memory_order_acquire)) {
+        return -1;
+    }
+    if (strlen(table) >= RESQLITE_WATCH_TABLE_NAME_CAP) return -1;
+
+    sqlite3_mutex_enter(db->watch_mutex);
+    int tbl_idx = -1;
+    for (int i = 0; i < db->watched_table_len; i++) {
+        if (resqlite_strcasecmp(db->watched_tables[i].table, table) == 0) {
+            tbl_idx = i;
+            break;
+        }
+    }
+    if (tbl_idx == -1) {
+        if (db->watched_table_len >= RESQLITE_MAX_WATCHED_TABLES) {
+            sqlite3_mutex_leave(db->watch_mutex);
+            return -1;
+        }
+        tbl_idx = db->watched_table_len++;
+        resqlite_copy_lower(
+            db->watched_tables[tbl_idx].table,
+            RESQLITE_WATCH_TABLE_NAME_CAP,
+            table
+        );
+        db->watched_tables[tbl_idx].col_count = 0;
+    }
+    resqlite_watched_table* wt = &db->watched_tables[tbl_idx];
+    for (int j = 0; j < wt->col_count; j++) {
+        if (wt->col_indices[j] == col_idx) {
+            wt->col_refcounts[j]++;
+            atomic_store_explicit(&db->watch_table_count, db->watched_table_len,
+                                  memory_order_release);
+            sqlite3_mutex_leave(db->watch_mutex);
+            return 0;
+        }
+    }
+    if (wt->col_count >= RESQLITE_MAX_WATCHED_COLS_PER_TABLE) {
+        if (wt->col_count == 0) {
+            db->watched_table_len--;
+        }
+        sqlite3_mutex_leave(db->watch_mutex);
+        return -1;
+    }
+    wt->col_indices[wt->col_count] = col_idx;
+    wt->col_refcounts[wt->col_count] = 1;
+    wt->col_count++;
+    atomic_store_explicit(&db->watch_table_count, db->watched_table_len,
+                          memory_order_release);
+    sqlite3_mutex_leave(db->watch_mutex);
+    return 0;
+}
+
+int resqlite_unwatch_table_col(resqlite_db* db, const char* table, int col_idx) {
+    if (!db || !table || table[0] == '\0' || col_idx < -1 ||
+        atomic_load_explicit(&db->closed, memory_order_acquire)) {
+        return -1;
+    }
+    sqlite3_mutex_enter(db->watch_mutex);
+    for (int i = 0; i < db->watched_table_len; i++) {
+        if (resqlite_strcasecmp(db->watched_tables[i].table, table) == 0) {
+            resqlite_watched_table* wt = &db->watched_tables[i];
+            for (int j = 0; j < wt->col_count; j++) {
+                if (wt->col_indices[j] == col_idx) {
+                    if (--wt->col_refcounts[j] <= 0) {
+                        int last = wt->col_count - 1;
+                        if (j != last) {
+                            wt->col_indices[j] = wt->col_indices[last];
+                            wt->col_refcounts[j] = wt->col_refcounts[last];
+                        }
+                        wt->col_count--;
+                    }
+                    if (wt->col_count == 0) {
+                        int last_tbl = db->watched_table_len - 1;
+                        if (i != last_tbl) {
+                            db->watched_tables[i] = db->watched_tables[last_tbl];
+                        }
+                        db->watched_table_len--;
+                    }
+                    atomic_store_explicit(&db->watch_table_count,
+                                          db->watched_table_len,
+                                          memory_order_release);
+                    sqlite3_mutex_leave(db->watch_mutex);
+                    return 0;
+                }
+            }
+            break;
+        }
+    }
+    sqlite3_mutex_leave(db->watch_mutex);
+    return -1;
+}
+
+int resqlite_drain_dirty_keys(resqlite_db* db, uint8_t* out_buf, int buf_cap) {
+    if (!db || atomic_load_explicit(&db->closed, memory_order_acquire)) return 0;
+    resqlite_dirty_keys* dk = db->dirty_keys;
+    if (!dk || dk->slot_count == 0) return 0;
+
+    int slot_count = dk->slot_count;
+    dk->slot_count = 0;
+
+    if (!out_buf || buf_cap < 2) return -1;
+    int pos = 0;
+    out_buf[pos++] = (uint8_t)(slot_count & 0xFF);
+    out_buf[pos++] = (uint8_t)((slot_count >> 8) & 0xFF);
+
+    for (int s = 0; s < slot_count; s++) {
+        const resqlite_dirty_key_slot* slot = &dk->slots[s];
+        int tlen = (int)strlen(slot->table);
+        int kcount = slot->precise ? slot->key_count : 0;
+        // Header: tlen(2) + table(tlen) + col_idx(4) + precise(1) + kcount(2)
+        if (pos + 2 + tlen + 4 + 1 + 2 > buf_cap) return -1;
+        out_buf[pos++] = (uint8_t)(tlen & 0xFF);
+        out_buf[pos++] = (uint8_t)((tlen >> 8) & 0xFF);
+        memcpy(out_buf + pos, slot->table, (size_t)tlen);
+        pos += tlen;
+        int32_t ci = (int32_t)slot->col_idx;
+        memcpy(out_buf + pos, &ci, 4);
+        pos += 4;
+        out_buf[pos++] = (uint8_t)(slot->precise ? 1 : 0);
+        out_buf[pos++] = (uint8_t)(kcount & 0xFF);
+        out_buf[pos++] = (uint8_t)((kcount >> 8) & 0xFF);
+
+        for (int k = 0; k < kcount; k++) {
+            const resqlite_dirty_key_val* kv = &slot->keys[k];
+            if (kv->type == RESQLITE_KEY_TYPE_INT) {
+                if (pos + 1 + 8 > buf_cap) return -1;
+                out_buf[pos++] = RESQLITE_KEY_TYPE_INT;
+                int64_t iv = (int64_t)kv->int_val;
+                memcpy(out_buf + pos, &iv, 8);
+                pos += 8;
+            } else {
+                if (pos + 1 + 2 + kv->text_len > buf_cap) return -1;
+                out_buf[pos++] = RESQLITE_KEY_TYPE_TEXT;
+                out_buf[pos++] = (uint8_t)(kv->text_len & 0xFF);
+                out_buf[pos++] = (uint8_t)((kv->text_len >> 8) & 0xFF);
+                if (kv->text_len > 0) {
+                    memcpy(out_buf + pos, kv->text_val, (size_t)kv->text_len);
+                    pos += kv->text_len;
+                }
+            }
+        }
+    }
+    return pos;
+}
+
+void resqlite_discard_dirty_keys(resqlite_db* db) {
+    if (!db || atomic_load_explicit(&db->closed, memory_order_acquire)) return;
+    if (db->dirty_keys) {
+        db->dirty_keys->slot_count = 0;
+    }
 }
 
 int resqlite_exec(resqlite_db* db, const char* sql) {
