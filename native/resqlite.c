@@ -862,6 +862,7 @@ void resqlite_close(resqlite_db* db) {
     if (db->tx_rollback_stmt) sqlite3_finalize(db->tx_rollback_stmt);
     sqlite3_preupdate_hook(db->writer, NULL, NULL);
     sqlite3_set_authorizer(db->writer, NULL, NULL);
+    sqlite3_wal_hook(db->writer, NULL, NULL);
     // Run SQLite's bounded PRAGMA optimize (0x10002 = analyze indexed tables
     // lacking sqlite_stat1 or grown significantly since last analysis, capped
     // by analysis_limit = 400) so multi-index queries pick optimal plans on
