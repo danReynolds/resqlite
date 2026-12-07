@@ -1,0 +1,7 @@
+{
+  "file": "308-chunked-batch-memory.md",
+  "title": "Chunked executeBatch and direct UTF-8 encoding for narrow batches",
+  "impact": "Streams large executeBatch/tx.executeBatch calls in bounded chunks (<= 2,048 params / <= 512 rows per chunk inside one SQLite transaction, reusing the 64 KiB param buffer) and replaces _allocateBatchParamsGeneric with direct ASCII/UTF-8 writes across all widths. Across 6-pass AOT A/B: narrow-10k RSS delta -76.8% (36.13 -> 8.40 MB, 6/6) and peak RSS -52.8% (71.97 -> 33.95 MB, 6/6), wide-10k peak RSS -8.2% (6/6) and latency -4.1%, narrow-1k latency -16.4% (5/6), narrow-100 latency -6.1%.",
+  "status": "accepted",
+  "link": ""
+}
