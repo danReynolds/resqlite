@@ -630,6 +630,9 @@ static sqlite3* open_connection(const char* path, int read_only,
         // autocheckpoint to avoid two independent schedulers fighting.
         sqlite3_exec(db, "PRAGMA wal_autocheckpoint = 0", NULL, NULL, NULL);
         sqlite3_exec(db, "PRAGMA journal_size_limit = 67108864", NULL, NULL, NULL);  // 64 MB
+        // Bound PRAGMA optimize / ANALYZE scans so planner stats stay cheap
+        // even on large production tables.
+        sqlite3_exec(db, "PRAGMA analysis_limit = 400", NULL, NULL, NULL);
     }
     // synchronous=NORMAL is set automatically by SQLITE_DEFAULT_WAL_SYNCHRONOUS=1
     // for all connections in WAL mode — no PRAGMA needed.
@@ -857,6 +860,17 @@ void resqlite_close(resqlite_db* db) {
     if (db->tx_begin_stmt) sqlite3_finalize(db->tx_begin_stmt);
     if (db->tx_commit_stmt) sqlite3_finalize(db->tx_commit_stmt);
     if (db->tx_rollback_stmt) sqlite3_finalize(db->tx_rollback_stmt);
+    sqlite3_preupdate_hook(db->writer, NULL, NULL);
+    sqlite3_set_authorizer(db->writer, NULL, NULL);
+    sqlite3_wal_hook(db->writer, NULL, NULL);
+    // Run SQLite's bounded PRAGMA optimize (0x10002 = analyze indexed tables
+    // lacking sqlite_stat1 or grown significantly since last analysis, capped
+    // by analysis_limit = 400) so multi-index queries pick optimal plans on
+    // subsequent opens without manual ANALYZE.
+    if (sqlite3_db_readonly(db->writer, "main") == 0 &&
+        sqlite3_get_autocommit(db->writer)) {
+        sqlite3_exec(db->writer, "PRAGMA optimize=0x10002", NULL, NULL, NULL);
+    }
     resqlite_dirty_set_free(&db->dirty_tables);
     resqlite_column_set_free(&db->dirty_columns);
     resqlite_column_set_free(&db->writer_authz_scratch);

@@ -1540,5 +1540,52 @@ void main() {
         await closedDir.delete(recursive: true);
       },
     );
+
+    test(
+      'close runs bounded PRAGMA optimize to populate sqlite_stat1',
+      () async {
+        final optDir = await Directory.systemTemp.createTemp('resqlite_opt_');
+        final optPath = '${optDir.path}/opt.db';
+        try {
+          final first = await Database.open(optPath);
+          await first.execute(
+            'CREATE TABLE events('
+            'id INTEGER PRIMARY KEY, '
+            'is_active INTEGER NOT NULL, '
+            'user_id INTEGER NOT NULL'
+            ')',
+          );
+          await first.execute('CREATE INDEX idx_user ON events(user_id)');
+          await first.execute('CREATE INDEX idx_active ON events(is_active)');
+          await first.executeBatch(
+            'INSERT INTO events(is_active, user_id) VALUES (?, ?)',
+            [
+              for (var i = 0; i < 2000; i++) [i % 20 == 0 ? 0 : 1, i % 400],
+            ],
+          );
+          await first.close();
+
+          final reopened = await Database.open(optPath);
+          try {
+            final stat1 = await reopened
+                .select('SELECT tbl, idx FROM sqlite_stat1')
+                .get();
+            expect(stat1, isNotEmpty);
+
+            final plan = await reopened.select(
+              'EXPLAIN QUERY PLAN '
+              'SELECT id FROM events WHERE is_active = ? AND user_id = ?',
+              [1, 42],
+            ).get();
+            final detail = plan.map((r) => r['detail']).join(' ');
+            expect(detail, contains('idx_user'));
+          } finally {
+            await reopened.close();
+          }
+        } finally {
+          await optDir.delete(recursive: true);
+        }
+      },
+    );
   });
 }
