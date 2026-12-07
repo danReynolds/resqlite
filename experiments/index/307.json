@@ -1,0 +1,7 @@
+{
+  "file": "307-lazy-json-buf.md",
+  "title": "Lazy json_buf allocation on reader connections",
+  "impact": "Defers allocating each reader's 16 KiB json_buf from resqlite_open to the first resqlite_query_bytes() call (+13/-6 LOC in native/resqlite.c). Across 6-pass order-flipped AOT A/B: idle readerJsonBufHighWaterBytes drops -100% (64 KiB -> 0 B, 6/6), single-reader selectBytes drops -75% (64 -> 16 KiB, 6/6), 10x open-select-close improves -11.9%, and warm selectBytes stays neutral/faster (1.77 -> 1.66 ms).",
+  "status": "accepted",
+  "link": ""
+}
