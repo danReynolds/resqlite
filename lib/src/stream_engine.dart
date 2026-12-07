@@ -66,7 +66,9 @@ final class StreamEngine {
   }) : _dbHandle = dbHandle,
        _processedWriteGen = dbHandle != null ? resqliteWriteGen(dbHandle) : 0,
        _readerZoneKey = readerZoneKey ?? Object(),
-       _txZoneKey = txZoneKey ?? Object();
+       _txZoneKey = txZoneKey ?? Object() {
+    _pool.setOnWorkerAvailable(_flushQueue);
+  }
 
   final ReaderPool _pool;
   final ffi.Pointer<ffi.Void>? _dbHandle;
@@ -351,7 +353,12 @@ final class StreamEngine {
       return;
     }
 
-    final dequeued = _requeryQueue.take(_pool.availableWorkerCount).toList();
+    final available = _pool.availableWorkerCount;
+    if (_requeryQueue.length > available) {
+      _pool.growForQueue(_requeryQueue.length);
+    }
+
+    final dequeued = _requeryQueue.take(available).toList();
 
     for (final entry in dequeued) {
       _requeryQueue.remove(entry);
@@ -370,6 +377,7 @@ final class StreamEngine {
   /// receive a done event and no new streams can be created.
   void close() {
     _closed = true;
+    _pool.setOnWorkerAvailable(null);
     releaseWriteGenWaiters();
     for (final entry in _entries.values) {
       entry.closeAllSubscribers();

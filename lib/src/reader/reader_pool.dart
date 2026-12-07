@@ -37,9 +37,19 @@ import 'read_worker.dart';
 /// busy, callers wait until one becomes available (finishes its query or
 /// respawns after sacrifice).
 final class ReaderPool {
-  ReaderPool._(this._workers);
+  ReaderPool._(this._workers, this._dbHandleAddr);
 
   final List<_WorkerSlot> _workers;
+  final int _dbHandleAddr;
+  int _spawnedCount = 0;
+  void Function()? _onWorkerAvailable;
+
+  /// Registers a listener invoked when a worker becomes available and no
+  /// direct dispatch waiter consumed it (used by [StreamEngine] to drain
+  /// `_requeryQueue` after a lazy spawn or sacrifice respawn).
+  void setOnWorkerAvailable(void Function()? callback) {
+    _onWorkerAvailable = callback;
+  }
 
   /// Where [_dispatch]'s next scan starts
   /// ([EXP-266](../../../experiments/266-sticky-reader-dispatch.md)).
@@ -112,16 +122,79 @@ final class ReaderPool {
 
   int get availableWorkerCount => _workers.where((e) => e.isAvailable).length;
 
-  static Future<ReaderPool> spawn(int dbHandleAddr, int count) async {
-    final pool = ReaderPool._([]);
-    final slots = List.generate(
-      count,
-      (i) => _WorkerSlot(pool._notifyAvailable, i),
-    );
-    await Future.wait(slots.map((s) => s.spawn(dbHandleAddr)));
-    pool._workers.addAll(slots);
+  /// Number of worker slots whose isolate has been spawned so far.
+  int get spawnedWorkerCount => _spawnedCount;
 
+  /// Total capacity of this pool (spawned + not-yet-spawned lazy slots).
+  int get maxWorkerCount => _workers.length;
+
+  /// Creates a pool with [count] lazy slots without spawning any isolates yet.
+  /// Call [warmInitial] before serving requests so at least one worker is live.
+  static ReaderPool createLazy(int dbHandleAddr, int count) {
+    final pool = ReaderPool._([], dbHandleAddr);
+    pool._workers.addAll(
+      List.generate(count, (i) => _WorkerSlot(pool._notifyAvailable, i)),
+    );
     return pool;
+  }
+
+  /// Spawns slots `0..initialCount - 1` eagerly and awaits their readiness.
+  Future<void> warmInitial(int initialCount) async {
+    final target = initialCount.clamp(0, _workers.length);
+    final futures = <Future<void>>[];
+    while (_spawnedCount < target) {
+      futures.add(_workers[_spawnedCount++].spawn(_dbHandleAddr));
+    }
+    if (futures.isNotEmpty) {
+      await Future.wait(futures);
+    }
+  }
+
+  static Future<ReaderPool> spawn(
+    int dbHandleAddr,
+    int count, {
+    int? initialWorkers,
+  }) async {
+    final pool = createLazy(dbHandleAddr, count);
+    await pool.warmInitial(initialWorkers ?? count);
+    return pool;
+  }
+
+  /// Spawns one additional lazy worker slot when contention occurs and spare
+  /// capacity remains.
+  void _maybeSpawnMore() {
+    if (_closed || _spawnedCount >= _workers.length) return;
+    final slot = _workers[_spawnedCount++];
+    unawaited(
+      slot.spawn(_dbHandleAddr).catchError((Object _) {
+        _notifyAvailable();
+      }),
+    );
+  }
+
+  /// Ensures lazy workers are spawning when a queued stream burst exceeds
+  /// currently idle + spawning worker capacity.
+  void growForQueue(int queuedCount) {
+    if (_closed || _spawnedCount >= _workers.length) return;
+    var busyCount = 0;
+    for (var i = 0; i < _spawnedCount; i++) {
+      final slot = _workers[i];
+      if (slot._pendingCompleter != null || slot._leased) {
+        busyCount++;
+      }
+    }
+    final target = (busyCount + queuedCount).clamp(
+      _spawnedCount,
+      _workers.length,
+    );
+    while (_spawnedCount < target) {
+      final slot = _workers[_spawnedCount++];
+      unawaited(
+        slot.spawn(_dbHandleAddr).catchError((Object _) {
+          _notifyAvailable();
+        }),
+      );
+    }
   }
 
   /// Pick an entry to drop: one that has never returned a large result, before
@@ -165,6 +238,8 @@ final class ReaderPool {
   void _notifyAvailable() {
     if (_dispatchWaiters.isNotEmpty) {
       _dispatchWaiters.removeFirst().complete();
+    } else if (!_closed) {
+      _onWorkerAvailable?.call();
     }
   }
 
@@ -291,6 +366,7 @@ final class ReaderPool {
         }
       }
 
+      _maybeSpawnMore();
       final waiter = Completer<void>.sync();
       _dispatchWaiters.add(waiter);
       await waiter.future;
@@ -359,7 +435,9 @@ final class ReaderPool {
         );
       }
 
-      // All workers busy or dead. Wait for a worker-free event.
+      // All spawned workers busy or dead. Grow lazily if spare slots remain,
+      // then wait for a worker-free event.
+      _maybeSpawnMore();
       final waiter = Completer<void>.sync();
       _dispatchWaiters.add(waiter);
       if (kProfileMode) {
