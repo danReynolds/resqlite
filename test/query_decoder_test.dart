@@ -142,6 +142,59 @@ void main() {
       dir.deleteSync(recursive: true);
     }
   });
+
+  test(
+    'fused text hash and ASCII check match hash-only across SWAR boundaries',
+    () {
+      final dir = Directory.systemTemp.createTempSync('resqlite_swar_test_');
+      final pathNative = '${dir.path}/swar.db'.toNativeUtf8();
+      final db = resqliteOpen(pathNative, 2, ffi.nullptr.cast());
+      calloc.free(pathNative);
+
+      expect(db, isNot(ffi.nullptr));
+
+      try {
+        _exec(db, 'CREATE TABLE texts(id INTEGER PRIMARY KEY, val TEXT);');
+
+        // Exercise every length 0..33 (covering 8-byte SWAR chunks and 0..7 tails),
+        // non-ASCII bytes at every byte offset 0..15, and multi-KB strings.
+        final cases = <String>[
+          for (var len = 0; len <= 33; len++) 'a' * len,
+          for (var offset = 0; offset < 16; offset++)
+            '${'x' * offset}é${'y' * (24 - offset)}',
+          'ascii_' * 600,
+          '${'b' * 2047}🚀${'c' * 2048}',
+        ];
+
+        for (final text in cases) {
+          final escaped = text.replaceAll("'", "''");
+          _exec(db, "INSERT INTO texts(val) VALUES ('$escaped');");
+        }
+
+        const sql = 'SELECT val FROM texts ORDER BY id';
+        final stmt = resqliteStmtAcquireWriter(
+          db,
+          cachedSqlUtf8(sql).cast(),
+          ffi.nullptr.cast(),
+          0,
+        );
+        expect(stmt, isNot(ffi.nullptr));
+
+        final (raw, initialHash) = decodeQueryWithInitialHash(stmt, sql);
+        final (hashOnly, rowCount) = callQueryHash(stmt);
+
+        expect(rowCount, cases.length);
+        expect(raw.rowCount, cases.length);
+        expect(initialHash, hashOnly);
+        for (var i = 0; i < cases.length; i++) {
+          expect(raw.values[i], cases[i], reason: 'row $i');
+        }
+      } finally {
+        resqliteClose(db);
+        dir.deleteSync(recursive: true);
+      }
+    },
+  );
 }
 
 void _exec(ffi.Pointer<ffi.Void> db, String sql) {
