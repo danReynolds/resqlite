@@ -53,6 +53,12 @@ external void resqliteClose(ffi.Pointer<ffi.Void> db);
 )
 external ffi.Pointer<Utf8> resqliteErrmsg(ffi.Pointer<ffi.Void> db);
 
+@ffi.Native<ffi.Uint64 Function(ffi.Pointer<ffi.Void>)>(
+  symbol: 'resqlite_write_gen',
+  isLeaf: true,
+)
+external int resqliteWriteGen(ffi.Pointer<ffi.Void> db);
+
 @ffi.Native<ffi.Int Function(ffi.Pointer<ffi.Void>, ffi.Pointer<Utf8>)>(
   symbol: 'resqlite_exec',
   isLeaf: true,

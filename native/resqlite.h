@@ -68,6 +68,10 @@ const char* resqlite_errmsg(resqlite_db* db);
 // Get the raw sqlite3* writer connection handle (for direct FFI calls).
 sqlite3* resqlite_writer_handle(resqlite_db* db);
 
+// Monotonic WAL commit generation counter, incremented in writer_wal_hook on
+// every WAL commit. Lock-free acquire load for reader/stream freshness checks.
+uint64_t resqlite_write_gen(resqlite_db* db);
+
 // Open-time extension setup scopes. These values are mirrored by
 // ResqliteConnectionScope in Dart.
 #define RESQLITE_SETUP_SCOPE_ALL     0

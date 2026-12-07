@@ -20,6 +20,7 @@ import 'package:resqlite/src/writer/write_worker.dart';
 
 final class Writer {
   final StreamEngine _streamEngine;
+  final Pointer<Void> _handle;
   final Object _txZoneKey;
   final Object _readerZoneKey;
 
@@ -73,16 +74,22 @@ final class Writer {
   final List<_PendingWrite> _pendingWrites = <_PendingWrite>[];
   bool _draining = false;
 
-  Writer._(this._streamEngine, this._txZoneKey, this._readerZoneKey);
+  Writer._(
+    this._streamEngine,
+    this._handle,
+    this._txZoneKey,
+    this._readerZoneKey,
+  );
 
   static Future<Writer> spawn(
     StreamEngine streamEngine,
-    Pointer<void> handle, {
+    Pointer<Void> handle, {
     Object? txZoneKey,
     Object? readerZoneKey,
   }) async {
     final writer = Writer._(
       streamEngine,
+      handle,
       txZoneKey ?? Object(),
       readerZoneKey ?? Object(),
     );
@@ -106,6 +113,7 @@ final class Writer {
       }
       if (!writer._closed) {
         writer._sendPort = null;
+        writer._streamEngine.releaseWriteGenWaiters();
         final err = ResqliteConnectionException(
           'Writer isolate terminated unexpectedly${msg != null ? ': $msg' : ''}.',
         );
@@ -138,6 +146,9 @@ final class Writer {
     final completer = _pending.removeFirst();
     if (response is ResqliteException) {
       completer.completeError(response);
+      if (_pending.isEmpty && !_closed) {
+        _streamEngine.noteWriteGenProcessed(resqliteWriteGen(_handle));
+      }
     } else if (response is WireQueryResponse) {
       // Materialize synchronously in FIFO reply order so `_schemas` updates
       // remain strictly atomic with the worker's `schemaId` stream.
@@ -231,14 +242,14 @@ final class Writer {
         _pendingWrites.clear();
 
         try {
-          Future<ExecuteResponse>? singleReply;
+          Future<SingleExecuteReply>? singleReply;
           Future<MultiExecuteResponse>? groupReply;
           await _mutex.lock();
           try {
             _ensureOpen();
             if (group.length == 1) {
               final p = group.first;
-              singleReply = _request<ExecuteResponse>(
+              singleReply = _request<SingleExecuteReply>(
                 (replyPort) => ExecuteRequest(
                   p.sql,
                   p.parameters,
@@ -258,10 +269,32 @@ final class Writer {
           }
 
           // Distribute outside the lock — the reply round-trip pipelines.
+          // Apply stream invalidations BEFORE advancing `_processedWriteGen` so
+          // any write-gen freshness waiter observes `entry.dirty == true`.
           if (singleReply != null) {
-            group.first.completer.complete(await singleReply);
+            final reply = await singleReply;
+            final p = group.first;
+            ProfileCounters.recordWriterSqlite(reply.response.writerSqliteUs);
+            _streamEngine.onDependencyChanges(
+              reply.response.modifications,
+              traceCorrelationId: p.traceCorrelationId,
+            );
+            _streamEngine.noteWriteGenProcessed(reply.writeGen);
+            p.completer.complete(reply.response);
           } else {
-            final outcomes = (await groupReply!).outcomes;
+            final groupResp = await groupReply!;
+            final outcomes = groupResp.outcomes;
+            for (var i = 0; i < group.length; i++) {
+              final outcome = outcomes[i];
+              if (outcome is ExecuteResponse) {
+                ProfileCounters.recordWriterSqlite(outcome.writerSqliteUs);
+                _streamEngine.onDependencyChanges(
+                  outcome.modifications,
+                  traceCorrelationId: group[i].traceCorrelationId,
+                );
+              }
+            }
+            _streamEngine.noteWriteGenProcessed(groupResp.writeGen);
             for (var i = 0; i < group.length; i++) {
               final completer = group[i].completer;
               switch (outcomes[i]) {
@@ -460,6 +493,7 @@ final class Writer {
         response.modifications,
         traceCorrelationId: traceCorrelationId,
       );
+      _streamEngine.noteWriteGenProcessed(response.writeGen);
     }
 
     return result;

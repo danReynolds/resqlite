@@ -100,6 +100,7 @@ final class Database {
       // Start the reactive query stream engine.
       final streamEngine = StreamEngine(
         readerPool,
+        dbHandle: _handle,
         readerZoneKey: _readerZoneKey,
         txZoneKey: _txZoneKey,
       );
@@ -499,8 +500,7 @@ final class Database {
 
     _ensureOpen();
 
-    final _DatabaseRuntime(:streamEngine, :writer) =
-        _resolvedRuntime ?? await _runtime;
+    final _DatabaseRuntime(:writer) = _resolvedRuntime ?? await _runtime;
     final int? correlationId = kProfileMode && kTraceliteProfileMode
         ? TraceliteProfile.nextCorrelationId()
         : null;
@@ -521,12 +521,6 @@ final class Database {
         endArgs: (response) => [response.result.affectedRows],
       );
     }
-
-    ProfileCounters.recordWriterSqlite(response.writerSqliteUs);
-    streamEngine.onDependencyChanges(
-      response.modifications,
-      traceCorrelationId: correlationId,
-    );
 
     return response.result;
   }
@@ -588,6 +582,7 @@ final class Database {
         response.modifications,
         traceCorrelationId: correlationId,
       );
+      streamEngine.noteWriteGenProcessed(response.writeGen);
     }
   }
 

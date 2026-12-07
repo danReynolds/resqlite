@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:ffi' as ffi;
 
 import 'database.dart'
     show
@@ -17,6 +18,7 @@ import 'dependency_tracking.dart'
         UnknownTableDependencies;
 import 'exceptions.dart';
 import 'extensions/set.dart';
+import 'native/resqlite_bindings.dart' show resqliteWriteGen;
 import 'profile_counters.dart';
 import 'profile_mode.dart';
 import 'reader/reader_pool.dart';
@@ -56,14 +58,61 @@ import 'tracelite_profile.dart';
 /// invalidation, re-query with result-change detection, and
 /// per-subscriber buffered delivery.
 final class StreamEngine {
-  StreamEngine(this._pool, {Object? readerZoneKey, Object? txZoneKey})
-    : _readerZoneKey = readerZoneKey ?? Object(),
-      _txZoneKey = txZoneKey ?? Object();
+  StreamEngine(
+    this._pool, {
+    ffi.Pointer<ffi.Void>? dbHandle,
+    Object? readerZoneKey,
+    Object? txZoneKey,
+  }) : _dbHandle = dbHandle,
+       _processedWriteGen = dbHandle != null ? resqliteWriteGen(dbHandle) : 0,
+       _readerZoneKey = readerZoneKey ?? Object(),
+       _txZoneKey = txZoneKey ?? Object();
 
   final ReaderPool _pool;
+  final ffi.Pointer<ffi.Void>? _dbHandle;
   final Object _readerZoneKey;
   final Object _txZoneKey;
   bool _closed = false;
+  int _processedWriteGen;
+  List<({int targetGen, Completer<void> completer})>? _writeGenWaiters;
+
+  /// Records that dirty-table invalidations up through WAL commit generation
+  /// [writeGen] have been applied on the main isolate.
+  void noteWriteGenProcessed(int writeGen) {
+    if (writeGen <= _processedWriteGen) return;
+    _processedWriteGen = writeGen;
+    final waiters = _writeGenWaiters;
+    if (waiters == null || waiters.isEmpty) return;
+    var writeIdx = 0;
+    for (var i = 0; i < waiters.length; i++) {
+      final w = waiters[i];
+      if (w.targetGen <= _processedWriteGen) {
+        if (!w.completer.isCompleted) w.completer.complete();
+      } else {
+        waiters[writeIdx++] = w;
+      }
+    }
+    waiters.length = writeIdx;
+  }
+
+  /// Releases any parked write-gen waiters (used on shutdown or writer crash).
+  void releaseWriteGenWaiters() {
+    final waiters = _writeGenWaiters;
+    if (waiters == null || waiters.isEmpty) return;
+    for (final w in waiters) {
+      if (!w.completer.isCompleted) w.completer.complete();
+    }
+    waiters.clear();
+  }
+
+  Future<void> _waitForWriteGen(int targetGen) {
+    if (targetGen <= _processedWriteGen || _closed) {
+      return Future<void>.value();
+    }
+    final completer = Completer<void>.sync();
+    (_writeGenWaiters ??= []).add((targetGen: targetGen, completer: completer));
+    return completer.future;
+  }
 
   /// The index of single-SQL streamed queries by SQL + content-equal params.
   final Map<_SqlStreamKey, StreamEntry> _entries = {};
@@ -321,6 +370,7 @@ final class StreamEngine {
   /// receive a done event and no new streams can be created.
   void close() {
     _closed = true;
+    releaseWriteGenWaiters();
     for (final entry in _entries.values) {
       entry.closeAllSubscribers();
     }
@@ -479,10 +529,27 @@ final class StreamEngine {
         entry.lastResultHash,
         entry.lastRowCount,
         traceCorrelationId,
+        entry.lastRerunChanged,
       );
 
       if (entry.subscribers.isEmpty) {
         return;
+      }
+
+      entry.lastRerunChanged = rows != null;
+
+      // If a newer WAL commit already landed in C whose dirty-table reply has
+      // not yet been processed on this isolate, wait for that reply before
+      // deciding whether to emit. If the commit dirtied this stream, we skip
+      // the superseded intermediate emission and re-query on the fresh state.
+      if (rows != null && !entry.dirty && _dbHandle != null) {
+        final currentGen = resqliteWriteGen(_dbHandle);
+        if (currentGen > _processedWriteGen) {
+          await _waitForWriteGen(currentGen);
+          if (entry.subscribers.isEmpty) {
+            return;
+          }
+        }
       }
 
       // If the entry has already been marked dirty again from an invalidation that occurred
@@ -572,6 +639,16 @@ final class StreamEngine {
       if (!depsUnchanged) {
         _updateDependencies(entry, deps!);
         entry.lastDepsSequence = observedDeps;
+      }
+
+      if (!entry.dirty && _dbHandle != null) {
+        final currentGen = resqliteWriteGen(_dbHandle);
+        if (currentGen > _processedWriteGen) {
+          await _waitForWriteGen(currentGen);
+          if (entry.subscribers.isEmpty) {
+            return;
+          }
+        }
       }
 
       if (entry.dirty) {
@@ -741,6 +818,10 @@ final class StreamEntry extends _BaseStreamEntry {
   /// Row count of the last result emitted to subscribers, or null when there
   /// is no baseline to compare against.
   int? lastRowCount;
+
+  /// One-bit change predictor: whether the previous rerun observed a changed
+  /// result, used to pick one-pass decode+hash over hash-first two-pass.
+  bool lastRerunChanged = false;
 
   void emit(List<Map<String, Object?>> rows) {
     final emitSw = kProfileMode ? (Stopwatch()..start()) : null;
