@@ -1587,5 +1587,43 @@ void main() {
         }
       },
     );
+
+    test(
+      'chunked executeBatch (> 512 rows) rolls back earlier chunks atomically on late error',
+      () async {
+        await db.execute(
+          'CREATE TABLE chunked(id INTEGER PRIMARY KEY, label TEXT NOT NULL)',
+        );
+        // 1,200 rows spans 3 chunks (512 + 512 + 176); inject a NOT NULL
+        // violation in chunk 2 (row 700) and verify chunk 1 is rolled back too.
+        final rows = [
+          for (var i = 0; i < 1200; i++) [i == 700 ? null : 'row-$i'],
+        ];
+        await expectLater(
+          db.executeBatch('INSERT INTO chunked(label) VALUES (?)', rows),
+          throwsA(isA<ResqliteQueryException>()),
+        );
+        final remaining = await db
+            .select('SELECT COUNT(*) AS c FROM chunked')
+            .get();
+        expect(remaining.first['c'], 0);
+
+        // Also verify a valid multi-chunk batch inside an explicit transaction
+        // inserts all rows (including UTF-8) cleanly.
+        await db.transaction((tx) async {
+          await tx.executeBatch('INSERT INTO chunked(label) VALUES (?)', [
+            for (var i = 0; i < 1200; i++) [i == 600 ? 'héllo-🚀' : 'ok-$i'],
+          ]);
+        });
+        final count = await db
+            .select('SELECT COUNT(*) AS c FROM chunked')
+            .get();
+        expect(count.first['c'], 1200);
+        final utf8Row = await db
+            .select("SELECT label FROM chunked WHERE label = 'héllo-🚀'")
+            .get();
+        expect(utf8Row, hasLength(1));
+      },
+    );
   });
 }

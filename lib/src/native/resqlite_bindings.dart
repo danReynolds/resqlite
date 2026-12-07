@@ -1,7 +1,6 @@
 @ffi.DefaultAsset('package:resqlite/src/native/resqlite_bindings.dart')
 library;
 
-import 'dart:convert' show utf8;
 import 'dart:ffi' as ffi;
 import 'dart:typed_data';
 
@@ -288,8 +287,20 @@ void assertUniformParamSets(String sql, List<List<Object?>> paramSets) {
   }
 }
 
+const int _batchChunkTargetParams = 2048;
+const int _batchChunkMaxRows = 512;
+
+int _batchRowsPerChunk(int paramCount, int rowCount) {
+  if (paramCount <= 0) return rowCount;
+  return (_batchChunkTargetParams ~/ paramCount).clamp(1, _batchChunkMaxRows);
+}
+
 /// Execute a batch: one SQL, many param sets, wrapped in a fresh
 /// BEGIN IMMEDIATE / COMMIT transaction.
+///
+/// Large batches are streamed in bounded chunks inside a single SQLite
+/// transaction so each chunk reuses the 64 KiB per-isolate parameter buffer
+/// instead of allocating a monolithic multi-megabyte native buffer.
 void executeBatchWrite(
   ffi.Pointer<ffi.Void> dbHandle,
   String sql,
@@ -297,26 +308,81 @@ void executeBatchWrite(
 ) {
   if (paramSets.isEmpty) return;
   final paramCount = paramSets.first.length;
-
   final sqlNative = cachedSqlUtf8(sql);
-  final paramsNative = allocateBatchParams(paramSets);
-  try {
-    final rc = resqliteRunBatch(
-      dbHandle,
-      sqlNative,
-      paramsNative,
-      paramCount,
+  final rowsPerChunk = _batchRowsPerChunk(paramCount, paramSets.length);
+
+  if (paramSets.length <= rowsPerChunk) {
+    final paramsNative = allocateBatchParamsSlice(
+      paramSets,
+      0,
       paramSets.length,
     );
-    if (rc != 0) {
+    try {
+      final rc = resqliteRunBatch(
+        dbHandle,
+        sqlNative,
+        paramsNative,
+        paramCount,
+        paramSets.length,
+      );
+      if (rc != 0) {
+        throw ResqliteQueryException(
+          _queryErrorMessage(dbHandle, rc, paramCount),
+          sql: sql,
+          sqliteCode: rc,
+        );
+      }
+    } finally {
+      freeParamBuffer(paramsNative);
+    }
+    return;
+  }
+
+  final beginRc = resqliteTxBeginImmediate(dbHandle);
+  if (beginRc != 0) {
+    throw ResqliteQueryException(
+      _queryErrorMessage(dbHandle, beginRc, paramCount),
+      sql: sql,
+      sqliteCode: beginRc,
+    );
+  }
+  try {
+    for (var start = 0; start < paramSets.length; start += rowsPerChunk) {
+      final end = start + rowsPerChunk < paramSets.length
+          ? start + rowsPerChunk
+          : paramSets.length;
+      final paramsNative = allocateBatchParamsSlice(paramSets, start, end);
+      try {
+        final rc = resqliteRunBatchNested(
+          dbHandle,
+          sqlNative,
+          paramsNative,
+          paramCount,
+          end - start,
+        );
+        if (rc != 0) {
+          throw ResqliteQueryException(
+            _queryErrorMessage(dbHandle, rc, paramCount),
+            sql: sql,
+            sqliteCode: rc,
+          );
+        }
+      } finally {
+        freeParamBuffer(paramsNative);
+      }
+    }
+    final commitRc = resqliteTxCommit(dbHandle);
+    if (commitRc != 0) {
       throw ResqliteQueryException(
-        _queryErrorMessage(dbHandle, rc, paramCount),
+        _queryErrorMessage(dbHandle, commitRc, paramCount),
         sql: sql,
-        sqliteCode: rc,
+        sqliteCode: commitRc,
       );
     }
-  } finally {
-    freeParamBuffer(paramsNative);
+  } catch (_) {
+    resqliteTxRollback(dbHandle);
+    discardDirtyTableDependencies(dbHandle);
+    rethrow;
   }
 }
 
@@ -331,26 +397,32 @@ void executeNestedBatchWrite(
 ) {
   if (paramSets.isEmpty) return;
   final paramCount = paramSets.first.length;
-
   final sqlNative = cachedSqlUtf8(sql);
-  final paramsNative = allocateBatchParams(paramSets);
-  try {
-    final rc = resqliteRunBatchNested(
-      dbHandle,
-      sqlNative,
-      paramsNative,
-      paramCount,
-      paramSets.length,
-    );
-    if (rc != 0) {
-      throw ResqliteQueryException(
-        _queryErrorMessage(dbHandle, rc, paramCount),
-        sql: sql,
-        sqliteCode: rc,
+  final rowsPerChunk = _batchRowsPerChunk(paramCount, paramSets.length);
+
+  for (var start = 0; start < paramSets.length; start += rowsPerChunk) {
+    final end = start + rowsPerChunk < paramSets.length
+        ? start + rowsPerChunk
+        : paramSets.length;
+    final paramsNative = allocateBatchParamsSlice(paramSets, start, end);
+    try {
+      final rc = resqliteRunBatchNested(
+        dbHandle,
+        sqlNative,
+        paramsNative,
+        paramCount,
+        end - start,
       );
+      if (rc != 0) {
+        throw ResqliteQueryException(
+          _queryErrorMessage(dbHandle, rc, paramCount),
+          sql: sql,
+          sqliteCode: rc,
+        );
+      }
+    } finally {
+      freeParamBuffer(paramsNative);
     }
-  } finally {
-    freeParamBuffer(paramsNative);
   }
 }
 
@@ -759,9 +831,6 @@ const int _paramStructSize = 24;
 // Exp 125 targets large generated-statement-style batches. Exp 149 keeps the
 // narrow 2-3 parameter paths generic, but admits repeated 6+ parameter batches
 // where Tracelite profile merge rounds showed direct ASCII packing is material.
-const int _asciiBatchMinParamCount = 6;
-const int _asciiBatchMinTotalParamCount = 600;
-
 typedef _BatchStringWriter =
     int Function(String value, Uint8List out, int offset, int flatIndex);
 
@@ -861,59 +930,55 @@ ffi.Pointer<ffi.Uint8> allocateParams(List<Object?> params) {
   return buf;
 }
 
-ffi.Pointer<ffi.Uint8> allocateBatchParams(List<List<Object?>> paramSets) {
-  if (paramSets.isEmpty) return ffi.nullptr.cast();
-  final paramCount = paramSets.first.length;
-  final totalCount = paramSets.length * paramCount;
+ffi.Pointer<ffi.Uint8> allocateBatchParams(List<List<Object?>> paramSets) =>
+    allocateBatchParamsSlice(paramSets, 0, paramSets.length);
+
+ffi.Pointer<ffi.Uint8> allocateBatchParamsSlice(
+  List<List<Object?>> paramSets,
+  int start,
+  int end,
+) {
+  final rowCount = end - start;
+  if (rowCount <= 0) return ffi.nullptr.cast();
+  final paramCount = paramSets[start].length;
+  final totalCount = rowCount * paramCount;
   if (totalCount == 0) return ffi.nullptr.cast();
 
-  if (paramCount >= _asciiBatchMinParamCount &&
-      totalCount >= _asciiBatchMinTotalParamCount &&
-      _firstBatchRowMayContainText(paramSets.first, paramCount)) {
-    final payload = _measureBatchPayload(paramSets, paramCount);
-    if (payload.hasString) {
-      if (payload.isAscii) {
-        return _allocateAsciiBatchParams(
-          paramSets,
-          paramCount,
-          totalCount,
-          payload.extraBytes,
-        );
-      }
-
-      return _allocateUtf8BatchParams(
-        paramSets,
-        paramCount,
-        totalCount,
-        payload.extraBytes,
-      );
-    }
+  final payload = _measureBatchPayload(paramSets, start, end, paramCount);
+  if (payload.isAscii) {
+    return _allocateAsciiBatchParams(
+      paramSets,
+      start,
+      end,
+      paramCount,
+      totalCount,
+      payload.extraBytes,
+    );
   }
-
-  return _allocateBatchParamsGeneric(paramSets, paramCount, totalCount);
+  return _allocateUtf8BatchParams(
+    paramSets,
+    start,
+    end,
+    paramCount,
+    totalCount,
+    payload.extraBytes,
+  );
 }
 
-bool _firstBatchRowMayContainText(List<Object?> params, int paramCount) {
-  for (var i = 0; i < paramCount; i++) {
-    final value = params[i];
-    if (value is String || value == null) return true;
-  }
-  return false;
-}
-
-({int extraBytes, bool hasString, bool isAscii}) _measureBatchPayload(
+({int extraBytes, bool isAscii}) _measureBatchPayload(
   List<List<Object?>> paramSets,
+  int start,
+  int end,
   int paramCount,
 ) {
   var extraBytes = 0;
-  var hasString = false;
   var isAscii = true;
 
-  for (final set in paramSets) {
+  for (var r = start; r < end; r++) {
+    final set = paramSets[r];
     for (var i = 0; i < paramCount; i++) {
       final value = set[i];
       if (value is String) {
-        hasString = true;
         if (isAscii) {
           final length = value.length;
           var stringIsAscii = true;
@@ -936,17 +1001,21 @@ bool _firstBatchRowMayContainText(List<Object?> params, int paramCount) {
     }
   }
 
-  return (extraBytes: extraBytes, hasString: hasString, isAscii: isAscii);
+  return (extraBytes: extraBytes, isAscii: isAscii);
 }
 
 ffi.Pointer<ffi.Uint8> _allocateAsciiBatchParams(
   List<List<Object?>> paramSets,
+  int start,
+  int end,
   int paramCount,
   int totalCount,
   int extraBytes,
 ) {
   return _allocatePackedBatchParams(
     paramSets,
+    start,
+    end,
     paramCount,
     totalCount,
     extraBytes,
@@ -961,12 +1030,16 @@ ffi.Pointer<ffi.Uint8> _allocateAsciiBatchParams(
 
 ffi.Pointer<ffi.Uint8> _allocateUtf8BatchParams(
   List<List<Object?>> paramSets,
+  int start,
+  int end,
   int paramCount,
   int totalCount,
   int extraBytes,
 ) {
   return _allocatePackedBatchParams(
     paramSets,
+    start,
+    end,
     paramCount,
     totalCount,
     extraBytes,
@@ -976,6 +1049,8 @@ ffi.Pointer<ffi.Uint8> _allocateUtf8BatchParams(
 
 ffi.Pointer<ffi.Uint8> _allocatePackedBatchParams(
   List<List<Object?>> paramSets,
+  int start,
+  int end,
   int paramCount,
   int totalCount,
   int extraBytes,
@@ -990,7 +1065,8 @@ ffi.Pointer<ffi.Uint8> _allocatePackedBatchParams(
 
   var dataOffset = structsBytes;
   var flatIndex = 0;
-  for (final set in paramSets) {
+  for (var r = start; r < end; r++) {
+    final set = paramSets[r];
     for (var i = 0; i < paramCount; i++) {
       final offset = flatIndex * _paramStructSize;
       final value = set[i];
@@ -1004,11 +1080,11 @@ ffi.Pointer<ffi.Uint8> _allocatePackedBatchParams(
         byteData.setInt32(offset, 2, Endian.little);
         byteData.setFloat64(offset + 8, value, Endian.little);
       } else if (value is String) {
-        final start = dataOffset;
+        final strStart = dataOffset;
         dataOffset = writeString(value, view, dataOffset, flatIndex);
         byteData.setInt32(offset, 3, Endian.little);
-        byteData.setInt64(offset + 8, bufAddr + start, Endian.little);
-        byteData.setInt32(offset + 16, dataOffset - start, Endian.little);
+        byteData.setInt64(offset + 8, bufAddr + strStart, Endian.little);
+        byteData.setInt32(offset + 16, dataOffset - strStart, Endian.little);
       } else if (value is Uint8List) {
         view.setRange(dataOffset, dataOffset + value.length, value);
         byteData.setInt32(offset, 4, Endian.little);
@@ -1093,42 +1169,6 @@ bool _isLeadSurrogate(int codeUnit) => codeUnit >= 0xd800 && codeUnit <= 0xdbff;
 
 bool _isTrailSurrogate(int codeUnit) =>
     codeUnit >= 0xdc00 && codeUnit <= 0xdfff;
-
-ffi.Pointer<ffi.Uint8> _allocateBatchParamsGeneric(
-  List<List<Object?>> paramSets,
-  int paramCount,
-  int totalCount,
-) {
-  List<Uint8List?>? encodedStrings;
-  var extraBytes = 0;
-  var flatIndex = 0;
-  for (final set in paramSets) {
-    for (var i = 0; i < paramCount; i++) {
-      final value = set[i];
-      if (value is String) {
-        encodedStrings ??= List<Uint8List?>.filled(totalCount, null);
-        final bytes = utf8.encode(value);
-        encodedStrings[flatIndex] = bytes;
-        extraBytes += bytes.length;
-      } else if (value is Uint8List) {
-        extraBytes += value.length;
-      }
-      flatIndex++;
-    }
-  }
-
-  return _allocatePackedBatchParams(
-    paramSets,
-    paramCount,
-    totalCount,
-    extraBytes,
-    (value, out, offset, flatIndex) {
-      final bytes = encodedStrings![flatIndex]!;
-      out.setRange(offset, offset + bytes.length, bytes);
-      return offset + bytes.length;
-    },
-  );
-}
 
 void freeParamBuffer(ffi.Pointer<ffi.Uint8> buf) {
   if (buf == ffi.nullptr) return;

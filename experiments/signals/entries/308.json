@@ -1,0 +1,21 @@
+{
+  "directions": [
+    "parameter-encoding-and-binding"
+  ],
+  "outcomeClass": "accepted",
+  "outcomeReason": "performance",
+  "changedBeliefs": [
+    "Gating direct ASCII/UTF-8 batch encoding behind paramCount >= 6 forced narrow 1-5 column batches through _allocateBatchParamsGeneric (allocating a totalCount-slot List<Uint8List?> + per-cell utf8.encode() buffers), and encoding 10k rows into one monolithic calloc buffer spiked peak RSS by ~38 MB. Streaming chunks of <= 2,048 params / <= 512 rows inside one SQLite transaction reuses the 64 KiB param buffer and cuts narrow-10k peak RSS by -52.8% (-38 MB) while speeding up 1k-row batches by -16.4%."
+  ],
+  "claims": [
+    {
+      "id": "308.1",
+      "text": "Chunking executeBatch/tx.executeBatch into <= 2,048-param (<= 512-row) slices inside a single SQLite transaction and using direct ASCII/UTF-8 packed writes across all column widths cuts narrow-10k (4-col) RSS delta by -76.8% (36.13 -> 8.40 MB, 6/6) and peak RSS by -52.8% (71.97 -> 33.95 MB, 6/6), cuts wide-10k (20-col) peak RSS by -8.2% (73.44 -> 67.41 MB, 6/6) and latency by -4.1%, speeds up narrow-1k by -16.4% (0.77 -> 0.64 ms, 5/6) and narrow-100 by -6.1%, and keeps narrow-10k latency neutral (+1.9% med, 4/6 passes faster).",
+      "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · 6 order-flipped passes (B/C/B/C/B/C) vs `main` `92f49c03` · 2026-12",
+      "edges": []
+    }
+  ],
+  "nextSignals": [
+    "Batch parameter encoding now stays within the 64 KiB reusable native buffer regardless of row count; remaining executeBatch RSS comes from Dart SendPort copying the caller's List<List<Object?>> envelope to the writer isolate."
+  ]
+}
