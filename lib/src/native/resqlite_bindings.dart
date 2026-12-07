@@ -355,11 +355,17 @@ void executeNestedBatchWrite(
 }
 
 /// Per-worker persistent buffer for dirty-table pointer marshalling.
-/// Allocated once; reused across calls. Eliminates a ~512-byte calloc/free
-/// pair on every write
+/// Allocated lazily on first use; reused across calls and freed by
+/// [disposeBindingsNativeBuffers] before isolate exit. Eliminates a ~512-byte
+/// calloc/free pair on every write
 /// ([EXP-070](../../../experiments/070-zero-row-change-shortcircuit.md)).
-final ffi.Pointer<ffi.Pointer<Utf8>> _dirtyTablesBuf =
-    calloc<ffi.Pointer<Utf8>>(64);
+ffi.Pointer<ffi.Pointer<Utf8>> _dirtyTablesBuf = ffi.nullptr;
+
+@pragma('vm:prefer-inline')
+ffi.Pointer<ffi.Pointer<Utf8>> _ensureDirtyTablesBuf() =>
+    _dirtyTablesBuf != ffi.nullptr
+    ? _dirtyTablesBuf
+    : (_dirtyTablesBuf = calloc<ffi.Pointer<Utf8>>(64));
 
 /// Mirrors `RESQLITE_DEPENDENCY_COUNT_UNKNOWN` in `native/resqlite.h`.
 const _dependencyCountUnknown = -1;
@@ -484,14 +490,19 @@ external int resqliteReaderMaybeShrinkJsonBuf(
 );
 
 /// Per-worker persistent buffer for read-table pointer marshalling.
-/// Allocated once; reused across calls. Eliminates a ~512-byte
+/// Allocated lazily on first use; reused across calls and freed by
+/// [disposeBindingsNativeBuffers] before isolate exit. Eliminates a ~512-byte
 /// calloc/free pair per stream subscription
 /// ([EXP-077](../../../experiments/077-cheap-check-first-sweep.md)).
 /// Mirrors the `_dirtyTablesBuf` pattern introduced in
 /// [EXP-070](../../../experiments/070-zero-row-change-shortcircuit.md).
-final ffi.Pointer<ffi.Pointer<Utf8>> _readTablesBuf = calloc<ffi.Pointer<Utf8>>(
-  64,
-);
+ffi.Pointer<ffi.Pointer<Utf8>> _readTablesBuf = ffi.nullptr;
+
+@pragma('vm:prefer-inline')
+ffi.Pointer<ffi.Pointer<Utf8>> _ensureReadTablesBuf() =>
+    _readTablesBuf != ffi.nullptr
+    ? _readTablesBuf
+    : (_readTablesBuf = calloc<ffi.Pointer<Utf8>>(64));
 
 /// Build the final nested table dependency value from native table metadata
 /// and optional per-table column detail.
@@ -527,10 +538,20 @@ TableDependencies _decodeTableDependencies(
 // persistent buffers for column pointer marshalling. The C layer returns
 // parallel table/column arrays so names with dots do not need escaping or
 // ad-hoc parsing in Dart.
-final ffi.Pointer<ffi.Pointer<Utf8>> _columnTablesBuf =
-    calloc<ffi.Pointer<Utf8>>(64);
-final ffi.Pointer<ffi.Pointer<Utf8>> _columnNamesBuf =
-    calloc<ffi.Pointer<Utf8>>(64);
+ffi.Pointer<ffi.Pointer<Utf8>> _columnTablesBuf = ffi.nullptr;
+ffi.Pointer<ffi.Pointer<Utf8>> _columnNamesBuf = ffi.nullptr;
+
+@pragma('vm:prefer-inline')
+ffi.Pointer<ffi.Pointer<Utf8>> _ensureColumnTablesBuf() =>
+    _columnTablesBuf != ffi.nullptr
+    ? _columnTablesBuf
+    : (_columnTablesBuf = calloc<ffi.Pointer<Utf8>>(64));
+
+@pragma('vm:prefer-inline')
+ffi.Pointer<ffi.Pointer<Utf8>> _ensureColumnNamesBuf() =>
+    _columnNamesBuf != ffi.nullptr
+    ? _columnNamesBuf
+    : (_columnNamesBuf = calloc<ffi.Pointer<Utf8>>(64));
 
 /// Decode table/column pointers into grouped column details.
 ///
@@ -585,8 +606,8 @@ List<TableDependency> _getReadColumnDetails(
   final count = resqliteGetReadColumns(
     dbHandle,
     readerId,
-    _columnTablesBuf,
-    _columnNamesBuf,
+    _ensureColumnTablesBuf(),
+    _ensureColumnNamesBuf(),
     64,
   );
   return _decodeColumnDetails(count);
@@ -599,8 +620,8 @@ List<TableDependency> _getReadColumnDetails(
 List<TableDependency> _getDirtyColumnDetails(ffi.Pointer<ffi.Void> dbHandle) {
   final count = resqliteGetDirtyColumns(
     dbHandle,
-    _columnTablesBuf,
-    _columnNamesBuf,
+    _ensureColumnTablesBuf(),
+    _ensureColumnNamesBuf(),
     64,
   );
   return _decodeColumnDetails(count);
@@ -614,14 +635,15 @@ TableDependencies getReadTableDependencies(
   ffi.Pointer<ffi.Void> dbHandle,
   int readerId,
 ) {
+  final readTablesBuf = _ensureReadTablesBuf();
   final tableCount = resqliteGetReadTables(
     dbHandle,
     readerId,
-    _readTablesBuf,
+    readTablesBuf,
     64,
   );
   final columnDetails = _getReadColumnDetails(dbHandle, readerId);
-  return _decodeTableDependencies(tableCount, _readTablesBuf, columnDetails);
+  return _decodeTableDependencies(tableCount, readTablesBuf, columnDetails);
 }
 
 /// Dirty dependencies for the completed write cycle, draining native state.
@@ -629,15 +651,21 @@ TableDependencies getReadTableDependencies(
 /// This drains both native dirty-table and dirty-column accumulators before
 /// constructing a single [TableDependencies] value.
 TableDependencies getDirtyTableDependencies(ffi.Pointer<ffi.Void> dbHandle) {
-  final tableCount = resqliteGetDirtyTables(dbHandle, _dirtyTablesBuf, 64);
+  final dirtyTablesBuf = _ensureDirtyTablesBuf();
+  final tableCount = resqliteGetDirtyTables(dbHandle, dirtyTablesBuf, 64);
   final columnDetails = _getDirtyColumnDetails(dbHandle);
-  return _decodeTableDependencies(tableCount, _dirtyTablesBuf, columnDetails);
+  return _decodeTableDependencies(tableCount, dirtyTablesBuf, columnDetails);
 }
 
 /// Drain dirty dependency state when a write rolls back or is discarded.
 void discardDirtyTableDependencies(ffi.Pointer<ffi.Void> dbHandle) {
-  resqliteGetDirtyTables(dbHandle, _dirtyTablesBuf, 64);
-  resqliteGetDirtyColumns(dbHandle, _columnTablesBuf, _columnNamesBuf, 64);
+  resqliteGetDirtyTables(dbHandle, _ensureDirtyTablesBuf(), 64);
+  resqliteGetDirtyColumns(
+    dbHandle,
+    _ensureColumnTablesBuf(),
+    _ensureColumnNamesBuf(),
+    64,
+  );
 }
 
 /// Read a sqlite3_db_status aggregate across the writer and any idle
@@ -1157,10 +1185,55 @@ typedef NativeBuffer = ({ffi.Pointer<ffi.Uint8> ptr, int length, int rowCount});
 // pair of shared per-isolate slots is safe. Retries the exp 108 shape now
 // that select_bytes_repeated_calls.dart (exp 195) resolves µs-scale
 // per-query setup wins the release suite (ms precision) could not see.
-final ffi.Pointer<ffi.Pointer<ffi.Uint8>> _queryBytesOutBuf =
-    calloc<ffi.Pointer<ffi.Uint8>>();
-final ffi.Pointer<ffi.Int> _queryBytesOutLen = calloc<ffi.Int>();
-final ffi.Pointer<ffi.Int> _queryBytesOutRowCount = calloc<ffi.Int>();
+ffi.Pointer<ffi.Pointer<ffi.Uint8>> _queryBytesOutBuf = ffi.nullptr;
+ffi.Pointer<ffi.Int> _queryBytesOutLen = ffi.nullptr;
+ffi.Pointer<ffi.Int> _queryBytesOutRowCount = ffi.nullptr;
+
+/// Whether this isolate currently holds any live native scratch buffers in
+/// `resqlite_bindings`.
+bool get hasBindingsNativeBuffers =>
+    _dirtyTablesBuf != ffi.nullptr ||
+    _readTablesBuf != ffi.nullptr ||
+    _columnTablesBuf != ffi.nullptr ||
+    _columnNamesBuf != ffi.nullptr ||
+    _queryBytesOutBuf != ffi.nullptr ||
+    _queryBytesOutLen != ffi.nullptr ||
+    _queryBytesOutRowCount != ffi.nullptr;
+
+/// Frees all isolate-local native scratch buffers owned by `resqlite_bindings`.
+///
+/// Must be called before a worker isolate exits or sacrifices via
+/// `Isolate.exit`, since Dart does not free `calloc` memory on isolate exit.
+void disposeBindingsNativeBuffers() {
+  if (_dirtyTablesBuf != ffi.nullptr) {
+    calloc.free(_dirtyTablesBuf);
+    _dirtyTablesBuf = ffi.nullptr;
+  }
+  if (_readTablesBuf != ffi.nullptr) {
+    calloc.free(_readTablesBuf);
+    _readTablesBuf = ffi.nullptr;
+  }
+  if (_columnTablesBuf != ffi.nullptr) {
+    calloc.free(_columnTablesBuf);
+    _columnTablesBuf = ffi.nullptr;
+  }
+  if (_columnNamesBuf != ffi.nullptr) {
+    calloc.free(_columnNamesBuf);
+    _columnNamesBuf = ffi.nullptr;
+  }
+  if (_queryBytesOutBuf != ffi.nullptr) {
+    calloc.free(_queryBytesOutBuf);
+    _queryBytesOutBuf = ffi.nullptr;
+  }
+  if (_queryBytesOutLen != ffi.nullptr) {
+    calloc.free(_queryBytesOutLen);
+    _queryBytesOutLen = ffi.nullptr;
+  }
+  if (_queryBytesOutRowCount != ffi.nullptr) {
+    calloc.free(_queryBytesOutRowCount);
+    _queryBytesOutRowCount = ffi.nullptr;
+  }
+}
 
 NativeBuffer queryBytes(
   ffi.Pointer<ffi.Void> dbHandle,
@@ -1170,6 +1243,15 @@ NativeBuffer queryBytes(
 ) {
   final sqlNative = cachedSqlUtf8(sql);
   final paramsNative = allocateParams(params);
+  final outBuf = _queryBytesOutBuf != ffi.nullptr
+      ? _queryBytesOutBuf
+      : (_queryBytesOutBuf = calloc<ffi.Pointer<ffi.Uint8>>());
+  final outLen = _queryBytesOutLen != ffi.nullptr
+      ? _queryBytesOutLen
+      : (_queryBytesOutLen = calloc<ffi.Int>());
+  final outRowCount = _queryBytesOutRowCount != ffi.nullptr
+      ? _queryBytesOutRowCount
+      : (_queryBytesOutRowCount = calloc<ffi.Int>());
   try {
     final rc = resqliteQueryBytes(
       dbHandle,
@@ -1177,9 +1259,9 @@ NativeBuffer queryBytes(
       sqlNative,
       paramsNative,
       params.length,
-      _queryBytesOutBuf,
-      _queryBytesOutLen,
-      _queryBytesOutRowCount,
+      outBuf,
+      outLen,
+      outRowCount,
     );
     if (rc != 0) {
       // The reader's persistent json_buf is C-owned; even on success we
@@ -1194,9 +1276,9 @@ NativeBuffer queryBytes(
       );
     }
     return (
-      ptr: _queryBytesOutBuf.value,
-      length: _queryBytesOutLen.value,
-      rowCount: _queryBytesOutRowCount.value,
+      ptr: outBuf.value,
+      length: outLen.value,
+      rowCount: outRowCount.value,
     );
   } finally {
     freeParams(paramsNative, params);

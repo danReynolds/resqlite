@@ -282,6 +282,9 @@ void writerEntrypoint(List<Object> args) {
         case RollbackRequest():
           _handleRollback(state, message);
         case CloseRequest():
+          disposeRequestCacheNativeBuffers();
+          disposeQueryDecoderNativeBuffers();
+          disposeBindingsNativeBuffers();
           receivePort.close();
           message.replyPort.send(true);
       }
