@@ -114,5 +114,23 @@ void main() {
       final d = await db.diagnostics();
       expect(d.walBytes, equals(0));
     });
+
+    test(
+      'readerJsonBufHighWaterBytes is zero until selectBytes is called',
+      () async {
+        await db.execute('CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT)');
+        await db.execute('INSERT INTO t(name) VALUES (?)', ['ada']);
+        await db.select('SELECT id, name FROM t').get();
+
+        final before = await db.diagnostics();
+        expect(before.readerJsonBufHighWaterBytes, equals(0));
+
+        final bytes = await db.select('SELECT id, name FROM t').bytes();
+        expect(bytes.rowCount, equals(1));
+
+        final after = await db.diagnostics();
+        expect(after.readerJsonBufHighWaterBytes, greaterThan(0));
+      },
+    );
   });
 }

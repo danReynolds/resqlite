@@ -1,0 +1,21 @@
+{
+  "directions": [
+    "result-transfer-shape"
+  ],
+  "outcomeClass": "accepted",
+  "outcomeReason": "performance",
+  "changedBeliefs": [
+    "Eagerly allocating 16 KiB json_buf per reader during resqlite_open retains 64 KiB of unused native memory on databases that only use select() or sequential selectBytes(); lazy allocation on first resqlite_query_bytes() cuts idle json_buf to 0 B (-100%) and single-reader selectBytes to 16 KiB (-75%) with neutral/faster warm selectBytes and -11.9% faster 10x open-select-close."
+  ],
+  "claims": [
+    {
+      "id": "307.1",
+      "text": "Lazily initializing each reader's 16 KiB json_buf on first resqlite_query_bytes() reduces readerJsonBufHighWaterBytes from 65,536 B to 0 B (-100%, 6/6) before selectBytes and to 16,384 B (-75%, 6/6) after single-reader selectBytes, improves 10x open-select-close by -11.9% (30.08 -> 26.50 ms), and keeps first selectBytes (232 -> 150 us) and warm 100x selectBytes (1.77 -> 1.66 ms) neutral/faster.",
+      "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · 6 order-flipped passes (B/C/B/C/B/C) vs `main` `92f49c03` · 2026-12",
+      "edges": []
+    }
+  ],
+  "nextSignals": [
+    "Keep json_buf shrink-on-settle (exp 183) paired with lazy allocation so idle readers stay at 0 B and settled readers stay bounded at 16 KiB."
+  ]
+}

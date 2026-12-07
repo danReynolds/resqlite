@@ -707,11 +707,9 @@ static resqlite_db* resqlite_open_impl(const char* path, int max_readers,
         resqlite_read_set_init(&db->readers[idx].read_tables);
         resqlite_column_set_init(&db->readers[idx].read_columns);
         db->readers[idx].last_entry = NULL;
-        if (buf_init(&db->readers[idx].json_buf, 16384) != 0) {
-            sqlite3_close_v2(rdb);
-            db->readers[idx].db = NULL;
-            continue;
-        }
+        // [EXP-307] Leave json_buf unallocated (NULL/0/0 from calloc) until
+        // the first resqlite_query_bytes() call on this reader so databases
+        // that never use selectBytes() retain 0 bytes of JSON buffer memory.
         db->readers[idx].in_use = 0;
         atomic_init(&db->readers[idx].worker_busy, 0);
 
@@ -2144,7 +2142,16 @@ int resqlite_query_bytes(
         return rc;
     }
 
-    // Use persistent reader buffer — reset, no malloc/free per query.
+    // Use persistent reader buffer — lazily allocated on first selectBytes()
+    // call so non-selectBytes databases retain 0 bytes, then reused with no
+    // malloc/free per query.
+    if (!reader->json_buf.data && buf_init(&reader->json_buf, 16384) != 0) {
+        sqlite3_reset(stmt);
+        *out_buf = NULL;
+        *out_len = 0;
+        *out_row_count = 0;
+        return SQLITE_NOMEM;
+    }
     reader->json_buf.len = 0;
 
     rc = write_json_to_buf(stmt, entry, &reader->json_buf, out_row_count);
