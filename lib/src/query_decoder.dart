@@ -171,18 +171,61 @@ ffi.Pointer<ffi.Uint8> ensureCellBuffer(int colCount) {
 }
 
 /// Per-worker scratch slot for the `outRowCount` out-parameter of
-/// [resqliteQueryHash]. Allocated once per isolate, reused across every
-/// stream re-query. Stays alive until the isolate dies.
-final ffi.Pointer<ffi.Int> rowCountSlot = calloc<ffi.Int>(1);
+/// [resqliteQueryHash]. Allocated lazily per isolate, reused across every
+/// stream re-query, and freed by [disposeQueryDecoderNativeBuffers] on exit.
+ffi.Pointer<ffi.Int> _rowCountSlot = ffi.nullptr;
+
+@pragma('vm:prefer-inline')
+ffi.Pointer<ffi.Int> get rowCountSlot => _rowCountSlot != ffi.nullptr
+    ? _rowCountSlot
+    : (_rowCountSlot = calloc<ffi.Int>(1));
 
 /// Per-worker scratch slot for the one-pass initial stream decode+hash path.
-final ffi.Pointer<ffi.Uint64> initialHashSlot = calloc<ffi.Uint64>(1);
+ffi.Pointer<ffi.Uint64> _initialHashSlot = ffi.nullptr;
+
+@pragma('vm:prefer-inline')
+ffi.Pointer<ffi.Uint64> get initialHashSlot => _initialHashSlot != ffi.nullptr
+    ? _initialHashSlot
+    : (_initialHashSlot = calloc<ffi.Uint64>(1));
+
+/// Whether this isolate currently holds any live native decoder scratch
+/// allocations (`cellsBuf`, `_rowCountSlot`, or `_initialHashSlot`).
+bool get hasQueryDecoderNativeBuffers =>
+    cellsBuf != ffi.nullptr ||
+    _rowCountSlot != ffi.nullptr ||
+    _initialHashSlot != ffi.nullptr;
+
+/// Frees all isolate-local native buffers owned by the query decoder
+/// (`cellsBuf`, `_rowCountSlot`, `_initialHashSlot`).
+///
+/// Must be called before a worker isolate exits or sacrifices via
+/// `Isolate.exit`, since Dart does not free `calloc` memory on isolate exit.
+void disposeQueryDecoderNativeBuffers() {
+  if (cellsBuf != ffi.nullptr) {
+    calloc.free(cellsBuf);
+    cellsBuf = ffi.nullptr;
+    cellsBufColCount = 0;
+    cellsTyped = Uint8List(0);
+    cellsI32 = Int32List(0);
+    cellsI64 = Int64List(0);
+    cellsF64 = Float64List(0);
+  }
+  if (_rowCountSlot != ffi.nullptr) {
+    calloc.free(_rowCountSlot);
+    _rowCountSlot = ffi.nullptr;
+  }
+  if (_initialHashSlot != ffi.nullptr) {
+    calloc.free(_initialHashSlot);
+    _initialHashSlot = ffi.nullptr;
+  }
+}
 
 /// Invoke [resqliteQueryHash] and return `(hash, rowCount)` as a record.
 /// Small wrapper that hides the out-parameter pointer.
 (int, int) callQueryHash(ffi.Pointer<ffi.Void> stmt) {
-  final hash = resqliteQueryHash(stmt, rowCountSlot);
-  return (hash, rowCountSlot.value);
+  final slot = rowCountSlot;
+  final hash = resqliteQueryHash(stmt, slot);
+  return (hash, slot.value);
 }
 
 int _finishInitialHash(int hash, int rowCount) {
@@ -646,9 +689,10 @@ RawQueryResult decodeQuery(
   var writeIdx = 0;
   var rowCount = 0;
   var hasWrappedCells = false;
-  initialHashSlot.value = _fnvOffsetBasis;
+  final hashSlot = initialHashSlot;
+  hashSlot.value = _fnvOffsetBasis;
 
-  var rc = resqliteStepRowHash(stmt, colCount, buf, initialHashSlot);
+  var rc = resqliteStepRowHash(stmt, colCount, buf, hashSlot);
   try {
     while (rc == sqliteRow) {
       rowCount++;
@@ -709,7 +753,7 @@ RawQueryResult decodeQuery(
             values[writeIdx++] = null;
         }
       }
-      rc = resqliteStepRowHash(stmt, colCount, buf, initialHashSlot);
+      rc = resqliteStepRowHash(stmt, colCount, buf, hashSlot);
     }
   } catch (_) {
     sqlite3Reset(stmt);
@@ -725,5 +769,5 @@ RawQueryResult decodeQuery(
     rowCount,
     hasWrappedCells: hasWrappedCells,
   );
-  return (raw, _finishInitialHash(initialHashSlot.value, rowCount));
+  return (raw, _finishInitialHash(hashSlot.value, rowCount));
 }

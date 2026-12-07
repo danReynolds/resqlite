@@ -49,3 +49,25 @@ void freeReusableParamStructBuf(ffi.Pointer<ffi.Uint8> buf) {
     calloc.free(buf);
   }
 }
+
+/// Number of live native allocations currently held by this isolate's request
+/// cache (cached SQL strings + reusable param struct buffer). For testing.
+int get requestCacheNativeAllocationCount =>
+    _sqlUtf8Cache.length + (_reusableParamStructBuf != ffi.nullptr ? 1 : 0);
+
+/// Frees all isolate-local native allocations owned by the request cache
+/// (cached SQL UTF-8 buffers and the reusable parameter struct buffer).
+///
+/// Must be called before a worker isolate exits or sacrifices via
+/// `Isolate.exit`, since Dart does not free `calloc` memory on isolate exit.
+void disposeRequestCacheNativeBuffers() {
+  for (final ptr in _sqlUtf8Cache.values) {
+    calloc.free(ptr);
+  }
+  _sqlUtf8Cache.clear();
+  if (_reusableParamStructBuf != ffi.nullptr) {
+    calloc.free(_reusableParamStructBuf);
+    _reusableParamStructBuf = ffi.nullptr;
+    _reusableParamStructBufBytes = 0;
+  }
+}

@@ -169,6 +169,12 @@ bool _shouldSacrifice(RawQueryResult raw) =>
 // Read worker isolate entrypoint
 // ---------------------------------------------------------------------------
 
+void _disposeReadWorkerNativeBuffers() {
+  disposeRequestCacheNativeBuffers();
+  disposeQueryDecoderNativeBuffers();
+  disposeBindingsNativeBuffers();
+}
+
 /// Worker entrypoint args:
 ///   [int dbHandleAddr, int readerId, SendPort eventPort]
 void readerEntrypoint(List<Object> args) {
@@ -184,6 +190,7 @@ void readerEntrypoint(List<Object> args) {
 
   receivePort.handler = (Object? message) {
     if (message == null) {
+      _disposeReadWorkerNativeBuffers();
       receivePort.close();
       return;
     }
@@ -347,6 +354,7 @@ void readerEntrypoint(List<Object> args) {
               // Fire-and-forget rollback failed: exit so the pool respawns a
               // clean worker instead of silently serving future reads in an
               // unexpected transaction state.
+              _disposeReadWorkerNativeBuffers();
               receivePort.close();
               return;
             }
@@ -386,10 +394,12 @@ void readerEntrypoint(List<Object> args) {
 
       if (sacrifice) {
         receivePort.close();
-        // Isolate.exit skips `finally`; release the busy bracket and
-        // close the timeline span manually. The result is fully
-        // materialized at this point — no further native reads occur.
+        // Isolate.exit skips `finally`; release the busy bracket, free all
+        // isolate-local native C-heap buffers, and close the timeline span
+        // manually. The result is fully materialized at this point — no
+        // further native reads occur.
         resqliteReaderSetBusy(dbHandle, readerId, 0);
+        _disposeReadWorkerNativeBuffers();
         if (kProfileMode) {
           Timeline.finishSync();
           TraceliteProfile.end(
