@@ -107,50 +107,47 @@ void main() {
       expect(benchmarks.single['title'], equals('Select → Maps'));
     });
 
-    test(
-      'falls back to markdown benchmark parsing when sidecar omits benchmark tables',
-      () async {
-        final tempDir = await Directory.systemTemp.createTemp(
-          'resqlite_devices_test_',
-        );
-        addTearDown(() => tempDir.delete(recursive: true));
+    test('falls back to markdown benchmark parsing when sidecar omits benchmark tables', () async {
+      final tempDir = await Directory.systemTemp.createTemp(
+        'resqlite_devices_test_',
+      );
+      addTearDown(() => tempDir.delete(recursive: true));
 
-        final resultsDir = Directory('${tempDir.path}/results')..createSync();
-        final markdownFile = File(
-          '${resultsDir.path}/2026-04-23T11-08-40-fixture.md',
-        )..writeAsStringSync(fixtureBenchmarkMarkdown);
+      final resultsDir = Directory('${tempDir.path}/results')..createSync();
+      final markdownFile = File(
+        '${resultsDir.path}/2026-04-23T11-08-40-fixture.md',
+      )..writeAsStringSync(fixtureBenchmarkMarkdown);
 
-        final sidecar = buildReleaseRunArtifact(
-          label: 'fixture',
-          repeatCount: 3,
-          markdown: fixtureBenchmarkMarkdown,
-          aggregates: const {},
-          environment: const {'runtime': 'dart-vm'},
-          generatedAt: '2026-04-23T00:00:00.000Z',
-        );
-        sidecar.remove('benchmarkSummary');
-        File(markdownFile.path.replaceFirst('.md', '.json')).writeAsStringSync(
-          const JsonEncoder.withIndent('  ').convert(sidecar),
-        );
+      final sidecar = buildReleaseRunArtifact(
+        label: 'fixture',
+        repeatCount: 3,
+        markdown: fixtureBenchmarkMarkdown,
+        aggregates: const {},
+        environment: const {'runtime': 'dart-vm'},
+        generatedAt: '2026-04-23T00:00:00.000Z',
+      );
+      sidecar.remove('benchmarkSummary');
+      File(
+        markdownFile.path.replaceFirst('.md', '.json'),
+      ).writeAsStringSync(const JsonEncoder.withIndent('  ').convert(sidecar));
 
-        final output = generate_devices.buildDevicesData(
-          hardwareResultsMarkdown: fixtureHardwareResultsMarkdown(
-            resultFile: '2026-04-23T11-08-40-fixture.md',
-          ),
-          resultsDir: resultsDir,
-          generatedAt: '2026-04-23T00:00:00.000Z',
-        );
+      final output = generate_devices.buildDevicesData(
+        hardwareResultsMarkdown: fixtureHardwareResultsMarkdown(
+          resultFile: '2026-04-23T11-08-40-fixture.md',
+        ),
+        resultsDir: resultsDir,
+        generatedAt: '2026-04-23T00:00:00.000Z',
+      );
 
-        final devices = output['devices'] as List<Map<String, Object?>>;
-        expect(devices, hasLength(1));
-        expect(devices.single['environment'], isNotNull);
+      final devices = output['devices'] as List<Map<String, Object?>>;
+      expect(devices, hasLength(1));
+      expect(devices.single['environment'], isNotNull);
 
-        final benchmarks =
-            devices.single['benchmarks'] as List<Map<String, Object?>>;
-        expect(benchmarks, isNotEmpty);
-        expect(benchmarks.single['title'], equals('Select → Maps'));
-      },
-    );
+      final benchmarks =
+          devices.single['benchmarks'] as List<Map<String, Object?>>;
+      expect(benchmarks, isNotEmpty);
+      expect(benchmarks.single['title'], equals('Select → Maps'));
+    });
 
     test('parses in-review experiments and Approach sections', () async {
       final tempDir = await Directory.systemTemp.createTemp(
@@ -234,13 +231,11 @@ Keep in review.
           const JsonEncoder.withIndent('  ').convert(sidecar),
         );
 
-        File(
-          '${experimentsDir.path}/README.md',
-        ).writeAsStringSync(fixtureExperimentsReadmeMarkdown);
+        File('${experimentsDir.path}/README.md')
+            .writeAsStringSync(fixtureExperimentsReadmeMarkdown);
 
-        File(
-          '${experimentsDir.path}/083-test.md',
-        ).writeAsStringSync(fixtureExperimentMarkdown);
+        File('${experimentsDir.path}/083-test.md')
+            .writeAsStringSync(fixtureExperimentMarkdown);
 
         final output = generate_history.buildHistoryData(
           resultsDir: resultsDir,
@@ -281,9 +276,8 @@ Keep in review.
       final experimentsDir = Directory('${tempDir.path}/experiments')
         ..createSync();
 
-      File(
-        '${resultsDir.path}/2026-06-08T07-34-23-exp144-sqlite3mc-2-3-5.md',
-      ).writeAsStringSync(fixtureBenchmarkMarkdown);
+      File('${resultsDir.path}/2026-06-08T07-34-23-exp144-sqlite3mc-2-3-5.md')
+          .writeAsStringSync(fixtureBenchmarkMarkdown);
 
       File('${experimentsDir.path}/README.md').writeAsStringSync('''
 ## Rejected
@@ -293,9 +287,8 @@ Keep in review.
 | [146](146-lower-batch-pack-threshold.md) | Lower batch packing threshold | Slower/noisy under Tracelite | |
 ''');
 
-      File(
-        '${experimentsDir.path}/146-lower-batch-pack-threshold.md',
-      ).writeAsStringSync('''
+      File('${experimentsDir.path}/146-lower-batch-pack-threshold.md')
+          .writeAsStringSync('''
 # Experiment 146: Lower batch packing threshold
 
 **Date:** 2026-06-08
@@ -495,7 +488,7 @@ Tracelite decision artifacts live under build/.
       );
       final issues = dispositions.findStrandedInReview(root: dir.path);
       expect(issues, hasLength(1));
-      expect(issues.single, contains('index/100.json'));
+      expect(issues.single.replaceAll(r'\', '/'), contains('index/100.json'));
       expect(issues.single, contains('not terminal'));
     });
 
@@ -517,7 +510,7 @@ Tracelite decision artifacts live under build/.
       );
       final issues = dispositions.findStrandedInReview(root: dir.path);
       expect(issues, hasLength(1));
-      expect(issues.single, contains('entries/100.json'));
+      expect(issues.single.replaceAll(r'\', '/'), contains('entries/100.json'));
     });
 
     test(
@@ -597,38 +590,35 @@ Run settings:
         ),
       );
       // 2. Single-sample run — should be flagged regardless of sqlite3 numbers.
-      File(
-        '${resultsDir.path}/2026-04-23T11-00-00-single.md',
-      ).writeAsStringSync(
-        runMarkdown(
-          label: 'single',
-          repeats: 1,
-          sqlite3Median: 4.5,
-          sqlite3P90: 6.0,
-        ),
-      );
+      File('${resultsDir.path}/2026-04-23T11-00-00-single.md')
+          .writeAsStringSync(
+            runMarkdown(
+              label: 'single',
+              repeats: 1,
+              sqlite3Median: 4.5,
+              sqlite3P90: 6.0,
+            ),
+          );
       // 3. Multi-sample but sqlite3 median elevated — flagged via control gate.
-      File(
-        '${resultsDir.path}/2026-04-23T12-00-00-loaded-median.md',
-      ).writeAsStringSync(
-        runMarkdown(
-          label: 'loaded-median',
-          repeats: 5,
-          sqlite3Median: 13.0,
-          sqlite3P90: 20.0,
-        ),
-      );
+      File('${resultsDir.path}/2026-04-23T12-00-00-loaded-median.md')
+          .writeAsStringSync(
+            runMarkdown(
+              label: 'loaded-median',
+              repeats: 5,
+              sqlite3Median: 13.0,
+              sqlite3P90: 20.0,
+            ),
+          );
       // 4. Multi-sample but sqlite3 p90 catastrophic — flagged via p90 gate.
-      File(
-        '${resultsDir.path}/2026-04-23T13-00-00-loaded-p90.md',
-      ).writeAsStringSync(
-        runMarkdown(
-          label: 'loaded-p90',
-          repeats: 5,
-          sqlite3Median: 6.0,
-          sqlite3P90: 100.0,
-        ),
-      );
+      File('${resultsDir.path}/2026-04-23T13-00-00-loaded-p90.md')
+          .writeAsStringSync(
+            runMarkdown(
+              label: 'loaded-p90',
+              repeats: 5,
+              sqlite3Median: 6.0,
+              sqlite3P90: 100.0,
+            ),
+          );
 
       final output = generate_history.buildHistoryData(
         resultsDir: resultsDir,
