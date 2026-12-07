@@ -88,8 +88,8 @@
       "beliefs": {
         "note": "Generated from entries[].claims — record new claims in your own signals/entries/NNN.json; never edit this block.",
         "coverage": {
-          "entriesWithClaims": 27,
-          "entriesInDirection": 50
+          "entriesWithClaims": 31,
+          "entriesInDirection": 54
         },
         "live": [
           {
@@ -381,12 +381,6 @@
             "conditions": "Both metrics implemented in `benchmark/experiments/stream_rerun_one_pass_ab.dart`; the awaited variant was replaced, not kept."
           },
           {
-            "id": "283.6",
-            "source": "283",
-            "text": "The two SQLite passes a changed stream rerun makes do not read the same database state, and the second one is load-bearing. `resqlite_query_hash` resets the statement on exit, so the `decodeQuery` that follows opens a fresh read transaction on a newer WAL snapshot: during a write burst the rows a stream emits are fresher than the digest it stores alongside them, and the stream converges in fewer emissions than a single-snapshot rerun would. Replacing the two passes with exp 097's one-pass decoder makes hash and rows agree - the more defensible contract - and costs about 12% more emissions during the burst (post-baseline emissions on the high-cardinality fan-out lane's first iteration: 91-101 over six runs on origin/main against 102-115 over eight runs on the candidate). Every extra emission carries genuinely different data; harness-side content comparison found zero same-content emissions on either arm. A one-pass rerun therefore needs a cheap freshness re-check, not just a correct digest.",
-            "conditions": "`benchmark/suites/high_cardinality_fanout.dart` with temporary harness-side content comparison, JIT, arm64 macOS 26.2 (M1 Pro), Dart 3.12.2. Attribution confirmed by a third arm that wires the flag through but compiles the decoder branch out, which reproduces the baseline rate."
-          },
-          {
             "id": "283.7",
             "source": "283",
             "text": "`High-Cardinality Stream Fan-out (v1) / 100 streams x 200 writes / resqlite` cannot resolve anything below 200 ms, and its headline value is bimodal on a race rather than on performance. Its settle loop waits a 200 ms quiet window and stops at the first window with no new emission, so a measured iteration that emits nothing costs one window and one that emits anything costs two: the lane reads ~246 ms or ~448 ms and nothing between, against roughly 46 ms of actual work. Because the suite re-seeds its PRNG per iteration, the measured iterations rewrite values iteration 1 already wrote and the correct emission count is zero, but a stream that has not finished converging emits anyway - 2 of 35 runs on origin/main and 10 of 35 on exp 283's candidate. A +91.4% regression flag on this lane is one settle window. It has been the largest resqlite number in the release suite for months and most of it is a sleep. Filed as issue #318.",
@@ -523,6 +517,30 @@
             "source": "298",
             "text": "Converting StreamEngine.onDependencyChanges to synchronous void and eliminating dirtyEntries and _flushQueue list allocations moved 100-stream dirty writes by -1.7% (63.02 -> 61.92 us, 5/7 wins), col-elided 100-stream writes by +0.3%, 0-stream writes by -0.6%, and 1-stream emit by +2.3%; rejected below signal and reverted.",
             "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · 7 alternating-order AB/BA pairs vs `v1-query-api` `6fb001c` · 2026-12"
+          },
+          {
+            "id": "300.1",
+            "source": "300",
+            "text": "Arming one-pass decodeQueryWithInitialHash on lastRerunChanged paired with an atomic write_gen freshness guard in writer_wal_hook improves high-cardinality fanout drain latency by -24.1% pooled (-25.0% med, 7.78 -> 5.90 ms, 6/6) and fanout-wide by -18.6% pooled (-17.0% med, 5.04 -> 4.10 ms, 6/6), keeps keyed-pk (+1.5%), feed (+0.4%), and writes (-1.5%) neutral, and cuts burst emissions by -21.7% on fanout (115 with 1 dup -> 90 with 0 dup) and -37.5% on fanout-wide (32 -> 20).",
+            "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · 6 order-flipped passes (B/C/B/C/B/C, 25 samples/pass) on `stream_rerun_one_pass_ab.dart` vs `main` `ec44da89` · PR #331 (`5343d955`) · 2026-12"
+          },
+          {
+            "id": "301.1",
+            "source": "301",
+            "text": "Microtask-coalesced MultiReadRequest/MultiReadReply on ReaderLease wins one-shot parallel-10 (-19.5% / -20.5%) and parallel-20 (-23.0% / -23.8%), but regresses reactive stream-parallel-10 by +12.7% / +12.9% pooled (7.97 -> 8.99 ms and 7.79 -> 8.80 ms, 12/12 passes slower across two 6-pass AOT sweeps) because a batched reply eliminates main-isolate/worker pipeline overlap.",
+            "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · two 6-pass order-flipped sweeps (B/C/B/C/B/C, 25 samples/pass) vs `main` `ec44da89` · 2026-12"
+          },
+          {
+            "id": "302.1",
+            "source": "302",
+            "text": "Fail-closed row-key predicate filtering (recursive-descent SQL subset parser + authorizer/table_xinfo validation + opt-in sqlite3_preupdate_hook key capture) cuts keyed-pk drain latency by -45.1% pooled (4.71 -> 2.58 ms, 6/6) and high-cardinality fanout by -28.7% pooled (5.55 -> 3.96 ms, 6/6) with neutral feed (+2.0%) and writes (-4.5%), but adds a permanent SQL-parsing and schema-validation surface incompatible with resqlite's zero-SQL-parsing architecture.",
+            "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · 6 order-flipped passes (B/C/B/C/B/C, 25 samples/pass) vs `main` `5343d955` · archived at `archive/exp-predicate-filter` (PR #332 closed) · 2026-12"
+          },
+          {
+            "id": "304.1",
+            "source": "304",
+            "text": "Spawning Reader 0 and Writer in parallel and lazily spawning readers 1..readerCount-1 on contention cuts cold 10x open-select-close by -16.4% pooled (-14.2% med, 11.73 -> 9.80 ms, 6/6) and open-write-close by -11.5% pooled (-10.5% med, 13.35 -> 11.82 ms, 6/6), keeps idle isolate count at 2 (instead of 5) for sequential workloads, and stays neutral on open-burst8-close (-2.2%), warm-concurrent-8x (+1.1%), and warm-sequential (-2.3%).",
+            "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · 6 order-flipped passes (B/C/B/C/B/C, 15 samples/pass) vs `main` `5343d955` · PR #334 (`bba1a7e3`) · 2026-12"
           }
         ],
         "superseded": [
@@ -533,6 +551,15 @@
             "conditions": "arm64 macOS · JIT `dart run` · `benchmark/experiments/writer_pipelining.dart`, 2 order-flipped passes · write path only, no read lane measured · 2026-06 · minted retroactively by exp 278 from this entry's own changedBeliefs",
             "by": [
               "278.1"
+            ]
+          },
+          {
+            "id": "283.6",
+            "source": "283",
+            "text": "The two SQLite passes a changed stream rerun makes do not read the same database state, and the second one is load-bearing. `resqlite_query_hash` resets the statement on exit, so the `decodeQuery` that follows opens a fresh read transaction on a newer WAL snapshot: during a write burst the rows a stream emits are fresher than the digest it stores alongside them, and the stream converges in fewer emissions than a single-snapshot rerun would. Replacing the two passes with exp 097's one-pass decoder makes hash and rows agree - the more defensible contract - and costs about 12% more emissions during the burst (post-baseline emissions on the high-cardinality fan-out lane's first iteration: 91-101 over six runs on origin/main against 102-115 over eight runs on the candidate). Every extra emission carries genuinely different data; harness-side content comparison found zero same-content emissions on either arm. A one-pass rerun therefore needs a cheap freshness re-check, not just a correct digest.",
+            "conditions": "`benchmark/suites/high_cardinality_fanout.dart` with temporary harness-side content comparison, JIT, arm64 macOS 26.2 (M1 Pro), Dart 3.12.2. Attribution confirmed by a third arm that wires the flag through but compiles the decoder branch out, which reproduces the baseline rate.",
+            "by": [
+              "300.1"
             ]
           }
         ]
@@ -706,8 +733,8 @@
       "beliefs": {
         "note": "Generated from entries[].claims — record new claims in your own signals/entries/NNN.json; never edit this block.",
         "coverage": {
-          "entriesWithClaims": 6,
-          "entriesInDirection": 6
+          "entriesWithClaims": 7,
+          "entriesInDirection": 7
         },
         "live": [
           {
@@ -745,6 +772,12 @@
             "source": "181",
             "text": "Removing reader-pool parallelism (one-reader runtime, 64x64KB payloads) still shows no 16-byte FNV win over the 8-byte fold; the single-stream candidate from exp 173 is consumed.",
             "conditions": "M1 Pro · single reader · 2026-06 · backfilled 2026-07"
+          },
+          {
+            "id": "303.1",
+            "source": "303",
+            "text": "Fusing text_is_ascii into fnv_combine_bytes as a single 8-byte SWAR pass (fnv_combine_bytes_ascii) inside resqlite_step_row_hash improves text-64B-1000r by -30.1% pooled (-21.6% med, 2.04 -> 1.43 ms, 6/6), text-1KB-500r by -5.9% (5/6), text-8KB-200r by -6.3% (6/6), text-32KB-100r by -6.0% (6/6), and utf8-4KB-200r by -1.5% (5/6), while keeping int-1000r neutral (-0.8%).",
+            "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · 6 order-flipped passes (B/C/B/C/B/C, 25 samples/pass) vs `main` `5343d955` · PR #333 (`e0903238`) · 2026-12"
           }
         ]
       }
@@ -792,8 +825,8 @@
       "beliefs": {
         "note": "Generated from entries[].claims — record new claims in your own signals/entries/NNN.json; never edit this block.",
         "coverage": {
-          "entriesWithClaims": 5,
-          "entriesInDirection": 5
+          "entriesWithClaims": 6,
+          "entriesInDirection": 6
         },
         "live": [
           {
@@ -837,6 +870,12 @@
             "source": "273",
             "text": "The PGO candidate failed the preregistered homogeneous stream-emission kill rule: p50 regression of at least 3% and at least 0.02 ms in at least three of five adjacent 300-trial AOT pairs. Pair p50 deltas were -9.63%, +4.38% (+0.0465 ms), -15.61%, +43.37% (+0.3285 ms), and +11.69% (+0.1315 ms), so pairs 2/4/5 satisfied both thresholds. The pooled delta was +1.53% with a confidence interval spanning zero; the evidence is a declared replicated-gate failure amid phase variance, not proof of a stable slowdown.",
             "conditions": "`benchmark/experiments/stream_rerun_latency.dart --trials=300 --raw`, five adjacent baseline/candidate process pairs, `homogeneous-100small` single-write emission p50, arm64 macOS; predeclared kill rule requires both >=3% and >=0.02 ms candidate regression in >=3/5 pairs; 2026-08-16"
+          },
+          {
+            "id": "305.1",
+            "source": "305",
+            "text": "Setting PRAGMA analysis_limit = 400 on writer open and running PRAGMA optimize=0x10002 in resqlite_close (after unhooking preupdate, authorizer, and wal hooks) populates sqlite_stat1 automatically, switching a skewed 2-index 20k-row query from idx_active to idx_user for a -99.2% (119.9x, 45.377 -> 0.379 ms, 6/6) speedup on reopen while keeping first close neutral (2.868 -> 2.838 ms), warm close at +16 us (0.225 -> 0.241 ms), and empty DB walBytes at 0.",
+            "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · 6 order-flipped passes (B/C/B/C/B/C) vs `main` `5343d955` · PR #335 (`0039ec9a`) · 2026-12"
           }
         ]
       }
@@ -890,8 +929,8 @@
       "beliefs": {
         "note": "Generated from entries[].claims — record new claims in your own signals/entries/NNN.json; never edit this block.",
         "coverage": {
-          "entriesWithClaims": 8,
-          "entriesInDirection": 9
+          "entriesWithClaims": 9,
+          "entriesInDirection": 10
         },
         "live": [
           {
@@ -941,6 +980,12 @@
             "source": "296",
             "text": "Sending BeginRequest(expectReply: false) fire-and-forget on the writer's FIFO SendPort improves empty db.transaction() by -29.0% (9.60 -> 6.81 us, 7/7 wins), 5x nested savepoints by -19.6% (82.17 -> 66.10 us, 7/7 wins), read-modify-write tx by -10.1% (32.98 -> 29.65 us, 7/7 wins), 1-write tx by -10.0% (28.48 -> 25.62 us, 6/7 wins), and 3-write tx by -9.2% (37.25 -> 33.83 us, 7/7 wins), with standalone execute faster (-3.7%, 6/7 wins).",
             "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · 7 alternating-order AB/BA pairs vs `v1-query-api` `22df2e9` · 2026-12"
+          },
+          {
+            "id": "301.1",
+            "source": "301",
+            "text": "Microtask-coalesced MultiReadRequest/MultiReadReply on ReaderLease wins one-shot parallel-10 (-19.5% / -20.5%) and parallel-20 (-23.0% / -23.8%), but regresses reactive stream-parallel-10 by +12.7% / +12.9% pooled (7.97 -> 8.99 ms and 7.79 -> 8.80 ms, 12/12 passes slower across two 6-pass AOT sweeps) because a batched reply eliminates main-isolate/worker pipeline overlap.",
+            "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · two 6-pass order-flipped sweeps (B/C/B/C/B/C, 25 samples/pass) vs `main` `ec44da89` · 2026-12"
           }
         ]
       }
@@ -1028,8 +1073,8 @@
       "beliefs": {
         "note": "Generated from entries[].claims — record new claims in your own signals/entries/NNN.json; never edit this block.",
         "coverage": {
-          "entriesWithClaims": 40,
-          "entriesInDirection": 75
+          "entriesWithClaims": 43,
+          "entriesInDirection": 78
         },
         "live": [
           {
@@ -1585,12 +1630,6 @@
             "conditions": "Both metrics implemented in `benchmark/experiments/stream_rerun_one_pass_ab.dart`; the awaited variant was replaced, not kept."
           },
           {
-            "id": "283.6",
-            "source": "283",
-            "text": "The two SQLite passes a changed stream rerun makes do not read the same database state, and the second one is load-bearing. `resqlite_query_hash` resets the statement on exit, so the `decodeQuery` that follows opens a fresh read transaction on a newer WAL snapshot: during a write burst the rows a stream emits are fresher than the digest it stores alongside them, and the stream converges in fewer emissions than a single-snapshot rerun would. Replacing the two passes with exp 097's one-pass decoder makes hash and rows agree - the more defensible contract - and costs about 12% more emissions during the burst (post-baseline emissions on the high-cardinality fan-out lane's first iteration: 91-101 over six runs on origin/main against 102-115 over eight runs on the candidate). Every extra emission carries genuinely different data; harness-side content comparison found zero same-content emissions on either arm. A one-pass rerun therefore needs a cheap freshness re-check, not just a correct digest.",
-            "conditions": "`benchmark/suites/high_cardinality_fanout.dart` with temporary harness-side content comparison, JIT, arm64 macOS 26.2 (M1 Pro), Dart 3.12.2. Attribution confirmed by a third arm that wires the flag through but compiles the decoder branch out, which reproduces the baseline rate."
-          },
-          {
             "id": "283.7",
             "source": "283",
             "text": "`High-Cardinality Stream Fan-out (v1) / 100 streams x 200 writes / resqlite` cannot resolve anything below 200 ms, and its headline value is bimodal on a race rather than on performance. Its settle loop waits a 200 ms quiet window and stops at the first window with no new emission, so a measured iteration that emits nothing costs one window and one that emits anything costs two: the lane reads ~246 ms or ~448 ms and nothing between, against roughly 46 ms of actual work. Because the suite re-seeds its PRNG per iteration, the measured iterations rewrite values iteration 1 already wrote and the correct emission count is zero, but a stream that has not finished converging emits anyway - 2 of 35 runs on origin/main and 10 of 35 on exp 283's candidate. A +91.4% regression flag on this lane is one settle window. It has been the largest resqlite number in the release suite for months and most of it is a sleep. Filed as issue #318.",
@@ -1709,6 +1748,24 @@
             "source": "299",
             "text": "Dynamically sizing read_tables and dep_columns on resqlite_cached_stmt cuts peak RSS across 5 warmed 128-statement connections by -1.58 MB (-5.6%, 28,656 -> 27,040 KiB, 5/5 wins) and improves rotating statement read latency by -3.3% / -5.2% at 64 statements (11/14 wins), -3.6% / -5.4% at 128 statements (9/14 wins), and -3.6% at 16 statements (5/7 wins), with point1 (-1.1%) and churn_unique (+1.8%) neutral.",
             "conditions": "arm64 macOS 27.2.1 (Apple Silicon) · Dart 3.14.1 · AOT CLI bundles (`dart build cli`) · two 7-pair AB/BA latency sweeps + 5-pair AB/BA peak-RSS sweep vs `v1-query-api` `6fb001c` · 2026-12"
+          },
+          {
+            "id": "300.1",
+            "source": "300",
+            "text": "Arming one-pass decodeQueryWithInitialHash on lastRerunChanged paired with an atomic write_gen freshness guard in writer_wal_hook improves high-cardinality fanout drain latency by -24.1% pooled (-25.0% med, 7.78 -> 5.90 ms, 6/6) and fanout-wide by -18.6% pooled (-17.0% med, 5.04 -> 4.10 ms, 6/6), keeps keyed-pk (+1.5%), feed (+0.4%), and writes (-1.5%) neutral, and cuts burst emissions by -21.7% on fanout (115 with 1 dup -> 90 with 0 dup) and -37.5% on fanout-wide (32 -> 20).",
+            "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · 6 order-flipped passes (B/C/B/C/B/C, 25 samples/pass) on `stream_rerun_one_pass_ab.dart` vs `main` `ec44da89` · PR #331 (`5343d955`) · 2026-12"
+          },
+          {
+            "id": "303.1",
+            "source": "303",
+            "text": "Fusing text_is_ascii into fnv_combine_bytes as a single 8-byte SWAR pass (fnv_combine_bytes_ascii) inside resqlite_step_row_hash improves text-64B-1000r by -30.1% pooled (-21.6% med, 2.04 -> 1.43 ms, 6/6), text-1KB-500r by -5.9% (5/6), text-8KB-200r by -6.3% (6/6), text-32KB-100r by -6.0% (6/6), and utf8-4KB-200r by -1.5% (5/6), while keeping int-1000r neutral (-0.8%).",
+            "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · 6 order-flipped passes (B/C/B/C/B/C, 25 samples/pass) vs `main` `5343d955` · PR #333 (`e0903238`) · 2026-12"
+          },
+          {
+            "id": "304.1",
+            "source": "304",
+            "text": "Spawning Reader 0 and Writer in parallel and lazily spawning readers 1..readerCount-1 on contention cuts cold 10x open-select-close by -16.4% pooled (-14.2% med, 11.73 -> 9.80 ms, 6/6) and open-write-close by -11.5% pooled (-10.5% med, 13.35 -> 11.82 ms, 6/6), keeps idle isolate count at 2 (instead of 5) for sequential workloads, and stays neutral on open-burst8-close (-2.2%), warm-concurrent-8x (+1.1%), and warm-sequential (-2.3%).",
+            "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · 6 order-flipped passes (B/C/B/C/B/C, 15 samples/pass) vs `main` `5343d955` · PR #334 (`bba1a7e3`) · 2026-12"
           }
         ],
         "superseded": [
@@ -1737,6 +1794,15 @@
             "conditions": "M1 Pro · AOT · maxRss and post-warmup resident, one process per lane · 2026-08",
             "by": [
               "263.1"
+            ]
+          },
+          {
+            "id": "283.6",
+            "source": "283",
+            "text": "The two SQLite passes a changed stream rerun makes do not read the same database state, and the second one is load-bearing. `resqlite_query_hash` resets the statement on exit, so the `decodeQuery` that follows opens a fresh read transaction on a newer WAL snapshot: during a write burst the rows a stream emits are fresher than the digest it stores alongside them, and the stream converges in fewer emissions than a single-snapshot rerun would. Replacing the two passes with exp 097's one-pass decoder makes hash and rows agree - the more defensible contract - and costs about 12% more emissions during the burst (post-baseline emissions on the high-cardinality fan-out lane's first iteration: 91-101 over six runs on origin/main against 102-115 over eight runs on the candidate). Every extra emission carries genuinely different data; harness-side content comparison found zero same-content emissions on either arm. A one-pass rerun therefore needs a cheap freshness re-check, not just a correct digest.",
+            "conditions": "`benchmark/suites/high_cardinality_fanout.dart` with temporary harness-side content comparison, JIT, arm64 macOS 26.2 (M1 Pro), Dart 3.12.2. Attribution confirmed by a third arm that wires the flag through but compiles the decoder branch out, which reproduces the baseline rate.",
+            "by": [
+              "300.1"
             ]
           }
         ],
@@ -2020,12 +2086,6 @@
             "conditions": "Both metrics implemented in `benchmark/experiments/stream_rerun_one_pass_ab.dart`; the awaited variant was replaced, not kept."
           },
           {
-            "id": "283.6",
-            "source": "283",
-            "text": "The two SQLite passes a changed stream rerun makes do not read the same database state, and the second one is load-bearing. `resqlite_query_hash` resets the statement on exit, so the `decodeQuery` that follows opens a fresh read transaction on a newer WAL snapshot: during a write burst the rows a stream emits are fresher than the digest it stores alongside them, and the stream converges in fewer emissions than a single-snapshot rerun would. Replacing the two passes with exp 097's one-pass decoder makes hash and rows agree - the more defensible contract - and costs about 12% more emissions during the burst (post-baseline emissions on the high-cardinality fan-out lane's first iteration: 91-101 over six runs on origin/main against 102-115 over eight runs on the candidate). Every extra emission carries genuinely different data; harness-side content comparison found zero same-content emissions on either arm. A one-pass rerun therefore needs a cheap freshness re-check, not just a correct digest.",
-            "conditions": "`benchmark/suites/high_cardinality_fanout.dart` with temporary harness-side content comparison, JIT, arm64 macOS 26.2 (M1 Pro), Dart 3.12.2. Attribution confirmed by a third arm that wires the flag through but compiles the decoder branch out, which reproduces the baseline rate."
-          },
-          {
             "id": "283.7",
             "source": "283",
             "text": "`High-Cardinality Stream Fan-out (v1) / 100 streams x 200 writes / resqlite` cannot resolve anything below 200 ms, and its headline value is bimodal on a race rather than on performance. Its settle loop waits a 200 ms quiet window and stops at the first window with no new emission, so a measured iteration that emits nothing costs one window and one that emits anything costs two: the lane reads ~246 ms or ~448 ms and nothing between, against roughly 46 ms of actual work. Because the suite re-seeds its PRNG per iteration, the measured iterations rewrite values iteration 1 already wrote and the correct emission count is zero, but a stream that has not finished converging emits anyway - 2 of 35 runs on origin/main and 10 of 35 on exp 283's candidate. A +91.4% regression flag on this lane is one settle window. It has been the largest resqlite number in the release suite for months and most of it is a sleep. Filed as issue #318.",
@@ -2076,6 +2136,15 @@
             "conditions": "M1 Pro · AOT · maxRss and post-warmup resident, one process per lane · 2026-08",
             "by": [
               "263.1"
+            ]
+          },
+          {
+            "id": "283.6",
+            "source": "283",
+            "text": "The two SQLite passes a changed stream rerun makes do not read the same database state, and the second one is load-bearing. `resqlite_query_hash` resets the statement on exit, so the `decodeQuery` that follows opens a fresh read transaction on a newer WAL snapshot: during a write burst the rows a stream emits are fresher than the digest it stores alongside them, and the stream converges in fewer emissions than a single-snapshot rerun would. Replacing the two passes with exp 097's one-pass decoder makes hash and rows agree - the more defensible contract - and costs about 12% more emissions during the burst (post-baseline emissions on the high-cardinality fan-out lane's first iteration: 91-101 over six runs on origin/main against 102-115 over eight runs on the candidate). Every extra emission carries genuinely different data; harness-side content comparison found zero same-content emissions on either arm. A one-pass rerun therefore needs a cheap freshness re-check, not just a correct digest.",
+            "conditions": "`benchmark/suites/high_cardinality_fanout.dart` with temporary harness-side content comparison, JIT, arm64 macOS 26.2 (M1 Pro), Dart 3.12.2. Attribution confirmed by a third arm that wires the flag through but compiles the decoder branch out, which reproduces the baseline rate.",
+            "by": [
+              "300.1"
             ]
           }
         ]
@@ -6563,6 +6632,175 @@
       ],
       "nextSignals": [
         "With each resqlite_cached_stmt down to ~104 B (~13 KiB per 128-entry connection), raising STMT_CACHE_MAX further if a downstream trace exceeds 128 hot statements is now cheap in both RSS and L1/L2 cache stride."
+      ]
+    },
+    "300": {
+      "directions": [
+        "stream-rerun-dispatch",
+        "result-transfer-shape"
+      ],
+      "outcomeClass": "accepted",
+      "outcomeReason": "performance",
+      "changedBeliefs": [
+        "Claim 283.6's trade-off between one-pass decode speed and burst emission convergence is fully resolved without a second SQLite walk: a lock-free atomic write_gen counter in writer_wal_hook lets StreamEngine detect in-flight WAL commits before emitting and suppress superseded mid-burst snapshots.",
+        "One-pass changed stream rerun with the write_gen freshness guard wins both wall time (-24.1% fanout, -18.6% fanout-wide) and emission count (-21.7% / -37.5% fewer emissions, 0 duplicates) with neutral unchanged-guard and write-only paths."
+      ],
+      "claims": [
+        {
+          "id": "300.1",
+          "text": "Arming one-pass decodeQueryWithInitialHash on lastRerunChanged paired with an atomic write_gen freshness guard in writer_wal_hook improves high-cardinality fanout drain latency by -24.1% pooled (-25.0% med, 7.78 -> 5.90 ms, 6/6) and fanout-wide by -18.6% pooled (-17.0% med, 5.04 -> 4.10 ms, 6/6), keeps keyed-pk (+1.5%), feed (+0.4%), and writes (-1.5%) neutral, and cuts burst emissions by -21.7% on fanout (115 with 1 dup -> 90 with 0 dup) and -37.5% on fanout-wide (32 -> 20).",
+          "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · 6 order-flipped passes (B/C/B/C/B/C, 25 samples/pass) on `stream_rerun_one_pass_ab.dart` vs `main` `ec44da89` · PR #331 (`5343d955`) · 2026-12",
+          "edges": [
+            {
+              "type": "supersedes",
+              "target": "283.6"
+            },
+            {
+              "type": "dependsOn",
+              "target": "283.2"
+            },
+            {
+              "type": "dependsOn",
+              "target": "283.3"
+            }
+          ]
+        }
+      ],
+      "nextSignals": [
+        "Changed stream reruns now decode and hash in a single SQLite pass; further hot-path reductions on text-heavy streams come from fusing the C per-cell ASCII check with FNV-1a hashing (exp 303)."
+      ]
+    },
+    "301": {
+      "directions": [
+        "transaction-control-paths",
+        "stream-rerun-dispatch"
+      ],
+      "outcomeClass": "rejected",
+      "outcomeReason": "regression",
+      "changedBeliefs": [
+        "Coalescing concurrent r.select() calls inside db.query() into a single MultiReadRequest/MultiReadReply hurts reactive db.query().stream() reruns (+12.7% to +12.9%, 12/12 passes slower) even though it wins one-shot parallel-10/20 (-19.5% to -23.8%): waiting for all N queries before returning a single reply destroys the 2-core overlap that Exp 293's eager FIFO requestPipelined achieves between worker stepping and main-isolate materialization."
+      ],
+      "claims": [
+        {
+          "id": "301.1",
+          "text": "Microtask-coalesced MultiReadRequest/MultiReadReply on ReaderLease wins one-shot parallel-10 (-19.5% / -20.5%) and parallel-20 (-23.0% / -23.8%), but regresses reactive stream-parallel-10 by +12.7% / +12.9% pooled (7.97 -> 8.99 ms and 7.79 -> 8.80 ms, 12/12 passes slower across two 6-pass AOT sweeps) because a batched reply eliminates main-isolate/worker pipeline overlap.",
+          "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · two 6-pass order-flipped sweeps (B/C/B/C/B/C, 25 samples/pass) vs `main` `ec44da89` · 2026-12",
+          "edges": [
+            {
+              "type": "validates",
+              "target": "293.1"
+            }
+          ]
+        }
+      ],
+      "nextSignals": [
+        "Do not batch ReaderLease replies into a single MultiReadReply; any future db.query() transport work must keep streaming replies so main-isolate materialization overlaps with remaining worker SQLite steps."
+      ]
+    },
+    "302": {
+      "directions": [
+        "stream-rerun-dispatch"
+      ],
+      "outcomeClass": "rejected",
+      "outcomeReason": "tradeoff",
+      "changedBeliefs": [
+        "Stateless, fail-closed row-key predicate filtering via sqlite3_preupdate_hook + a recursive-descent SQL subset parser is technically viable and worth -45.1% on keyed-pk and -28.7% on high-cardinality fanout with neutral guards, but was intentionally rejected to preserve resqlite's zero-SQL-parsing core invariant."
+      ],
+      "claims": [
+        {
+          "id": "302.1",
+          "text": "Fail-closed row-key predicate filtering (recursive-descent SQL subset parser + authorizer/table_xinfo validation + opt-in sqlite3_preupdate_hook key capture) cuts keyed-pk drain latency by -45.1% pooled (4.71 -> 2.58 ms, 6/6) and high-cardinality fanout by -28.7% pooled (5.55 -> 3.96 ms, 6/6) with neutral feed (+2.0%) and writes (-4.5%), but adds a permanent SQL-parsing and schema-validation surface incompatible with resqlite's zero-SQL-parsing architecture.",
+          "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · 6 order-flipped passes (B/C/B/C/B/C, 25 samples/pass) vs `main` `5343d955` · archived at `archive/exp-predicate-filter` (PR #332 closed) · 2026-12",
+          "edges": [
+            {
+              "type": "dependsOn",
+              "target": "300.1"
+            }
+          ]
+        }
+      ],
+      "nextSignals": [
+        "Do not re-propose SQL parsing or predicate extraction for stream invalidation; keep reactivity 100% SQLite-native (authorizer + preupdate table/column signals + native hashing). Reference prototype preserved at git tag `archive/exp-predicate-filter`."
+      ],
+      "outcomeNote": "Verified -45.1% keyed-pk / -28.7% fanout win with 560/560 tests passing, then intentionally closed and archived to preserve resqlite's zero-SQL-parsing core design promise."
+    },
+    "303": {
+      "directions": [
+        "long-text-stream-hashing",
+        "result-transfer-shape"
+      ],
+      "outcomeClass": "accepted",
+      "outcomeReason": "performance",
+      "changedBeliefs": [
+        "Walking SQLITE_TEXT cells twice inside resqlite_step_row_hash (text_is_ascii + fnv_combine_bytes) is unnecessary: OR-accumulating each 8-byte SWAR word into a single register during the FNV-1a fold classifies ASCII identically in one memory pass and wins -6% to -30% across 64 B to 32 KB ASCII text payloads with -1.5% on UTF-8 and neutral integer guard."
+      ],
+      "claims": [
+        {
+          "id": "303.1",
+          "text": "Fusing text_is_ascii into fnv_combine_bytes as a single 8-byte SWAR pass (fnv_combine_bytes_ascii) inside resqlite_step_row_hash improves text-64B-1000r by -30.1% pooled (-21.6% med, 2.04 -> 1.43 ms, 6/6), text-1KB-500r by -5.9% (5/6), text-8KB-200r by -6.3% (6/6), text-32KB-100r by -6.0% (6/6), and utf8-4KB-200r by -1.5% (5/6), while keeping int-1000r neutral (-0.8%).",
+          "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · 6 order-flipped passes (B/C/B/C/B/C, 25 samples/pass) vs `main` `5343d955` · PR #333 (`e0903238`) · 2026-12",
+          "edges": [
+            {
+              "type": "dependsOn",
+              "target": "259.1"
+            },
+            {
+              "type": "dependsOn",
+              "target": "259.3"
+            },
+            {
+              "type": "dependsOn",
+              "target": "300.1"
+            }
+          ]
+        }
+      ],
+      "nextSignals": [
+        "Both resqlite_step_row (exp 259) and resqlite_step_row_hash (exp 303) now walk every TEXT cell once; remaining text-stream cost is Dart String allocation and UTF-8 decoding on non-ASCII cells."
+      ]
+    },
+    "304": {
+      "directions": [
+        "stream-rerun-dispatch",
+        "result-transfer-shape"
+      ],
+      "outcomeClass": "accepted",
+      "outcomeReason": "performance",
+      "changedBeliefs": [
+        "Spawning all reader isolates sequentially before Writer during Database.open adds avoidable cold-start latency and keeps 3 extra idle isolates alive on sequential apps: spawning Reader 0 and Writer in parallel and growing readers 1..readerCount-1 lazily on contention cuts cold open-select-close by -16.4% and open-write-close by -11.5% while remaining neutral on cold 8-way bursts and warm concurrent reads.",
+        "Wiring ReaderPool.setOnWorkerAvailable to StreamEngine._flushQueue ensures queued stream reruns wake immediately whenever a lazy worker finishes booting or a sacrificed worker finishes respawning."
+      ],
+      "claims": [
+        {
+          "id": "304.1",
+          "text": "Spawning Reader 0 and Writer in parallel and lazily spawning readers 1..readerCount-1 on contention cuts cold 10x open-select-close by -16.4% pooled (-14.2% med, 11.73 -> 9.80 ms, 6/6) and open-write-close by -11.5% pooled (-10.5% med, 13.35 -> 11.82 ms, 6/6), keeps idle isolate count at 2 (instead of 5) for sequential workloads, and stays neutral on open-burst8-close (-2.2%), warm-concurrent-8x (+1.1%), and warm-sequential (-2.3%).",
+          "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · 6 order-flipped passes (B/C/B/C/B/C, 15 samples/pass) vs `main` `5343d955` · PR #334 (`bba1a7e3`) · 2026-12",
+          "edges": []
+        }
+      ],
+      "nextSignals": [
+        "C-level reader sqlite3* handles are still opened upfront in resqlite_open; lazy C reader open is only worth exploring if open-time C handle setup shows up as a material fraction of Database.open wall time."
+      ]
+    },
+    "305": {
+      "directions": [
+        "sqlite-version-and-build-config"
+      ],
+      "outcomeClass": "accepted",
+      "outcomeReason": "performance",
+      "changedBeliefs": [
+        "Plain PRAGMA optimize (0x0002) misses tables queried exclusively via resqlite's separate reader pool, whereas SQLite 3.46+'s PRAGMA optimize=0x10002 paired with PRAGMA analysis_limit = 400 on writer open populates sqlite_stat1 on close for all indexed tables with ~16-37 us warm/empty close overhead and zero WAL writes on untouched databases."
+      ],
+      "claims": [
+        {
+          "id": "305.1",
+          "text": "Setting PRAGMA analysis_limit = 400 on writer open and running PRAGMA optimize=0x10002 in resqlite_close (after unhooking preupdate, authorizer, and wal hooks) populates sqlite_stat1 automatically, switching a skewed 2-index 20k-row query from idx_active to idx_user for a -99.2% (119.9x, 45.377 -> 0.379 ms, 6/6) speedup on reopen while keeping first close neutral (2.868 -> 2.838 ms), warm close at +16 us (0.225 -> 0.241 ms), and empty DB walBytes at 0.",
+          "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · 6 order-flipped passes (B/C/B/C/B/C) vs `main` `5343d955` · PR #335 (`0039ec9a`) · 2026-12",
+          "edges": []
+        }
+      ],
+      "nextSignals": [
+        "If long-lived apps that rarely call Database.close() ever need fresh sqlite_stat1 mid-session after large bulk imports, a periodic or post-migration bounded optimize could be explored — keep it off Database.open so cold-start latency stays unaffected."
       ]
     }
   }
