@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-07T23:46:40.420458",
+  "generated": "2026-12-07T23:50:35.183252",
   "runs": [
     {
       "id": "baseline-before-authorizer-hooks",
@@ -30793,6 +30793,19 @@
       "approach": "- [`lib/src/native/request_cache.dart`](../lib/src/native/request_cache.dart):\n  added `disposeRequestCacheNativeBuffers()`.\n- [`lib/src/query_decoder.dart`](../lib/src/query_decoder.dart): switched\n  `rowCountSlot` and `initialHashSlot` to lazy getters (hoisted outside row\n  loops) and added `disposeQueryDecoderNativeBuffers()`.\n- [`lib/src/native/resqlite_bindings.dart`](../lib/src/native/resqlite_bindings.dart):\n  switched `_dirtyTablesBuf`, `_readTablesBuf`, `_columnTablesBuf`,\n  `_columnNamesBuf`, and `_queryBytesOut*` to lazy initialization and added\n  `disposeBindingsNativeBuffers()`.\n- [`lib/src/reader/read_worker.dart`](../lib/src/reader/read_worker.dart) &\n  [`lib/src/writer/write_worker.dart`](../lib/src/writer/write_worker.dart):\n  invoked all three dispose helpers on every ...",
       "results": "- `sacrifice-soak` (200× 8k-row sacrifice with 40 KB param, 6-pass AOT A/B):\n  - `rss_delta_mb`: `13.19 → 4.72 MB` (**−64.2%**, **6/6 wins**)\n  - `rss_after_mb`: `72.45 → 63.70 MB` (**−12.1%**, **6/6 wins**)\n- `open-close-soak` (200× open/read/write/close, 6-pass AOT A/B):\n  - `rss_delta_mb`: `29.39 → 9.62 MB` (**−67.3%**, **6/6 wins**)\n  - `rss_after_mb`: `57.81 → 35.61 MB` (**−38.4%**, **6/6 wins**)\n  - `wall_ms`: `521.48 → 484.51 ms` (−7.1%, 4/6 wins)\n- 400-cycle `open-close` plateau check (`B/C/C/B`):\n  - Baseline grew linearly from `40–42 MB` (iter 100) → `56 MB` (200) → `66 MB` (300) → **`76.6 MB`** (400).\n  - Candidate plateaued at `30 MB` (100) → `34.5 MB` (200) → `34.6 MB` (300) → **`34.8 MB`** (400, **−54.5%**, zero linear drift).\n- Warmed point-query guardrail (1,000 queries,...",
       "reasoning": "Accepted. Eliminates a real unbounded native C-heap leak on worker sacrifice\nand database close with zero hot-path overhead and adds permanent soak\nregression coverage."
+    },
+    {
+      "id": "307",
+      "title": "Lazy json_buf allocation on reader connections",
+      "date": "2026-12-07",
+      "status": "accepted",
+      "summary": "Defers allocating each reader's 16 KiB json_buf from resqlite_open to the first resqlite_query_bytes() call (+13/-6 LOC in native/resqlite.c). Across 6-pass order-flipped AOT A/B: idle readerJsonBufHighWaterBytes drops -100% (64 KiB -> 0 B, 6/6), single-reader selectBytes drops -75% (64 -> 16 KiB, 6/6), 10x open-select-close improves -11.9%, and warm selectBytes stays neutral/faster (1.77 -> 1.66 ms).",
+      "commit": null,
+      "problem": "`resqlite_open_impl` in [`native/resqlite.c`](../native/resqlite.c) eagerly\nallocated a 16 KiB `json_buf` on every reader connection (64 KiB across 4\nreaders) even for databases that never call `select().bytes()` or only use\nReader 0 after [exp 304](304-lazy-reader-pool.md).",
+      "hypothesis": "Leaving each reader's `json_buf` zero-initialized (`NULL` / `0` / `0`) at open\nand calling `buf_init(&reader->json_buf, 16384)` on the first\n`resqlite_query_bytes()` call for that reader drops idle `json_buf` memory to\n0 B for non-`selectBytes` workloads and 16 KiB (instead of 64 KiB) for\nsequential `selectBytes` workloads, with zero warm `selectBytes` regression\nand faster `Database.open`.",
+      "approach": "- [`native/resqlite.c`](../native/resqlite.c): removed eager `buf_init` from\n  `resqlite_open_impl` and added a single `!reader->json_buf.data` lazy-init\n  check in `resqlite_query_bytes` (+13/-6 LOC). `resqlite_reader_json_buf_total`,\n  `resqlite_reader_maybe_shrink_json_buf`, and `resqlite_close` already handle\n  `NULL`/`0` cleanly.\n- [`test/diagnostics_test.dart`](../test/diagnostics_test.dart): added a test\n  asserting `readerJsonBufHighWaterBytes == 0` after `select()` and `> 0`\n  after `select().bytes()`.",
+      "results": "6-pass order-flipped AOT A/B (`92f49c03` vs candidate):\n\n- `json_buf_before`: `65,536 B → 0 B` (**−100.0%**, **6/6 wins**)\n- `json_buf_after1`: `65,536 B → 16,384 B` (**−75.0%**, **6/6 wins**)\n- `first_bytes_us`: `232 → 150 µs` (no regression, 4/6 wins)\n- `warm_bytes_100x_ms`: `1.77 → 1.66 ms` (neutral/faster)\n- `open_select_10x_ms`: `30.08 → 26.50 ms` (**−11.9%**, 4/6 wins)",
+      "reasoning": "Accepted. Eliminates 64 KiB of unused native JSON buffer per database in 7 net\nlines of C with zero warm `selectBytes` regression and faster database opens."
     }
   ],
   "tracked": [
