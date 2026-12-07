@@ -586,5 +586,53 @@ void main() {
         expect(visited, hasLength(poolSize));
       });
     });
+
+    group('lazy worker pool', () {
+      test(
+        'stays at 1 worker for sequential reads and grows on concurrency',
+        () async {
+          await _seed(db, 100);
+          final pool = await ReaderPool.spawn(
+            db.handle.address,
+            poolSize,
+            initialWorkers: 1,
+          );
+          addTearDown(pool.close);
+
+          expect(pool.spawnedWorkerCount, 1);
+          for (var i = 0; i < 6; i++) {
+            final rows = await pool.select('SELECT * FROM items WHERE id = ?', [
+              i + 1,
+            ]);
+            expect(rows, hasLength(1));
+            expect(rows.first['id'], i + 1);
+          }
+          expect(pool.spawnedWorkerCount, 1);
+
+          final concurrent = await Future.wait([
+            for (var i = 0; i < poolSize * 2; i++)
+              pool.select('SELECT * FROM items WHERE id = ?', [i + 1]),
+          ]);
+          expect(concurrent, hasLength(poolSize * 2));
+          expect(pool.spawnedWorkerCount, greaterThan(1));
+          expect(pool.spawnedWorkerCount, lessThanOrEqualTo(poolSize));
+        },
+      );
+
+      test('close cleanly shuts down a partially-spawned pool', () async {
+        await _seed(db, 10);
+        final pool = await ReaderPool.spawn(
+          db.handle.address,
+          poolSize,
+          initialWorkers: 1,
+        );
+        expect(pool.spawnedWorkerCount, 1);
+        final rows = await pool.select('SELECT COUNT(*) AS c FROM items');
+        expect(rows.first['c'], 10);
+        expect(pool.spawnedWorkerCount, 1);
+        await pool.close();
+        expect(pool.spawnedWorkerCount, 1);
+      });
+    });
   });
 }

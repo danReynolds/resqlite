@@ -94,8 +94,11 @@ Map<Object, Object?> queryReaderZoneValues(
 final class Database {
   Database._(this._handle, this._path, int readerCount) {
     _runtime = Future.sync(() async {
-      // Spawn the reader pool.
-      final readerPool = await ReaderPool.spawn(_handle.address, readerCount);
+      // Create a lazy reader pool and spawn the first reader isolate in
+      // parallel with the writer isolate. Additional reader isolates up to
+      // `readerCount` spawn on demand on the first concurrent read or stream
+      // burst, cutting cold-start latency and idle isolate overhead.
+      final readerPool = ReaderPool.createLazy(_handle.address, readerCount);
 
       // Start the reactive query stream engine.
       final streamEngine = StreamEngine(
@@ -105,13 +108,15 @@ final class Database {
         txZoneKey: _txZoneKey,
       );
 
-      // Spawn the single writer isolate.
-      final writer = await Writer.spawn(
-        streamEngine,
-        _handle,
-        txZoneKey: _txZoneKey,
-        readerZoneKey: _readerZoneKey,
-      );
+      final (_, writer) = await (
+        readerPool.warmInitial(1),
+        Writer.spawn(
+          streamEngine,
+          _handle,
+          txZoneKey: _txZoneKey,
+          readerZoneKey: _readerZoneKey,
+        ),
+      ).wait;
 
       final runtime = (
         readerPool: readerPool,
