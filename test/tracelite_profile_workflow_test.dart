@@ -93,7 +93,7 @@ void main() {
       contains('validated workload-summary insights'),
     );
     expect(File(p.join(outDir, 'manifest.json')).existsSync(), isTrue);
-  });
+  }, skip: Platform.isWindows ? 'uses POSIX fake-dart shell script' : null);
 
   test('tracelite profile workflow rejects thin workload insights', () async {
     final root = Directory.current.path;
@@ -131,7 +131,7 @@ void main() {
       contains('tracelite workload-summary insights are incomplete'),
     );
     expect(result.stderr.toString(), contains('workload_work_bound'));
-  });
+  }, skip: Platform.isWindows ? 'uses POSIX fake-dart shell script' : null);
 }
 
 Directory _fakeTraceliteRoot(Directory parent) {

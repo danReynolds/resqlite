@@ -247,18 +247,14 @@ void main() {
 
       final baselineRoot = Directory(p.join(temp.path, 'baseline'));
       final candidateRoot = Directory(p.join(temp.path, 'candidate'));
-      Directory(
-        p.join(baselineRoot.path, 'benchmark'),
-      ).createSync(recursive: true);
-      Directory(
-        p.join(candidateRoot.path, 'benchmark'),
-      ).createSync(recursive: true);
-      File(
-        p.join(baselineRoot.path, 'benchmark', 'run_tracelite.dart'),
-      ).writeAsStringSync('');
-      File(
-        p.join(candidateRoot.path, 'benchmark', 'run_tracelite.dart'),
-      ).writeAsStringSync('');
+      Directory(p.join(baselineRoot.path, 'benchmark'))
+          .createSync(recursive: true);
+      Directory(p.join(candidateRoot.path, 'benchmark'))
+          .createSync(recursive: true);
+      File(p.join(baselineRoot.path, 'benchmark', 'run_tracelite.dart'))
+          .writeAsStringSync('');
+      File(p.join(candidateRoot.path, 'benchmark', 'run_tracelite.dart'))
+          .writeAsStringSync('');
 
       final fakeTracelite = Directory(p.join(temp.path, 'tracelite'))
         ..createSync();
@@ -334,6 +330,7 @@ exit 64
         isFalse,
       );
     },
+    skip: Platform.isWindows ? 'uses POSIX fake-dart shell script' : null,
   );
 
   test('tracelite decision workflow preserves manifest on failure', () async {
@@ -394,91 +391,88 @@ exit 64
     final steps = manifest['steps']! as List<Object?>;
     expect(steps, hasLength(1));
     expect(steps.single as Map<String, Object?>, containsPair('exit_code', 65));
+  }, skip: Platform.isWindows ? 'uses POSIX fake-dart shell script' : null);
+
+  test('tracelite benchmark workflow dry-run prints release gate plan', () async {
+    final root = Directory.current.path;
+    final temp = await Directory.systemTemp.createTemp(
+      'resqlite_tracelite_benchmark_test_',
+    );
+    addTearDown(() => temp.delete(recursive: true));
+
+    final result = await Process.run(Platform.resolvedExecutable, [
+      'benchmark/run_tracelite.dart',
+      '--tracelite-root=${p.join(root, 'test', 'fixtures', 'tracelite_root')}',
+      '--label=unit-benchmark',
+      '--out-dir=${p.join(temp.path, 'benchmark')}',
+      '--graph-data-dir=${p.join(temp.path, 'pages', 'tracelite')}',
+      '--runs=2',
+      '--dry-run',
+    ], workingDirectory: root);
+
+    expect(
+      result.exitCode,
+      0,
+      reason: 'stdout:\n${result.stdout}\nstderr:\n${result.stderr}',
+    );
+
+    final stdoutText = result.stdout.toString();
+    expect(stdoutText, contains('resqlite tracelite benchmark plan'));
+    expect(stdoutText, contains('preset: production'));
+    expect(stdoutText, contains('suite_run_timeout_seconds: 1200'));
+    expect(stdoutText, contains('runner: script'));
+    expect(stdoutText, contains('warmup_runs: 1'));
+    expect(
+      stdoutText,
+      contains('resqlite_root: ${Directory(root).absolute.path}'),
+    );
+    expect(stdoutText, contains('pub get'));
+    expect(stdoutText, contains('prepare tracelite sqlite shim'));
+    expect(stdoutText, contains('libsqlite_traced.dylib'));
+    expect(stdoutText, contains('warm up tracelite suite'));
+    expect(stdoutText, contains(p.join('warmup', 'run-001')));
+    expect(stdoutText, contains('suite-history'));
+    expect(stdoutText, contains('--profile=production'));
+    expect(stdoutText, contains('--runner=script'));
+    expect(stdoutText, contains('--interfaces=resqlite'));
+    expect(
+      stdoutText,
+      contains(
+        '--scenarios=high-cardinality-fanout,'
+        'many-streams-writer-throughput,point-select,'
+        'keyed-pk-subscriptions,sqlite-diagnostics',
+      ),
+    );
+    expect(
+      stdoutText,
+      contains(
+        '--policy-scenarios=high-cardinality-fanout,'
+        'many-streams-writer-throughput,'
+        'keyed-pk-subscriptions',
+      ),
+    );
+    expect(stdoutText, contains('--metrics=measured_elapsed_ns'));
+    expect(stdoutText, contains('--policy-peers=resqlite'));
+    expect(stdoutText, contains('--min-repetitions=7'));
+    expect(stdoutText, contains('--max-repetitions=30'));
+    expect(stdoutText, contains('--target-rse-percent=10'));
+    expect(stdoutText, contains('--within-run-noise-percentile=0.75'));
+    expect(stdoutText, contains('--threshold-floor-percent=5'));
+    expect(stdoutText, contains('--threshold-ceiling-percent=50'));
+    expect(stdoutText, contains('--guardrail-floor-percent=3'));
+    expect(stdoutText, contains('--noise-gate-floor-percent=5'));
+    expect(stdoutText, contains('--noise-gate-ceiling-percent=50'));
+    expect(stdoutText, contains('--noise-gate-multiplier=1.5'));
+    expect(stdoutText, contains('--max-outlier-percent=15'));
+    expect(stdoutText, contains('--max-run-outlier-percent=40'));
+    expect(stdoutText, contains('--suite-run-timeout-seconds=1200'));
+    expect(stdoutText, contains('export-graph-data'));
+    expect(stdoutText, contains('--suite-history='));
+    expect(stdoutText, contains('validate-graph-data'));
+    expect(stdoutText, contains('explain'));
+    expect(stdoutText, contains('insights.json'));
+    expect(stdoutText, contains(p.join('pages', 'tracelite', 'index.json')));
   });
-
-  test(
-    'tracelite benchmark workflow dry-run prints release gate plan',
-    () async {
-      final root = Directory.current.path;
-      final temp = await Directory.systemTemp.createTemp(
-        'resqlite_tracelite_benchmark_test_',
-      );
-      addTearDown(() => temp.delete(recursive: true));
-
-      final result = await Process.run(Platform.resolvedExecutable, [
-        'benchmark/run_tracelite.dart',
-        '--tracelite-root=${p.join(root, 'test', 'fixtures', 'tracelite_root')}',
-        '--label=unit-benchmark',
-        '--out-dir=${p.join(temp.path, 'benchmark')}',
-        '--graph-data-dir=${p.join(temp.path, 'pages', 'tracelite')}',
-        '--runs=2',
-        '--dry-run',
-      ], workingDirectory: root);
-
-      expect(
-        result.exitCode,
-        0,
-        reason: 'stdout:\n${result.stdout}\nstderr:\n${result.stderr}',
-      );
-
-      final stdoutText = result.stdout.toString();
-      expect(stdoutText, contains('resqlite tracelite benchmark plan'));
-      expect(stdoutText, contains('preset: production'));
-      expect(stdoutText, contains('suite_run_timeout_seconds: 1200'));
-      expect(stdoutText, contains('runner: script'));
-      expect(stdoutText, contains('warmup_runs: 1'));
-      expect(
-        stdoutText,
-        contains('resqlite_root: ${Directory(root).absolute.path}'),
-      );
-      expect(stdoutText, contains('pub get'));
-      expect(stdoutText, contains('prepare tracelite sqlite shim'));
-      expect(stdoutText, contains('libsqlite_traced.dylib'));
-      expect(stdoutText, contains('warm up tracelite suite'));
-      expect(stdoutText, contains(p.join('warmup', 'run-001')));
-      expect(stdoutText, contains('suite-history'));
-      expect(stdoutText, contains('--profile=production'));
-      expect(stdoutText, contains('--runner=script'));
-      expect(stdoutText, contains('--interfaces=resqlite'));
-      expect(
-        stdoutText,
-        contains(
-          '--scenarios=high-cardinality-fanout,'
-          'many-streams-writer-throughput,point-select,'
-          'keyed-pk-subscriptions,sqlite-diagnostics',
-        ),
-      );
-      expect(
-        stdoutText,
-        contains(
-          '--policy-scenarios=high-cardinality-fanout,'
-          'many-streams-writer-throughput,'
-          'keyed-pk-subscriptions',
-        ),
-      );
-      expect(stdoutText, contains('--metrics=measured_elapsed_ns'));
-      expect(stdoutText, contains('--policy-peers=resqlite'));
-      expect(stdoutText, contains('--min-repetitions=7'));
-      expect(stdoutText, contains('--max-repetitions=30'));
-      expect(stdoutText, contains('--target-rse-percent=10'));
-      expect(stdoutText, contains('--within-run-noise-percentile=0.75'));
-      expect(stdoutText, contains('--threshold-floor-percent=5'));
-      expect(stdoutText, contains('--threshold-ceiling-percent=50'));
-      expect(stdoutText, contains('--guardrail-floor-percent=3'));
-      expect(stdoutText, contains('--noise-gate-floor-percent=5'));
-      expect(stdoutText, contains('--noise-gate-ceiling-percent=50'));
-      expect(stdoutText, contains('--noise-gate-multiplier=1.5'));
-      expect(stdoutText, contains('--max-outlier-percent=15'));
-      expect(stdoutText, contains('--max-run-outlier-percent=40'));
-      expect(stdoutText, contains('--suite-run-timeout-seconds=1200'));
-      expect(stdoutText, contains('export-graph-data'));
-      expect(stdoutText, contains('--suite-history='));
-      expect(stdoutText, contains('validate-graph-data'));
-      expect(stdoutText, contains('explain'));
-      expect(stdoutText, contains('insights.json'));
-      expect(stdoutText, contains(p.join('pages', 'tracelite', 'index.json')));
-    },
-  );
 
   test('tracelite benchmark workflow ci preset stays small', () async {
     final root = Directory.current.path;
@@ -538,15 +532,12 @@ exit 64
       Directory(p.join(fakeRoot.path, 'bin')).createSync(recursive: true);
       Directory(p.join(fakeRoot.path, 'native')).createSync(recursive: true);
       Directory(p.join(fakeRoot.path, 'build')).createSync(recursive: true);
-      File(
-        p.join(fakeRoot.path, 'bin', 'tracelite.dart'),
-      ).writeAsStringSync('');
-      File(
-        p.join(fakeRoot.path, 'native', 'tracelite_runtime.c'),
-      ).writeAsStringSync('void tracelite_test_runtime(void) {}\n');
-      File(
-        p.join(fakeRoot.path, 'native', 'shim_sqlite3.c'),
-      ).writeAsStringSync('void tracelite_test_shim(void) {}\n');
+      File(p.join(fakeRoot.path, 'bin', 'tracelite.dart'))
+          .writeAsStringSync('');
+      File(p.join(fakeRoot.path, 'native', 'tracelite_runtime.c'))
+          .writeAsStringSync('void tracelite_test_runtime(void) {}\n');
+      File(p.join(fakeRoot.path, 'native', 'shim_sqlite3.c'))
+          .writeAsStringSync('void tracelite_test_shim(void) {}\n');
 
       final existingShim = File(
         p.join(fakeRoot.path, 'build', 'libsqlite_traced.dylib'),
@@ -692,15 +683,12 @@ exit 0
       final fakeRoot = Directory(p.join(temp.path, 'tracelite_root'));
       Directory(p.join(fakeRoot.path, 'bin')).createSync(recursive: true);
       Directory(p.join(fakeRoot.path, 'native')).createSync(recursive: true);
-      File(
-        p.join(fakeRoot.path, 'bin', 'tracelite.dart'),
-      ).writeAsStringSync('');
-      File(
-        p.join(fakeRoot.path, 'native', 'tracelite_runtime.c'),
-      ).writeAsStringSync('void tracelite_test_runtime(void) {}\n');
-      File(
-        p.join(fakeRoot.path, 'native', 'shim_sqlite3.c'),
-      ).writeAsStringSync('void tracelite_test_shim(void) {}\n');
+      File(p.join(fakeRoot.path, 'bin', 'tracelite.dart'))
+          .writeAsStringSync('');
+      File(p.join(fakeRoot.path, 'native', 'tracelite_runtime.c'))
+          .writeAsStringSync('void tracelite_test_runtime(void) {}\n');
+      File(p.join(fakeRoot.path, 'native', 'shim_sqlite3.c'))
+          .writeAsStringSync('void tracelite_test_shim(void) {}\n');
       _writeFreshFakeShim(fakeRoot);
 
       final packageConfig = jsonEncode({
@@ -799,6 +787,9 @@ exit 0
         containsPair('name', 'explain tracelite artifacts'),
       );
     },
+    skip: !Platform.isMacOS
+        ? 'tracelite SQLite shim auto-build is macOS only'
+        : null,
   );
 
   test(
@@ -813,15 +804,12 @@ exit 0
       final fakeRoot = Directory(p.join(temp.path, 'tracelite_root'));
       Directory(p.join(fakeRoot.path, 'bin')).createSync(recursive: true);
       Directory(p.join(fakeRoot.path, 'native')).createSync(recursive: true);
-      File(
-        p.join(fakeRoot.path, 'bin', 'tracelite.dart'),
-      ).writeAsStringSync('');
-      File(
-        p.join(fakeRoot.path, 'native', 'tracelite_runtime.c'),
-      ).writeAsStringSync('void tracelite_test_runtime(void) {}\n');
-      File(
-        p.join(fakeRoot.path, 'native', 'shim_sqlite3.c'),
-      ).writeAsStringSync('void tracelite_test_shim(void) {}\n');
+      File(p.join(fakeRoot.path, 'bin', 'tracelite.dart'))
+          .writeAsStringSync('');
+      File(p.join(fakeRoot.path, 'native', 'tracelite_runtime.c'))
+          .writeAsStringSync('void tracelite_test_runtime(void) {}\n');
+      File(p.join(fakeRoot.path, 'native', 'shim_sqlite3.c'))
+          .writeAsStringSync('void tracelite_test_shim(void) {}\n');
       _writeFreshFakeShim(fakeRoot);
 
       final packageConfig = jsonEncode({
@@ -909,9 +897,9 @@ exit 0
         p.join(outDir, 'graph-data-inputs', 'run-001-manifest.json'),
       );
       expect(filteredManifest.existsSync(), isTrue);
-      final filtered =
-          jsonDecode(filteredManifest.readAsStringSync())
-              as Map<String, Object?>;
+      final filtered = jsonDecode(
+        filteredManifest.readAsStringSync(),
+      ) as Map<String, Object?>;
       final runs = filtered['runs']! as List<Object?>;
       expect(runs, hasLength(1));
       final run = runs.single as Map<String, Object?>;
@@ -947,6 +935,9 @@ exit 0
         isTrue,
       );
     },
+    skip: !Platform.isMacOS
+        ? 'tracelite SQLite shim auto-build is macOS only'
+        : null,
   );
 
   test('tracelite benchmark workflow preserves manifest on failure', () async {
@@ -1032,7 +1023,7 @@ exit 0
     final steps = manifest['steps']! as List<Object?>;
     expect(steps, hasLength(1));
     expect(steps.single as Map<String, Object?>, containsPair('exit_code', 65));
-  });
+  }, skip: Platform.isWindows ? 'uses POSIX fake-dart shell script' : null);
 
   test('tracelite benchmark workflow records child start failure', () async {
     final root = Directory.current.path;
@@ -1148,7 +1139,7 @@ exit 0
     final steps = manifest['steps']! as List<Object?>;
     expect(steps, hasLength(2));
     expect(steps.last as Map<String, Object?>, containsPair('exit_code', 64));
-  });
+  }, skip: Platform.isWindows ? 'uses POSIX fake-dart shell script' : null);
 
   test('tracelite benchmark workflow rejects unpinned checkout', () async {
     final root = Directory.current.path;

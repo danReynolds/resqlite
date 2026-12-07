@@ -74,16 +74,13 @@ void main() {
       environment: const {'runtime': 'dart-vm', 'gitSha': 'deadbeef'},
       generatedAt: '2026-04-23T00:00:00.000Z',
     );
-    File(
-      markdownFile.path.replaceFirst('.md', '.json'),
-    ).writeAsStringSync(const JsonEncoder.withIndent('  ').convert(sidecar));
+    File(markdownFile.path.replaceFirst('.md', '.json'))
+        .writeAsStringSync(const JsonEncoder.withIndent('  ').convert(sidecar));
 
-    File(
-      '${experimentsDir.path}/README.md',
-    ).writeAsStringSync(fixtureExperimentsReadmeMarkdown);
-    File(
-      '${experimentsDir.path}/083-test.md',
-    ).writeAsStringSync(fixtureExperimentMarkdown);
+    File('${experimentsDir.path}/README.md')
+        .writeAsStringSync(fixtureExperimentsReadmeMarkdown);
+    File('${experimentsDir.path}/083-test.md')
+        .writeAsStringSync(fixtureExperimentMarkdown);
 
     final devicesOutput = generate_devices.buildDevicesData(
       hardwareResultsMarkdown: fixtureHardwareResultsMarkdown(
@@ -101,10 +98,10 @@ void main() {
 
     final devicesGolden = File(
       'test/fixtures/benchmark_pipeline/devices_golden.json',
-    ).readAsStringSync();
+    ).readAsStringSync().replaceAll('\r\n', '\n');
     final historyGolden = File(
       'test/fixtures/benchmark_pipeline/history_golden.json',
-    ).readAsStringSync();
+    ).readAsStringSync().replaceAll('\r\n', '\n');
 
     expect(
       const JsonEncoder.withIndent('  ').convert(devicesOutput),
