@@ -1,0 +1,35 @@
+{
+  "directions": [
+    "long-text-stream-hashing",
+    "result-transfer-shape"
+  ],
+  "outcomeClass": "accepted",
+  "outcomeReason": "performance",
+  "changedBeliefs": [
+    "Walking SQLITE_TEXT cells twice inside resqlite_step_row_hash (text_is_ascii + fnv_combine_bytes) is unnecessary: OR-accumulating each 8-byte SWAR word into a single register during the FNV-1a fold classifies ASCII identically in one memory pass and wins -6% to -30% across 64 B to 32 KB ASCII text payloads with -1.5% on UTF-8 and neutral integer guard."
+  ],
+  "claims": [
+    {
+      "id": "303.1",
+      "text": "Fusing text_is_ascii into fnv_combine_bytes as a single 8-byte SWAR pass (fnv_combine_bytes_ascii) inside resqlite_step_row_hash improves text-64B-1000r by -30.1% pooled (-21.6% med, 2.04 -> 1.43 ms, 6/6), text-1KB-500r by -5.9% (5/6), text-8KB-200r by -6.3% (6/6), text-32KB-100r by -6.0% (6/6), and utf8-4KB-200r by -1.5% (5/6), while keeping int-1000r neutral (-0.8%).",
+      "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · 6 order-flipped passes (B/C/B/C/B/C, 25 samples/pass) vs `main` `5343d955` · PR #333 (`e0903238`) · 2026-12",
+      "edges": [
+        {
+          "type": "dependsOn",
+          "target": "259.1"
+        },
+        {
+          "type": "dependsOn",
+          "target": "259.3"
+        },
+        {
+          "type": "dependsOn",
+          "target": "300.1"
+        }
+      ]
+    }
+  ],
+  "nextSignals": [
+    "Both resqlite_step_row (exp 259) and resqlite_step_row_hash (exp 303) now walk every TEXT cell once; remaining text-stream cost is Dart String allocation and UTF-8 decoding on non-ASCII cells."
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "file": "300-one-pass-rerun-write-gen.md",
+  "title": "One-pass changed stream rerun with atomic write_gen freshness guard",
+  "impact": "Resolves exp 283 §6: arms one-pass decodeQueryWithInitialHash on lastRerunChanged while an atomic write_gen counter in writer_wal_hook suppresses stale mid-burst emissions. Across 6-pass order-flipped AOT A/B: fanout -24.1% pooled (7.78 -> 5.90 ms, 6/6), fanout-wide -18.6% pooled (5.04 -> 4.10 ms, 6/6), keyed-pk/feed/writes neutral, and burst emissions drop -21.7% (fanout) and -37.5% (fanout-wide) with 0 duplicates.",
+  "status": "accepted",
+  "link": "https://github.com/danReynolds/resqlite/pull/331"
+}

@@ -1,0 +1,7 @@
+{
+  "file": "303-fuse-text-hash-ascii.md",
+  "title": "Fused ASCII check and FNV-1a hash in resqlite_step_row_hash",
+  "impact": "Replaces the separate text_is_ascii + fnv_combine_bytes passes over SQLITE_TEXT cells in resqlite_step_row_hash with a single 8-byte SWAR pass (~28 LOC in native/resqlite.c). Across 6-pass order-flipped AOT A/B: -30.1% pooled on 64 B ASCII text (6/6), -5.9% to -6.3% on 1-32 KB ASCII text (17/18 passes), -1.5% on 4 KB UTF-8 (5/6), and neutral (-0.8%) on integers.",
+  "status": "accepted",
+  "link": "https://github.com/danReynolds/resqlite/pull/333"
+}

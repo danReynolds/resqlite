@@ -1,0 +1,7 @@
+{
+  "file": "302-preupdate-predicate-filter.md",
+  "title": "Preupdate row-key predicate filtering (archived)",
+  "impact": "Rejected on architectural grounds despite strong AOT A/B wins (-45.1% keyed-pk, -28.7% fanout, 6/6 faster, 560/560 tests) and archived at tag archive/exp-predicate-filter (PR #332 closed): maintaining a SQL subset parser breaks resqlite's core promise of zero-SQL-parsing, 100% SQLite-native reactivity.",
+  "status": "rejected",
+  "link": "https://github.com/danReynolds/resqlite/pull/332"
+}

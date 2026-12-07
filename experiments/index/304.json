@@ -1,0 +1,7 @@
+{
+  "file": "304-lazy-reader-pool.md",
+  "title": "Lazy reader-pool growth and parallel Reader-0/Writer spawn",
+  "impact": "Spawns Reader 0 and Writer concurrently in Database.open and grows readers 1..readerCount-1 lazily on contention or stream fan-out, wiring ReaderPool.setOnWorkerAvailable to StreamEngine._flushQueue. Across 6-pass order-flipped AOT A/B: open-select-close -16.4% pooled (6/6), open-write-close -11.5% pooled (6/6), open-burst8-close -2.2% (neutral), warm guards neutral, and idle worker isolates drop from 5 to 2 for sequential apps.",
+  "status": "accepted",
+  "link": "https://github.com/danReynolds/resqlite/pull/334"
+}

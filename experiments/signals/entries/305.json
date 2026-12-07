@@ -1,0 +1,21 @@
+{
+  "directions": [
+    "sqlite-version-and-build-config"
+  ],
+  "outcomeClass": "accepted",
+  "outcomeReason": "performance",
+  "changedBeliefs": [
+    "Plain PRAGMA optimize (0x0002) misses tables queried exclusively via resqlite's separate reader pool, whereas SQLite 3.46+'s PRAGMA optimize=0x10002 paired with PRAGMA analysis_limit = 400 on writer open populates sqlite_stat1 on close for all indexed tables with ~16-37 us warm/empty close overhead and zero WAL writes on untouched databases."
+  ],
+  "claims": [
+    {
+      "id": "305.1",
+      "text": "Setting PRAGMA analysis_limit = 400 on writer open and running PRAGMA optimize=0x10002 in resqlite_close (after unhooking preupdate, authorizer, and wal hooks) populates sqlite_stat1 automatically, switching a skewed 2-index 20k-row query from idx_active to idx_user for a -99.2% (119.9x, 45.377 -> 0.379 ms, 6/6) speedup on reopen while keeping first close neutral (2.868 -> 2.838 ms), warm close at +16 us (0.225 -> 0.241 ms), and empty DB walBytes at 0.",
+      "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · 6 order-flipped passes (B/C/B/C/B/C) vs `main` `5343d955` · PR #335 (`0039ec9a`) · 2026-12",
+      "edges": []
+    }
+  ],
+  "nextSignals": [
+    "If long-lived apps that rarely call Database.close() ever need fresh sqlite_stat1 mid-session after large bulk imports, a periodic or post-migration bounded optimize could be explored — keep it off Database.open so cold-start latency stays unaffected."
+  ]
+}

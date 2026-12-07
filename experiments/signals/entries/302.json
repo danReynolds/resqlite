@@ -1,0 +1,27 @@
+{
+  "directions": [
+    "stream-rerun-dispatch"
+  ],
+  "outcomeClass": "rejected",
+  "outcomeReason": "tradeoff",
+  "changedBeliefs": [
+    "Stateless, fail-closed row-key predicate filtering via sqlite3_preupdate_hook + a recursive-descent SQL subset parser is technically viable and worth -45.1% on keyed-pk and -28.7% on high-cardinality fanout with neutral guards, but was intentionally rejected to preserve resqlite's zero-SQL-parsing core invariant."
+  ],
+  "claims": [
+    {
+      "id": "302.1",
+      "text": "Fail-closed row-key predicate filtering (recursive-descent SQL subset parser + authorizer/table_xinfo validation + opt-in sqlite3_preupdate_hook key capture) cuts keyed-pk drain latency by -45.1% pooled (4.71 -> 2.58 ms, 6/6) and high-cardinality fanout by -28.7% pooled (5.55 -> 3.96 ms, 6/6) with neutral feed (+2.0%) and writes (-4.5%), but adds a permanent SQL-parsing and schema-validation surface incompatible with resqlite's zero-SQL-parsing architecture.",
+      "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · 6 order-flipped passes (B/C/B/C/B/C, 25 samples/pass) vs `main` `5343d955` · archived at `archive/exp-predicate-filter` (PR #332 closed) · 2026-12",
+      "edges": [
+        {
+          "type": "dependsOn",
+          "target": "300.1"
+        }
+      ]
+    }
+  ],
+  "nextSignals": [
+    "Do not re-propose SQL parsing or predicate extraction for stream invalidation; keep reactivity 100% SQLite-native (authorizer + preupdate table/column signals + native hashing). Reference prototype preserved at git tag `archive/exp-predicate-filter`."
+  ],
+  "outcomeNote": "Verified -45.1% keyed-pk / -28.7% fanout win with 560/560 tests passing, then intentionally closed and archived to preserve resqlite's zero-SQL-parsing core design promise."
+}

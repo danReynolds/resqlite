@@ -1,0 +1,36 @@
+{
+  "directions": [
+    "stream-rerun-dispatch",
+    "result-transfer-shape"
+  ],
+  "outcomeClass": "accepted",
+  "outcomeReason": "performance",
+  "changedBeliefs": [
+    "Claim 283.6's trade-off between one-pass decode speed and burst emission convergence is fully resolved without a second SQLite walk: a lock-free atomic write_gen counter in writer_wal_hook lets StreamEngine detect in-flight WAL commits before emitting and suppress superseded mid-burst snapshots.",
+    "One-pass changed stream rerun with the write_gen freshness guard wins both wall time (-24.1% fanout, -18.6% fanout-wide) and emission count (-21.7% / -37.5% fewer emissions, 0 duplicates) with neutral unchanged-guard and write-only paths."
+  ],
+  "claims": [
+    {
+      "id": "300.1",
+      "text": "Arming one-pass decodeQueryWithInitialHash on lastRerunChanged paired with an atomic write_gen freshness guard in writer_wal_hook improves high-cardinality fanout drain latency by -24.1% pooled (-25.0% med, 7.78 -> 5.90 ms, 6/6) and fanout-wide by -18.6% pooled (-17.0% med, 5.04 -> 4.10 ms, 6/6), keeps keyed-pk (+1.5%), feed (+0.4%), and writes (-1.5%) neutral, and cuts burst emissions by -21.7% on fanout (115 with 1 dup -> 90 with 0 dup) and -37.5% on fanout-wide (32 -> 20).",
+      "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · 6 order-flipped passes (B/C/B/C/B/C, 25 samples/pass) on `stream_rerun_one_pass_ab.dart` vs `main` `ec44da89` · PR #331 (`5343d955`) · 2026-12",
+      "edges": [
+        {
+          "type": "supersedes",
+          "target": "283.6"
+        },
+        {
+          "type": "dependsOn",
+          "target": "283.2"
+        },
+        {
+          "type": "dependsOn",
+          "target": "283.3"
+        }
+      ]
+    }
+  ],
+  "nextSignals": [
+    "Changed stream reruns now decode and hash in a single SQLite pass; further hot-path reductions on text-heavy streams come from fusing the C per-cell ASCII check with FNV-1a hashing (exp 303)."
+  ]
+}
