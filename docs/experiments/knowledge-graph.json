@@ -10,8 +10,8 @@
     "measurement-system"
   ],
   "coverage": {
-    "entriesWithClaims": 94,
-    "totalEntries": 173
+    "entriesWithClaims": 95,
+    "totalEntries": 174
   },
   "experiments": [
     {
@@ -2536,6 +2536,17 @@
       "status": "accepted",
       "directions": [
         "sqlite-version-and-build-config"
+      ],
+      "outcomeClass": "accepted"
+    },
+    {
+      "id": "306",
+      "title": "Dispose isolate-local native calloc buffers on worker exit and sacrifice",
+      "file": "306-isolate-native-buffer-leak.md",
+      "date": "2026-12-07",
+      "status": "accepted",
+      "directions": [
+        "result-transfer-shape"
       ],
       "outcomeClass": "accepted"
     }
@@ -5210,6 +5221,17 @@
       ],
       "text": "Setting PRAGMA analysis_limit = 400 on writer open and running PRAGMA optimize=0x10002 in resqlite_close (after unhooking preupdate, authorizer, and wal hooks) populates sqlite_stat1 automatically, switching a skewed 2-index 20k-row query from idx_active to idx_user for a -99.2% (119.9x, 45.377 -> 0.379 ms, 6/6) speedup on reopen while keeping first close neutral (2.868 -> 2.838 ms), warm close at +16 us (0.225 -> 0.241 ms), and empty DB walBytes at 0.",
       "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · 6 order-flipped passes (B/C/B/C/B/C) vs `main` `5343d955` · PR #335 (`0039ec9a`) · 2026-12",
+      "edges": [],
+      "state": "live"
+    },
+    {
+      "id": "306.1",
+      "source": "306",
+      "directions": [
+        "result-transfer-shape"
+      ],
+      "text": "Freeing per-isolate native calloc buffers on worker close and immediately before Isolate.exit eliminates linear C-heap growth, reducing 200-cycle sacrifice-soak RSS delta by -64.2% (13.19 -> 4.72 MB, 6/6) and 200-cycle open-close-soak RSS delta by -67.3% (29.39 -> 9.62 MB, 6/6), flattening 400-cycle open-close RSS at 34.8 MB vs 76.6 MB (-54.5%), with warmed point-query latency neutral/faster (7.98 -> 7.56 ms).",
+      "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · 6 order-flipped passes (B/C/B/C/B/C) + 400-cycle plateau & 25-sample point guardrail vs `main` `92f49c03` · 2026-12",
       "edges": [],
       "state": "live"
     }

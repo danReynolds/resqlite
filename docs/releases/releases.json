@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-07T22:47:46.397896",
+  "generated": "2026-12-07T23:46:44.272964",
   "metricGroups": [
     "Reads",
     "Writes",
@@ -12,6 +12,14 @@
       "sinceVersion": "1.0.0",
       "bodyMarkdown": "",
       "experiments": [
+        {
+          "id": "306",
+          "title": "Dispose isolate-local native calloc buffers on worker exit and sacrifice",
+          "date": "2026-12-07",
+          "status": "accepted",
+          "summary": "Fixes an unbounded C-heap leak where worker isolates never freed per-isolate calloc buffers (_sqlUtf8Cache, _reusableParamStructBuf up to 64 KiB, cellsBuf, dependency/out-param scratch pointers) on Database.close() or Isolate.exit sacrifice. Across 6-pass AOT A/B soaks: sacrifice-soak RSS delta drops -64.2% (13.19 -> 4.72 MB, 6/6), open-close-soak RSS delta drops -67.3% (29.39 -> 9.62 MB, 6/6), 400-cycle RSS flattens at 34.8 MB vs 76.6 MB linear growth (-54.5%), with warmed point reads neutral/faster (7.98 -> 7.56 ms).",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/306-isolate-native-buffer-leak.md"
+        },
         {
           "id": "305",
           "title": "Bounded PRAGMA optimize=0x10002 and analysis_limit=400 on close",

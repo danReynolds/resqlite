@@ -1073,8 +1073,8 @@
       "beliefs": {
         "note": "Generated from entries[].claims — record new claims in your own signals/entries/NNN.json; never edit this block.",
         "coverage": {
-          "entriesWithClaims": 43,
-          "entriesInDirection": 78
+          "entriesWithClaims": 44,
+          "entriesInDirection": 79
         },
         "live": [
           {
@@ -1766,6 +1766,12 @@
             "source": "304",
             "text": "Spawning Reader 0 and Writer in parallel and lazily spawning readers 1..readerCount-1 on contention cuts cold 10x open-select-close by -16.4% pooled (-14.2% med, 11.73 -> 9.80 ms, 6/6) and open-write-close by -11.5% pooled (-10.5% med, 13.35 -> 11.82 ms, 6/6), keeps idle isolate count at 2 (instead of 5) for sequential workloads, and stays neutral on open-burst8-close (-2.2%), warm-concurrent-8x (+1.1%), and warm-sequential (-2.3%).",
             "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · 6 order-flipped passes (B/C/B/C/B/C, 15 samples/pass) vs `main` `5343d955` · PR #334 (`bba1a7e3`) · 2026-12"
+          },
+          {
+            "id": "306.1",
+            "source": "306",
+            "text": "Freeing per-isolate native calloc buffers on worker close and immediately before Isolate.exit eliminates linear C-heap growth, reducing 200-cycle sacrifice-soak RSS delta by -64.2% (13.19 -> 4.72 MB, 6/6) and 200-cycle open-close-soak RSS delta by -67.3% (29.39 -> 9.62 MB, 6/6), flattening 400-cycle open-close RSS at 34.8 MB vs 76.6 MB (-54.5%), with warmed point-query latency neutral/faster (7.98 -> 7.56 ms).",
+            "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · 6 order-flipped passes (B/C/B/C/B/C) + 400-cycle plateau & 25-sample point guardrail vs `main` `92f49c03` · 2026-12"
           }
         ],
         "superseded": [
@@ -6801,6 +6807,27 @@
       ],
       "nextSignals": [
         "If long-lived apps that rarely call Database.close() ever need fresh sqlite_stat1 mid-session after large bulk imports, a periodic or post-migration bounded optimize could be explored — keep it off Database.open so cold-start latency stays unaffected."
+      ]
+    },
+    "306": {
+      "directions": [
+        "result-transfer-shape"
+      ],
+      "outcomeClass": "accepted",
+      "outcomeReason": "correctness",
+      "changedBeliefs": [
+        "Per-isolate top-level calloc buffers in worker isolates (_sqlUtf8Cache, _reusableParamStructBuf, cellsBuf, dependency pointer buffers, and out-param slots) are NOT reclaimed by Dart on isolate termination or Isolate.exit, causing an unbounded linear C-heap leak (~10 MB per 100 open/close cycles with a 40 KB param and ~8.5 MB per 200 reader sacrifices). Disposing them on worker exit and right before Isolate.exit flattens RSS completely with zero hot-path latency regression."
+      ],
+      "claims": [
+        {
+          "id": "306.1",
+          "text": "Freeing per-isolate native calloc buffers on worker close and immediately before Isolate.exit eliminates linear C-heap growth, reducing 200-cycle sacrifice-soak RSS delta by -64.2% (13.19 -> 4.72 MB, 6/6) and 200-cycle open-close-soak RSS delta by -67.3% (29.39 -> 9.62 MB, 6/6), flattening 400-cycle open-close RSS at 34.8 MB vs 76.6 MB (-54.5%), with warmed point-query latency neutral/faster (7.98 -> 7.56 ms).",
+          "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · 6 order-flipped passes (B/C/B/C/B/C) + 400-cycle plateau & 25-sample point guardrail vs `main` `92f49c03` · 2026-12",
+          "edges": []
+        }
+      ],
+      "nextSignals": [
+        "Any future per-isolate native calloc buffer added to worker isolates must be lazily allocated and freed inside the worker exit/sacrifice disposal helpers; `test/memory_leak_test.dart` guards both open/close and sacrifice RSS stability."
       ]
     }
   }
