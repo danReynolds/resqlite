@@ -1,0 +1,7 @@
+{
+  "file": "301-multiread-coalescing.md",
+  "title": "MultiReadRequest microtask coalescing in db.query",
+  "impact": "Rejected: while coalescing concurrent r.select() calls into a single MultiReadRequest won -19.5% to -23.8% on one-shot parallel-10/20, it regressed reactive stream-parallel-10 by +12.7% / +12.9% (6/6 slower in two 6-pass AOT A/B sweeps) because batching replies creates a barrier that destroys Exp 293's 2-core pipeline overlap between worker SQLite stepping and main-isolate materialization.",
+  "status": "rejected",
+  "link": ""
+}

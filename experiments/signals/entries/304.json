@@ -1,0 +1,23 @@
+{
+  "directions": [
+    "stream-rerun-dispatch",
+    "result-transfer-shape"
+  ],
+  "outcomeClass": "accepted",
+  "outcomeReason": "performance",
+  "changedBeliefs": [
+    "Spawning all reader isolates sequentially before Writer during Database.open adds avoidable cold-start latency and keeps 3 extra idle isolates alive on sequential apps: spawning Reader 0 and Writer in parallel and growing readers 1..readerCount-1 lazily on contention cuts cold open-select-close by -16.4% and open-write-close by -11.5% while remaining neutral on cold 8-way bursts and warm concurrent reads.",
+    "Wiring ReaderPool.setOnWorkerAvailable to StreamEngine._flushQueue ensures queued stream reruns wake immediately whenever a lazy worker finishes booting or a sacrificed worker finishes respawning."
+  ],
+  "claims": [
+    {
+      "id": "304.1",
+      "text": "Spawning Reader 0 and Writer in parallel and lazily spawning readers 1..readerCount-1 on contention cuts cold 10x open-select-close by -16.4% pooled (-14.2% med, 11.73 -> 9.80 ms, 6/6) and open-write-close by -11.5% pooled (-10.5% med, 13.35 -> 11.82 ms, 6/6), keeps idle isolate count at 2 (instead of 5) for sequential workloads, and stays neutral on open-burst8-close (-2.2%), warm-concurrent-8x (+1.1%), and warm-sequential (-2.3%).",
+      "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · 6 order-flipped passes (B/C/B/C/B/C, 15 samples/pass) vs `main` `5343d955` · PR #334 (`bba1a7e3`) · 2026-12",
+      "edges": []
+    }
+  ],
+  "nextSignals": [
+    "C-level reader sqlite3* handles are still opened upfront in resqlite_open; lazy C reader open is only worth exploring if open-time C handle setup shows up as a material fraction of Database.open wall time."
+  ]
+}

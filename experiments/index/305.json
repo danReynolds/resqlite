@@ -1,0 +1,7 @@
+{
+  "file": "305-pragma-optimize.md",
+  "title": "Bounded PRAGMA optimize=0x10002 and analysis_limit=400 on close",
+  "impact": "Sets PRAGMA analysis_limit = 400 on writer open and runs PRAGMA optimize=0x10002 in resqlite_close (after unhooking preupdate/authorizer/wal hooks, guarded by !readonly && autocommit). Populates sqlite_stat1 even for reader-only tables without touching empty DBs (walBytes == 0 preserved); 119.9x (-99.2%, 45.38 -> 0.38 ms, 6/6) faster on skewed multi-index queries after reopen with +16 us warm-close overhead.",
+  "status": "accepted",
+  "link": "https://github.com/danReynolds/resqlite/pull/335"
+}

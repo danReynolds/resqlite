@@ -1,0 +1,27 @@
+{
+  "directions": [
+    "transaction-control-paths",
+    "stream-rerun-dispatch"
+  ],
+  "outcomeClass": "rejected",
+  "outcomeReason": "regression",
+  "changedBeliefs": [
+    "Coalescing concurrent r.select() calls inside db.query() into a single MultiReadRequest/MultiReadReply hurts reactive db.query().stream() reruns (+12.7% to +12.9%, 12/12 passes slower) even though it wins one-shot parallel-10/20 (-19.5% to -23.8%): waiting for all N queries before returning a single reply destroys the 2-core overlap that Exp 293's eager FIFO requestPipelined achieves between worker stepping and main-isolate materialization."
+  ],
+  "claims": [
+    {
+      "id": "301.1",
+      "text": "Microtask-coalesced MultiReadRequest/MultiReadReply on ReaderLease wins one-shot parallel-10 (-19.5% / -20.5%) and parallel-20 (-23.0% / -23.8%), but regresses reactive stream-parallel-10 by +12.7% / +12.9% pooled (7.97 -> 8.99 ms and 7.79 -> 8.80 ms, 12/12 passes slower across two 6-pass AOT sweeps) because a batched reply eliminates main-isolate/worker pipeline overlap.",
+      "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · two 6-pass order-flipped sweeps (B/C/B/C/B/C, 25 samples/pass) vs `main` `ec44da89` · 2026-12",
+      "edges": [
+        {
+          "type": "validates",
+          "target": "293.1"
+        }
+      ]
+    }
+  ],
+  "nextSignals": [
+    "Do not batch ReaderLease replies into a single MultiReadReply; any future db.query() transport work must keep streaming replies so main-isolate materialization overlaps with remaining worker SQLite steps."
+  ]
+}
