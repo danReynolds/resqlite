@@ -134,11 +134,20 @@ final class ExecuteResponse {
   final int writerSqliteUs;
 }
 
+/// Wire reply for a standalone [ExecuteRequest], carrying the post-commit
+/// [writeGen] without widening [ExecuteResponse] for coalesced batches.
+final class SingleExecuteReply {
+  const SingleExecuteReply(this.response, this.writeGen);
+  final ExecuteResponse response;
+  final int writeGen;
+}
+
 /// Response to [MultiExecuteRequest]: one outcome per statement, in order —
 /// an [ExecuteResponse], or a [ResqliteException] isolated to that statement.
 final class MultiExecuteResponse {
-  const MultiExecuteResponse(this.outcomes);
+  const MultiExecuteResponse(this.outcomes, {this.writeGen = 0});
   final List<Object> outcomes;
+  final int writeGen;
 }
 
 /// Wire response to [QueryRequest] carrying a compact [WireResultSet] so the
@@ -158,10 +167,15 @@ final class QueryResponse {
 
 /// Response to [BatchRequest] and [CommitRequest].
 final class BatchResponse {
-  const BatchResponse(this.modifications, {this.writerSqliteUs = 0});
+  const BatchResponse(
+    this.modifications, {
+    this.writerSqliteUs = 0,
+    this.writeGen = 0,
+  });
 
   final TableDependencies modifications;
   final int writerSqliteUs;
+  final int writeGen;
 }
 
 // ---------------------------------------------------------------------------
@@ -355,9 +369,18 @@ void _handleExecute(_WriterState state, ExecuteRequest msg) {
   final modifications = state.txDepth > 0
       ? TableDependencies.none
       : getDirtyTableDependencies(state.dbHandle);
-  msg.replyPort.send(
-    ExecuteResponse(result, modifications, writerSqliteUs: writerSqliteUs),
+  final response = ExecuteResponse(
+    result,
+    modifications,
+    writerSqliteUs: writerSqliteUs,
   );
+  if (state.txDepth > 0) {
+    msg.replyPort.send(response);
+  } else {
+    msg.replyPort.send(
+      SingleExecuteReply(response, resqliteWriteGen(state.dbHandle)),
+    );
+  }
 }
 
 void _handleMultiExecute(_WriterState state, MultiExecuteRequest msg) {
@@ -387,7 +410,9 @@ void _handleMultiExecute(_WriterState state, MultiExecuteRequest msg) {
       outcomes.add(e);
     }
   }
-  msg.replyPort.send(MultiExecuteResponse(outcomes));
+  msg.replyPort.send(
+    MultiExecuteResponse(outcomes, writeGen: resqliteWriteGen(state.dbHandle)),
+  );
 }
 
 void _handleBatch(_WriterState state, BatchRequest msg) {
@@ -411,6 +436,7 @@ void _handleBatch(_WriterState state, BatchRequest msg) {
       BatchResponse(
         getDirtyTableDependencies(state.dbHandle),
         writerSqliteUs: writerSqliteUs,
+        writeGen: resqliteWriteGen(state.dbHandle),
       ),
     );
   }
@@ -553,6 +579,7 @@ void _handleCommit(_WriterState state, CommitRequest msg) {
       BatchResponse(
         getDirtyTableDependencies(state.dbHandle),
         writerSqliteUs: writerSqliteUs,
+        writeGen: resqliteWriteGen(state.dbHandle),
       ),
     );
   } else {

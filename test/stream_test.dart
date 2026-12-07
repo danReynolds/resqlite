@@ -416,23 +416,26 @@ void main() {
       },
     );
 
-    test('an int and a double parameter are distinct queries and streams', () async {
-      // `1 == 1.0` in Dart, but SQLite binds them as INTEGER vs REAL.
-      final intQuery = db.select('SELECT typeof(?) AS t', [1]);
-      final doubleQuery = db.select('SELECT typeof(?) AS t', [1.0]);
-      expect(intQuery == doubleQuery, isFalse);
+    test(
+      'an int and a double parameter are distinct queries and streams',
+      () async {
+        // `1 == 1.0` in Dart, but SQLite binds them as INTEGER vs REAL.
+        final intQuery = db.select('SELECT typeof(?) AS t', [1]);
+        final doubleQuery = db.select('SELECT typeof(?) AS t', [1.0]);
+        expect(intQuery == doubleQuery, isFalse);
 
-      final intProbe = _StreamProbe(intQuery.stream());
-      addTearDown(intProbe.cancel);
-      final intRows = await intProbe.event(1);
-      final doubleProbe = _StreamProbe(doubleQuery.stream());
-      addTearDown(doubleProbe.cancel);
-      final doubleRows = await doubleProbe.event(1);
+        final intProbe = _StreamProbe(intQuery.stream());
+        addTearDown(intProbe.cancel);
+        final intRows = await intProbe.event(1);
+        final doubleProbe = _StreamProbe(doubleQuery.stream());
+        addTearDown(doubleProbe.cancel);
+        final doubleRows = await doubleProbe.event(1);
 
-      expect(intRows.single['t'], 'integer');
-      expect(doubleRows.single['t'], 'real');
-      expect((await db.diagnostics()).streamLength, 2);
-    });
+        expect(intRows.single['t'], 'integer');
+        expect(doubleRows.single['t'], 'real');
+        expect((await db.diagnostics()).streamLength, 2);
+      },
+    );
 
     test('empty result stream', () async {
       final stream = db.select('SELECT * FROM items').stream();
@@ -1203,5 +1206,73 @@ void main() {
 
       await sub.cancel();
     });
+
+    test(
+      'one-pass rerun and write_gen freshness emit zero duplicates during concurrent bursts',
+      () async {
+        await db.execute(
+          'CREATE TABLE other_items (id INTEGER PRIMARY KEY, tag TEXT)',
+        );
+        await db.executeBatch('INSERT INTO items(name, value) VALUES (?, ?)', [
+          for (var i = 0; i < 60; i++) ['row_$i', 0],
+        ]);
+
+        final emissions = <int>[];
+        final initial = Completer<void>();
+        final done = Completer<void>();
+
+        final sub = db
+            .select('SELECT SUM(value) AS total FROM items')
+            .stream()
+            .listen((rows) {
+              final total = (rows.first['total'] as int?) ?? 0;
+              emissions.add(total);
+              if (!initial.isCompleted) initial.complete();
+              if (total == 45 && !done.isCompleted) done.complete();
+            });
+
+        await initial.future.timeout(const Duration(seconds: 2));
+        expect(emissions, [0]);
+
+        // First change arms the one-pass decode predictor (`lastRerunChanged`).
+        final firstUpdate = Completer<void>();
+        await db.execute('UPDATE items SET value = 1 WHERE id = 1');
+        while (emissions.length < 2) {
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        firstUpdate.complete();
+
+        // Concurrent burst mixing watched-table updates, unrelated-table writes,
+        // and a failing constraint write so write_gen freshness handles all three.
+        final futures = <Future<Object?>>[
+          for (var i = 2; i <= 45; i++)
+            db.execute('UPDATE items SET value = 1 WHERE id = ?', [i]),
+          for (var i = 0; i < 10; i++)
+            db.execute('INSERT INTO other_items(tag) VALUES (?)', ['t_$i']),
+          db
+              .execute('INSERT INTO items(id, name, value) VALUES (1, ?, ?)', [
+                'dup',
+                999,
+              ])
+              .then<Object?>((v) => v, onError: (Object e) => e),
+        ];
+        await Future.wait(futures);
+        await done.future.timeout(const Duration(seconds: 5));
+
+        // Verify strict convergence with zero duplicate consecutive emissions.
+        expect(emissions.last, 45);
+        for (var i = 1; i < emissions.length; i++) {
+          expect(emissions[i], isNot(equals(emissions[i - 1])));
+        }
+
+        // Unchanged write after armed one-pass rerun still suppresses emission.
+        final countBeforeNoop = emissions.length;
+        await db.execute('UPDATE items SET value = 1 WHERE id = 1');
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        expect(emissions.length, countBeforeNoop);
+
+        await sub.cancel();
+      },
+    );
   });
 }

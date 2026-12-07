@@ -132,6 +132,7 @@ final class SelectIfChangedRequest extends ReadRequest {
     super.parameters,
     this.lastResultHash,
     this.lastRowCount, {
+    this.decodeFirst = false,
     super.traceCorrelationId,
   });
   final int lastResultHash;
@@ -140,6 +141,10 @@ final class SelectIfChangedRequest extends ReadRequest {
   /// baseline. Compared with the fresh count alongside the result hash; a null
   /// baseline can never match, so the result is always treated as changed.
   final int? lastRowCount;
+
+  /// When true, decode and hash in a single SQLite walk instead of running a
+  /// hash-only pre-pass first.
+  final bool decodeFirst;
 }
 
 /// How large a result's *structure* (rows × columns) can grow before handing
@@ -357,11 +362,8 @@ void readerEntrypoint(List<Object> args) {
           :final parameters,
           :final lastResultHash,
           :final lastRowCount,
+          :final decodeFirst,
         ):
-          // Two-pass selectIfChanged
-          // ([EXP-075](../../../experiments/075-native-hash-selectifchanged.md)).
-          // The hash and row count are both canonical baselines, so a changed
-          // result can be reused safely by the next rerun.
           final (newHash, newRowCount, raw) = executeQueryIfChanged(
             dbHandleAddr,
             readerId,
@@ -371,6 +373,7 @@ void readerEntrypoint(List<Object> args) {
             lastRowCount,
             request.rowHint,
             request.initialRowHint,
+            decodeFirst,
           );
           sacrifice =
               !inReadTransaction && raw != null && _shouldSacrifice(raw);
@@ -636,7 +639,20 @@ RawQueryResult executeQuery(
   int? lastRowCount, [
   int rowHint = 0,
   int initialRowHint = 0,
+  bool decodeFirst = false,
 ]) => _withAcquiredStmt(handleAddr, readerId, sql, parameters, (_, stmt) {
+  if (decodeFirst) {
+    final (raw, newHash) = decodeQueryWithInitialHash(
+      stmt,
+      sql,
+      rowHint: rowHint,
+      initialRowHint: initialRowHint,
+    );
+    if (newHash == lastResultHash && raw.rowCount == lastRowCount) {
+      return (newHash, raw.rowCount, null);
+    }
+    return (newHash, raw.rowCount, raw);
+  }
   final (newHash, newRowCount) = callQueryHash(stmt);
   if (newHash == lastResultHash && newRowCount == lastRowCount) {
     return (newHash, newRowCount, null);

@@ -246,6 +246,7 @@ final class ReaderPool {
     int lastResultHash,
     int? lastRowCount, [
     int? traceCorrelationId,
+    bool decodeFirst = false,
   ]) async {
     final memory = _rowHints[sql];
     final result = await _dispatch(
@@ -254,6 +255,7 @@ final class ReaderPool {
         parameters,
         lastResultHash,
         lastRowCount,
+        decodeFirst: decodeFirst,
         traceCorrelationId: traceCorrelationId,
       ),
       memory,

@@ -395,6 +395,8 @@ struct resqlite_db {
     // whenever a row is actually modified. NULL outside of stepping.
     resqlite_cached_stmt* writer_active_entry;
     int writer_checkpoint_running;
+    // Monotonic WAL commit generation incremented in writer_wal_hook.
+    atomic_ullong write_gen;
 
     // Reader pool.
     resqlite_reader readers[MAX_READERS];
@@ -519,6 +521,11 @@ static int writer_wal_hook(
     int pages_in_wal
 ) {
     resqlite_db* sdb = (resqlite_db*)user_data;
+    // Single writer serialized by writer_mutex: relaxed load + release store
+    // avoids an atomic RMW while still publishing the new generation cleanly.
+    unsigned long long next_gen =
+        atomic_load_explicit(&sdb->write_gen, memory_order_relaxed) + 1;
+    atomic_store_explicit(&sdb->write_gen, next_gen, memory_order_release);
     if (pages_in_wal < RESQLITE_WRITER_PASSIVE_CHECKPOINT_PAGES ||
         sdb->writer_checkpoint_running) {
         return SQLITE_OK;
@@ -645,6 +652,7 @@ static resqlite_db* resqlite_open_impl(const char* path, int max_readers,
 
     resqlite_db* db = (resqlite_db*)calloc(1, sizeof(resqlite_db));
     atomic_init(&db->closed, 0);
+    atomic_init(&db->write_gen, 0);
     db->writer = writer;
     db->path = resqlite_strdup(path);
     stmt_cache_init(&db->writer_cache);
@@ -874,6 +882,11 @@ const char* resqlite_errmsg(resqlite_db* db) {
 sqlite3* resqlite_writer_handle(resqlite_db* db) {
     if (!db || atomic_load_explicit(&db->closed, memory_order_acquire)) return NULL;
     return db->writer;
+}
+
+uint64_t resqlite_write_gen(resqlite_db* db) {
+    if (!db || atomic_load_explicit(&db->closed, memory_order_acquire)) return 0;
+    return (uint64_t)atomic_load_explicit(&db->write_gen, memory_order_acquire);
 }
 
 int resqlite_exec(resqlite_db* db, const char* sql) {
