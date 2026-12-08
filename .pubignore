@@ -29,3 +29,12 @@ TODO.md
 # Tests are in the GitHub repo for contributors. Excluding them keeps
 # the pub.dev archive small and focused on the API surface.
 test/
+
+# Companion workspace packages are published independently from packages/*.
+# Excluding them prevents their prebuilt native libraries from bloating the
+# root resqlite archive.
+packages/
+
+# hook/build.dart compiles third_party/sqlite3mc/sqlite3mc_amalgamation.c;
+# the plain SQLite amalgamation is kept only for local reference/comparison.
+third_party/sqlite3/
