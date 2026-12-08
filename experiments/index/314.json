@@ -1,0 +1,7 @@
+{
+  "file": "314-binary-size-link-hygiene.md",
+  "title": "Shrink native library via Apple/Android dead-stripping, symbol hiding, and cipher pruning",
+  "impact": "Extends ELF version-script + section GC + -Bsymbolic to Android, adds Mach-O exported_symbols_list + -Wl,-dead_strip + -Wl,-x on macOS/iOS, and omits unused AEGIS/ASCON128/RC4 ciphers from sqlite3mc (retaining ChaCha20, AES-128/256-CBC, and SQLCipher). Shrinks arm64 macOS libresqlite.dylib by -13.3% (-241.1 KiB build-hook / -239.7 KiB AOT bundle), cuts __LINKEDIT -75.0%, and drops exported symbols from 413 to 72 (-82.6%) with neutral AOT perf guardrails.",
+  "status": "accepted",
+  "link": ""
+}

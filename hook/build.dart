@@ -55,20 +55,14 @@ void main(List<String> args) async {
     }
 
     // -----------------------------------------------------------------------
-    // Linux: generate a linker version script to control symbol exports.
-    //
-    // On Linux, Flutter's libgtk dependency dynamically links against the
-    // system SQLite. Without this script, our SQLite symbols can be resolved
-    // against the system library instead of ours, causing crashes.
-    //
-    // The version script exports only the symbols we use and hides everything
-    // else. Combined with -Bsymbolic, this prevents cross-library symbol
-    // resolution issues.
+    // Linux / Android: generate a linker version script to control symbol
+    // exports, enable GC of unreachable sections, and prevent symbol conflicts
+    // with system SQLite (Flutter's libgtk on Linux, Android's libsqlite.so).
     //
     // See: https://github.com/dart-lang/native/issues/2724
     // -----------------------------------------------------------------------
     String? linkerScript;
-    if (targetOS == OS.linux) {
+    if (targetOS == OS.linux || targetOS == OS.android) {
       // strlen resolves from libc through the asset's dependency chain, not
       // from our objects, so it is not an exportable symbol here.
       final exported = _resolveFfiSymbols(packageRoot, traceSqlite)
@@ -83,6 +77,27 @@ ${sorted.map((s) => '    $s;').join('\n')}
     *;
 };
 ''');
+    }
+
+    // -----------------------------------------------------------------------
+    // macOS / iOS: generate a Mach-O exported-symbols list so ld64 can strip
+    // unreachable code with -dead_strip, hide internal SQLite/cipher symbols,
+    // and shrink __LINKEDIT without colliding with system libsqlite3.dylib.
+    // Skipped in `trace_sqlite=true` dev builds so `tracelite_runtime.c`
+    // (`tlt_*`) symbols remain visible to `dlsym(RTLD_DEFAULT, ...)`.
+    // -----------------------------------------------------------------------
+    String? appleExportList;
+    if ((targetOS == OS.macOS || targetOS == OS.iOS) && !traceSqlite) {
+      final exported = _resolveFfiSymbols(packageRoot, traceSqlite)
+        ..remove('strlen');
+      final sorted = exported.toList()..sort();
+      appleExportList = outputFilePath(
+        input.outputDirectory,
+        'resqlite.exports',
+      );
+      await File(
+        appleExportList,
+      ).writeAsString('${sorted.map((s) => '_$s').join('\n')}\n');
     }
 
     // -----------------------------------------------------------------------
@@ -209,30 +224,42 @@ ${sorted.map((s) => '    $s;').join('\n')}
         'SQLITE_OMIT_TCL_VARIABLE': null,
         'SQLITE_OMIT_TRACE': null,
         'SQLITE_OMIT_UTF16': null, // we only use UTF-8 via FFI
+        // sqlite3mc: keep default ChaCha20 + AES-128/256-CBC + SQLCipher;
+        // omit unused exotic/legacy ciphers (~130 KiB) from mobile binaries.
+        'WXSQLITE3_HAVE_CIPHER_AEGIS': '0',
+        'WXSQLITE3_HAVE_CIPHER_ASCON128': '0',
+        'WXSQLITE3_HAVE_CIPHER_RC4': '0',
         if (traceSqlite) 'TRACELITE_SQLITE3_EMBEDDED': null,
       },
       flags: [
         if (targetOS == OS.windows) '/experimental:c11atomics',
 
         // ---------------------------------------------------------------
-        // Linux: prevent symbol conflicts with system SQLite.
+        // Linux / Android: prevent symbol conflicts with system SQLite
+        // and strip unreachable code sections for smaller mobile/desktop
+        // binaries.
         // ---------------------------------------------------------------
-        if (targetOS == OS.linux) ...[
+        if (targetOS == OS.linux || targetOS == OS.android) ...[
           '-Wl,-Bsymbolic',
           '-Wl,--version-script=$linkerScript',
-          // Strip unused code sections for smaller binary.
           '-ffunction-sections',
           '-fdata-sections',
           '-Wl,--gc-sections',
         ],
 
         // ---------------------------------------------------------------
-        // iOS / macOS: dylib configuration.
+        // iOS / macOS: dylib configuration + dead-strip + explicit export
+        // list (mirrors Linux/Android symbol hiding and section GC).
         // ---------------------------------------------------------------
         if (targetOS case OS.iOS || OS.macOS) ...[
           '-headerpad_max_install_names',
           '-install_name',
           '@rpath/libresqlite.dylib',
+          if (appleExportList != null) ...[
+            '-Wl,-exported_symbols_list,$appleExportList',
+            '-Wl,-dead_strip',
+            '-Wl,-x',
+          ],
         ],
       ],
       std: targetOS == OS.windows ? 'c11' : 'gnu11',
