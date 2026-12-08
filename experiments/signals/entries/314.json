@@ -1,0 +1,21 @@
+{
+  "directions": [
+    "sqlite-version-and-build-config"
+  ],
+  "outcomeClass": "accepted",
+  "outcomeReason": "performance",
+  "changedBeliefs": [
+    "Applying Mach-O exported_symbols_list + -Wl,-dead_strip + -Wl,-x on macOS/iOS (and ELF --version-script + --gc-sections + -Bsymbolic on Android) together with disabling unused AEGIS/ASCON128/RC4 ciphers in sqlite3mc shrinks libresqlite.dylib by -13.3% (-241.1 KiB) and cuts exported symbols from 413 to 72 (-82.6%) with zero runtime latency penalty and full ChaCha20/AES/SQLCipher compatibility."
+  ],
+  "claims": [
+    {
+      "id": "314.1",
+      "text": "Adding Mach-O exported_symbols_list + -Wl,-dead_strip + -Wl,-x (macOS/iOS), sharing ELF version-script + --gc-sections + -Bsymbolic with Android, and disabling WXSQLITE3_HAVE_CIPHER_AEGIS/ASCON128/RC4 reduces arm64 macOS libresqlite.dylib from 1,862,288 B to 1,615,376 B (-13.3%, -241.1 KiB; AOT bundle 1,851,584 -> 1,606,112 B, -239.7 KiB), cuts __LINKEDIT by -75.0% (131 -> 32 KiB), reduces exported symbols from 413 to 72 (-82.6%), and keeps AOT point-read guardrails neutral (pk_200_ms -0.1%, conc4x50_ms -2.1%).",
+      "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · build-hook & AOT CLI bundles (`dart build cli`) · 6 order-flipped passes (B/C/B/C/B/C) vs `main` `598ee601` · 2026-12",
+      "edges": []
+    }
+  ],
+  "nextSignals": [
+    "Keep exported symbol sets derived automatically from _resolveFfiSymbols across Linux, Android, macOS, iOS, and Windows so newly bound native functions never drift out of sync."
+  ]
+}
