@@ -1,0 +1,21 @@
+{
+  "directions": [
+    "result-transfer-shape"
+  ],
+  "outcomeClass": "accepted",
+  "outcomeReason": "performance",
+  "changedBeliefs": [
+    "Because buf_ensure doubles from 16 KiB through powers of two, 512 KiB..1 MiB selectBytes() results land on exact 1 << 20 (1 MiB) and previously failed the `<=` shrink trigger in resqlite_reader_maybe_shrink_json_buf, pinning 4 MiB across 4 readers indefinitely; switching to `<` cuts settled 4-reader json_buf by -98.4% (4,096 -> 64 KiB) with zero latency regression."
+  ],
+  "claims": [
+    {
+      "id": "310.1",
+      "text": "Changing `cap <= RESQLITE_JSON_BUF_SHRINK_TRIGGER_CAP` to `cap < RESQLITE_JSON_BUF_SHRINK_TRIGGER_CAP` in resqlite_reader_maybe_shrink_json_buf reduces settled 4-reader readerJsonBufHighWaterBytes after 10k-row selectBytes() queries from 4,096.0 KiB to 64.0 KiB (-98.4%, 6/6) while keeping 100x small selectBytes() (0.878 -> 0.875 ms, -0.3%) and 4x consecutive 10k-row selectBytes() (9.038 -> 9.077 ms, +0.4%) latency neutral.",
+      "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · 6 order-flipped passes (B/C/B/C/B/C) vs `main` `b3468ad0` · 2026-12",
+      "edges": []
+    }
+  ],
+  "nextSignals": [
+    "Paired with lazy json_buf allocation (exp 307), idle readers now stay at 0 B and readers that process 512 KiB..1 MiB payloads settle back to 16 KiB automatically."
+  ]
+}

@@ -132,5 +132,32 @@ void main() {
         expect(after.readerJsonBufHighWaterBytes, greaterThan(0));
       },
     );
+
+    test(
+      'readerJsonBufHighWaterBytes shrinks exact-1 MiB json_buf after small query',
+      () async {
+        await db.execute('CREATE TABLE big(id INTEGER PRIMARY KEY, body TEXT)');
+        final pad = 'a' * 1200;
+        // 550 rows * ~1.2 KiB JSON -> ~670 KiB payload -> buf_ensure doubles
+        // from 16 KiB through powers of two to exact 1 MiB (1 << 20).
+        await db.executeBatch('INSERT INTO big(body) VALUES (?)', [
+          for (var i = 0; i < 550; i++) ['r-$i-$pad'],
+        ]);
+
+        final large = await db.select('SELECT id, body FROM big').bytes();
+        expect(large.rowCount, equals(550));
+        final peak = await db.diagnostics();
+        expect(peak.readerJsonBufHighWaterBytes, equals(1024 * 1024));
+
+        // Follow-up small query on the same reader must trigger shrink-on-settle
+        // back to the 16 KiB floor instead of staying pinned at 1 MiB.
+        final small = await db.select('SELECT id FROM big WHERE id = ?', [
+          1,
+        ]).bytes();
+        expect(small.rowCount, equals(1));
+        final settled = await db.diagnostics();
+        expect(settled.readerJsonBufHighWaterBytes, equals(16 * 1024));
+      },
+    );
   });
 }
