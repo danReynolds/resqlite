@@ -1394,7 +1394,10 @@ int resqlite_reader_maybe_shrink_json_buf(
     if (!db || atomic_load_explicit(&db->closed, memory_order_acquire)) return 0;
     if (reader_id < 0 || reader_id >= db->reader_count) return 0;
     resqlite_reader* reader = &db->readers[reader_id];
-    if (reader->json_buf.cap <= RESQLITE_JSON_BUF_SHRINK_TRIGGER_CAP) {
+    // [EXP-310] Use `<` (not `<=`) to match the `>= 1 MB` contract: buf_ensure
+    // doubles from 16 KiB through powers of two, so 512 KiB..1 MiB results land
+    // on exact `1 << 20` and previously stayed pinned at 1 MiB per reader.
+    if (reader->json_buf.cap < RESQLITE_JSON_BUF_SHRINK_TRIGGER_CAP) {
         return reader->json_buf.cap;
     }
     if (last_used_len >= RESQLITE_JSON_BUF_LAST_LEN_GUARD) {
