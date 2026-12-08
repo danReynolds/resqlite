@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-08T05:56:56.791369",
+  "generated": "2026-12-08T21:13:14.165293",
   "metricGroups": [
     "Reads",
     "Writes",
@@ -7,140 +7,10 @@
   ],
   "releases": [
     {
-      "version": "Unreleased",
+      "version": "1.1.0",
       "date": null,
-      "sinceVersion": "1.0.0",
-      "bodyMarkdown": "",
-      "experiments": [
-        {
-          "id": "315",
-          "title": "Lazy native reader connections (1..N-1) and streamlined open_connection PRAGMAs",
-          "date": "2026-12-08",
-          "status": "accepted",
-          "summary": "Defers opening native SQLite reader connections 1..N-1 until first use on their dedicated worker isolate (keeping Reader 0 eager and all readers eager when extensions are registered) and streamlines open_connection PRAGMAs via C APIs + single-batch exec. Across 6 fresh-process AOT passes: encrypted Database.open() drops -58.7% (128.8 -> 53.2 ms, 6/6), encrypted open+first-query drops -58.5% (-75.6 ms, 6/6), encrypted open+4-way-burst drops -38.4% (-49.7 ms, 6/6 via parallel lazy open), and plaintext open+first-query drops -8.2%, with 0 ASan/UBSan/TSan issues and neutral warm guardrails.",
-          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/315-lazy-native-readers-open-pragmas.md"
-        },
-        {
-          "id": "314",
-          "title": "Shrink native library via Apple/Android dead-stripping, symbol hiding, and cipher pruning",
-          "date": "2026-12-08",
-          "status": "accepted",
-          "summary": "Extends ELF version-script + section GC + -Bsymbolic to Android, adds Mach-O exported_symbols_list + -Wl,-dead_strip + -Wl,-x on macOS/iOS, and omits unused AEGIS/ASCON128/RC4 ciphers from sqlite3mc (retaining ChaCha20, AES-128/256-CBC, and SQLCipher). Shrinks arm64 macOS libresqlite.dylib by -13.3% (-241.1 KiB build-hook / -239.7 KiB AOT bundle), cuts __LINKEDIT -75.0%, and drops exported symbols from 413 to 72 (-82.6%) with neutral AOT perf guardrails.",
-          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/314-binary-size-link-hygiene.md"
-        },
-        {
-          "id": "313",
-          "title": "Fix diagnostics NOMUTEX TOCTOU and json_buf.cap data races (ASan/UBSan/TSan)",
-          "date": "2026-12-08",
-          "status": "accepted",
-          "summary": "Hardens native/resqlite.c under ASan + UBSan + TSan: replaces the non-exclusive worker_busy check in resqlite_db_status_total with a 3-state lock-free CAS (0=idle, 1=reader, 2=diagnostics) to eliminate a reproduced SQLITE_OPEN_NOMUTEX TOCTOU race with sqlite3_step, mirrors json_buf.cap into an atomic_int for resqlite_reader_json_buf_total, and removes unused stmt_cache_lookup. 0 ASan/UBSan/TSan issues and 0 -Wall -Wextra warnings; 6-pass AOT hot-path guardrail is neutral/faster (-3.3% to -4.3%).",
-          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/313-native-sanitizer-concurrency.md"
-        },
-        {
-          "id": "312",
-          "title": "Cap encrypted reader PRAGMA cache_size at 4 MB (-4096) or 2 MB (-2048)",
-          "date": "2026-12-07",
-          "status": "rejected",
-          "summary": "Rejected (tradeoff): lowering encrypted reader PRAGMA cache_size from -8192 (8 MB) to -4096 (4 MB) or -2048 (2 MB) cut 4-reader encrypted page cache by -50.0% / -75.0% (33.7 -> 16.9 / 8.4 MiB) and peak RSS by -23.5% / -33.1%, with flat/faster scans (-3.9% / -6.2%) and 3 MB hot lookups (-7.0% / -4.5%), but regressed 15 MB random encrypted point lookups by +26.9% (4 MB) and +34.5% (2 MB) due to extra page decryption misses with mmap disabled.",
-          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/312-encrypted-reader-cache-size.md"
-        },
-        {
-          "id": "311",
-          "title": "Release writer page cache after completed passive WAL checkpoint",
-          "date": "2026-12-07",
-          "status": "accepted",
-          "summary": "Calls sqlite3_db_release_memory(db) inside writer_wal_hook once a passive WAL checkpoint (>= 500 pages) finishes draining the WAL (`rc == SQLITE_OK && n_log > 0 && n_ckpt == n_log`). Across 6-pass order-flipped AOT A/B: post-bulk writer sqlitePageCacheBytes drops -99.5% (8,462.5 -> 43.3 KiB, 6/6) and post-read/update page cache drops -88.7% plaintext (8,462.5 -> 957.0 KiB) / -80.1% encrypted (9,372.0 -> 1,866.5 KiB), with flat bulk-write latency (+1.7% plain / -0.1% enc) and faster reads (-1.8% plain / -3.1% enc).",
-          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/311-writer-post-checkpoint-shrink.md"
-        },
-        {
-          "id": "310",
-          "title": "Fix exact-1 MiB json_buf shrink-on-settle boundary",
-          "date": "2026-12-07",
-          "status": "accepted",
-          "summary": "Fixes an off-by-one (`<=` -> `<`) on RESQLITE_JSON_BUF_SHRINK_TRIGGER_CAP (1 << 20) in resqlite_reader_maybe_shrink_json_buf so power-of-two 512 KiB..1 MiB selectBytes() buffers (such as 10k-row queries) actually reclaim back to 16 KiB on settle. Across 6-pass order-flipped AOT A/B: settled 4-reader json_buf drops -98.4% (4,096 -> 64 KiB, 6/6) with neutral small (-0.3%) and consecutive large (+0.4%) selectBytes() latency.",
-          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/310-json-buf-shrink-boundary.md"
-        },
-        {
-          "id": "309",
-          "title": "Cap plaintext reader PRAGMA cache_size at 2 MB (-2048)",
-          "date": "2026-12-07",
-          "status": "rejected",
-          "summary": "Rejected (premise refuted): lowering plaintext reader PRAGMA cache_size from -8192 to -2048 saved 0.0% page_cache_kib (8,462.5 -> 8,462.5 KiB on a 50k-row DB and 8,479.5 -> 8,479.5 KiB on a 4-way 16 MB WAL scan) while slowing 4-way WAL scans by +5.2% to +11.5%. With mmap_size = 256 MB, plaintext readers already retain ~67 KiB each; nearly all ~8.4 MB page cache is on the writer.",
-          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/309-reader-cache-size.md"
-        },
-        {
-          "id": "308",
-          "title": "Chunked executeBatch and direct UTF-8 encoding for narrow batches",
-          "date": "2026-12-07",
-          "status": "accepted",
-          "summary": "Streams large executeBatch/tx.executeBatch calls in bounded chunks (<= 2,048 params / <= 512 rows per chunk inside one SQLite transaction, reusing the 64 KiB param buffer) and replaces _allocateBatchParamsGeneric with direct ASCII/UTF-8 writes across all widths. Across 6-pass AOT A/B: narrow-10k RSS delta -76.8% (36.13 -> 8.40 MB, 6/6) and peak RSS -52.8% (71.97 -> 33.95 MB, 6/6), wide-10k peak RSS -8.2% (6/6) and latency -4.1%, narrow-1k latency -16.4% (5/6), narrow-100 latency -6.1%.",
-          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/308-chunked-batch-memory.md"
-        },
-        {
-          "id": "307",
-          "title": "Lazy json_buf allocation on reader connections",
-          "date": "2026-12-07",
-          "status": "accepted",
-          "summary": "Defers allocating each reader's 16 KiB json_buf from resqlite_open to the first resqlite_query_bytes() call (+13/-6 LOC in native/resqlite.c). Across 6-pass order-flipped AOT A/B: idle readerJsonBufHighWaterBytes drops -100% (64 KiB -> 0 B, 6/6), single-reader selectBytes drops -75% (64 -> 16 KiB, 6/6), 10x open-select-close improves -11.9%, and warm selectBytes stays neutral/faster (1.77 -> 1.66 ms).",
-          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/307-lazy-json-buf.md"
-        },
-        {
-          "id": "306",
-          "title": "Dispose isolate-local native calloc buffers on worker exit and sacrifice",
-          "date": "2026-12-07",
-          "status": "accepted",
-          "summary": "Fixes an unbounded C-heap leak where worker isolates never freed per-isolate calloc buffers (_sqlUtf8Cache, _reusableParamStructBuf up to 64 KiB, cellsBuf, dependency/out-param scratch pointers) on Database.close() or Isolate.exit sacrifice. Across 6-pass AOT A/B soaks: sacrifice-soak RSS delta drops -64.2% (13.19 -> 4.72 MB, 6/6), open-close-soak RSS delta drops -67.3% (29.39 -> 9.62 MB, 6/6), 400-cycle RSS flattens at 34.8 MB vs 76.6 MB linear growth (-54.5%), with warmed point reads neutral/faster (7.98 -> 7.56 ms).",
-          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/306-isolate-native-buffer-leak.md"
-        },
-        {
-          "id": "305",
-          "title": "Bounded PRAGMA optimize=0x10002 and analysis_limit=400 on close",
-          "date": "2026-12-07",
-          "status": "accepted",
-          "summary": "Sets PRAGMA analysis_limit = 400 on writer open and runs PRAGMA optimize=0x10002 in resqlite_close (after unhooking preupdate/authorizer/wal hooks, guarded by !readonly && autocommit). Populates sqlite_stat1 even for reader-only tables without touching empty DBs (walBytes == 0 preserved); 119.9x (-99.2%, 45.38 -> 0.38 ms, 6/6) faster on skewed multi-index queries after reopen with +16 us warm-close overhead.",
-          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/305-pragma-optimize.md"
-        },
-        {
-          "id": "304",
-          "title": "Lazy reader-pool growth and parallel Reader-0/Writer spawn",
-          "date": "2026-12-07",
-          "status": "accepted",
-          "summary": "Spawns Reader 0 and Writer concurrently in Database.open and grows readers 1..readerCount-1 lazily on contention or stream fan-out, wiring ReaderPool.setOnWorkerAvailable to StreamEngine._flushQueue. Across 6-pass order-flipped AOT A/B: open-select-close -16.4% pooled (6/6), open-write-close -11.5% pooled (6/6), open-burst8-close -2.2% (neutral), warm guards neutral, and idle worker isolates drop from 5 to 2 for sequential apps.",
-          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/304-lazy-reader-pool.md"
-        },
-        {
-          "id": "303",
-          "title": "Fused ASCII check and FNV-1a hash in resqlite_step_row_hash",
-          "date": "2026-12-07",
-          "status": "accepted",
-          "summary": "Replaces the separate text_is_ascii + fnv_combine_bytes passes over SQLITE_TEXT cells in resqlite_step_row_hash with a single 8-byte SWAR pass (~28 LOC in native/resqlite.c). Across 6-pass order-flipped AOT A/B: -30.1% pooled on 64 B ASCII text (6/6), -5.9% to -6.3% on 1-32 KB ASCII text (17/18 passes), -1.5% on 4 KB UTF-8 (5/6), and neutral (-0.8%) on integers.",
-          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/303-fuse-text-hash-ascii.md"
-        },
-        {
-          "id": "302",
-          "title": "Preupdate row-key predicate filtering (archived)",
-          "date": "2026-12-07",
-          "status": "rejected",
-          "summary": "Rejected on architectural grounds despite strong AOT A/B wins (-45.1% keyed-pk, -28.7% fanout, 6/6 faster, 560/560 tests) and archived at tag archive/exp-predicate-filter (PR #332 closed): maintaining a SQL subset parser breaks resqlite's core promise of zero-SQL-parsing, 100% SQLite-native reactivity.",
-          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/302-preupdate-predicate-filter.md"
-        },
-        {
-          "id": "301",
-          "title": "MultiReadRequest microtask coalescing in db.query",
-          "date": "2026-12-07",
-          "status": "rejected",
-          "summary": "Rejected: while coalescing concurrent r.select() calls into a single MultiReadRequest won -19.5% to -23.8% on one-shot parallel-10/20, it regressed reactive stream-parallel-10 by +12.7% / +12.9% (6/6 slower in two 6-pass AOT A/B sweeps) because batching replies creates a barrier that destroys Exp 293's 2-core pipeline overlap between worker SQLite stepping and main-isolate materialization.",
-          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/301-multiread-coalescing.md"
-        },
-        {
-          "id": "300",
-          "title": "One-pass changed stream rerun with atomic write_gen freshness guard",
-          "date": "2026-12-07",
-          "status": "accepted",
-          "summary": "Resolves exp 283 §6: arms one-pass decodeQueryWithInitialHash on lastRerunChanged while an atomic write_gen counter in writer_wal_hook suppresses stale mid-burst emissions. Across 6-pass order-flipped AOT A/B: fanout -24.1% pooled (7.78 -> 5.90 ms, 6/6), fanout-wide -18.6% pooled (5.04 -> 4.10 ms, 6/6), keyed-pk/feed/writes neutral, and burst emissions drop -21.7% (fanout) and -37.5% (fanout-wide) with 0 duplicates.",
-          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/300-one-pass-rerun-write-gen.md"
-        }
-      ],
+      "bodyMarkdown": "Memory, startup, binary-size, and native concurrency-hardening release. No\nbreaking API changes — safe drop-in upgrade from `1.0.0` (companion packages\npinning `^1.0.0` remain compatible without re-release).\n\n**Wins at a glance:** **−63.6%** warm SQLite memory (`3,189 → 1,161 KiB`),\n**−97.3%** post-bulk writer page cache (`2,250 → 61.5 KiB`), **−79%** 10k\nbatch-insert RSS delta (`5.02 → 1.05 MB`), **−58.7%** encrypted cold\n`Database.open()` (`128.8 → 53.2 ms`), **−13.3%** smaller native library\n(`−241 KiB`), and **0 ASan/UBSan/TSan data races** across the C layer.\n\n### Behavior Changes\n\n- **`SqlQuery` parameter equality now distinguishes `int` from `double`** —\n  Dart treats `1 == 1.0` as equal, but SQLite binds them as `INTEGER` vs\n  `REAL`. `SqlQuery` equality, hashing, and stream deduplication now keep them\n  distinct ([#329](https://github.com/danReynolds/resqlite/pull/329)).\n- **Bounded `PRAGMA optimize=0x10002` on `Database.close()`** — writable\n  autocommit connections now run SQLite's incremental statistics pass capped by\n  `PRAGMA analysis_limit = 400` on close so multi-index queries keep optimal\n  query plans without manual `ANALYZE`\n  ([#335](https://github.com/danReynolds/resqlite/pull/335),\n  [exp 305](https://github.com/danReynolds/resqlite/blob/main/experiments/305-pragma-optimize.md)).\n- **Unused exotic/legacy `sqlite3mc` ciphers pruned from native build** —\n  `AEGIS`, `ASCON128`, and `RC4` are omitted to shrink mobile binaries; the\n  default ChaCha20 cipher plus AES-128-CBC, AES-256-CBC, and SQLCipher remain\n  enabled\n  ([#345](https://github.com/danReynolds/resqlite/pull/345),\n  [exp 314](https://github.com/danReynolds/resqlite/blob/main/experiments/314-binary-size-link-hygiene.md)).\n\n### Fixed\n\n- **Native C-heap leak on worker exit and `Isolate.exit` sacrifice** — disposed\n  isolate-local `calloc` scratch buffers (`request_cache`, `query_decoder`,\n  `resqlite_bindings`) on worker shutdown and before sacrificing a worker,\n  flattening 400-cycle sacrifice soak RSS at **34.8 MB** vs **76.6 MB** linear\n  growth (**−54.5%**) and cutting 200-cycle open/close soak RSS delta by\n  **−67.3%**\n  ([#337](https://github.com/danReynolds/resqlite/pull/337),\n  [exp 306](https://github.com/danReynolds/resqlite/blob/main/experiments/306-isolate-native-buffer-leak.md)).\n- **Exact-1 MiB `json_buf` shrink-on-settle boundary off-by-one** — fixed\n  `<=` → `<` on `RESQLITE_JSON_BUF_SHRINK_TRIGGER_CAP` (`1 << 20`) so\n  512 KiB..1 MiB `select().bytes()` buffers reclaim back to 16 KiB on settle,\n  cutting settled 4-reader `json_buf` memory by **−98.4%** (`4,096 → 64 KiB`)\n  ([#341](https://github.com/danReynolds/resqlite/pull/341),\n  [exp 310](https://github.com/danReynolds/resqlite/blob/main/experiments/310-json-buf-shrink-boundary.md)).\n- **Diagnostics `SQLITE_OPEN_NOMUTEX` TOCTOU & `json_buf.cap` data races** —\n  upgraded `readers[i].worker_busy` to a 3-state lock-free CAS (`0 = idle`,\n  `1 = reader`, `2 = diagnostics`) and mirrored `json_buf.cap` into an\n  `atomic_int`, eliminating both ThreadSanitizer-reproduced races under tight\n  concurrent `Database.diagnostics()` polling with **0 ASan/UBSan/TSan issues**\n  and zero hot-path latency regression\n  ([#344](https://github.com/danReynolds/resqlite/pull/344),\n  [exp 313](https://github.com/danReynolds/resqlite/blob/main/experiments/313-native-sanitizer-concurrency.md)).\n\n### Performance & Memory\n\n- **Lazy native reader connections (`1..N-1`) & streamlined open PRAGMAs** —\n  opens only Reader 0 eagerly when no extensions are registered, opening\n  readers `1..N-1` lazily in parallel on their dedicated worker isolates, and\n  switches `open_connection` to direct C APIs + single-batch PRAGMAs:\n  **−58.7%** (`−75.6 ms`) on encrypted cold `Database.open()` (`128.8 → 53.2 ms`),\n  **−38.4%** (`−49.7 ms`) on encrypted open + 4-way concurrent burst,\n  **−8.2%** on plaintext open + first query, and **−50%** idle schema /\n  **−37.6%** idle statement memory on single-reader workloads\n  ([#346](https://github.com/danReynolds/resqlite/pull/346),\n  [exp 315](https://github.com/danReynolds/resqlite/blob/main/experiments/315-lazy-native-readers-open-pragmas.md)).\n- **Automatic writer page-cache release after passive WAL checkpoints** —\n  calls `sqlite3_db_release_memory(db)` in `writer_wal_hook` once a passive\n  checkpoint (`>= 500` WAL pages) finishes draining the WAL\n  (`rc == SQLITE_OK && n_log > 0 && n_ckpt == n_log`): **−99.5%** post-bulk\n  writer page cache (`8,462.5 → 43.3 KiB`) and **−63.8% to −97.3%** lower SQLite\n  page cache in the release diagnostics suite with flat bulk-write throughput\n  ([#342](https://github.com/danReynolds/resqlite/pull/342),\n  [exp 311](https://github.com/danReynolds/resqlite/blob/main/experiments/311-writer-post-checkpoint-shrink.md)).\n- **Chunked large `executeBatch` & direct-encoded narrow batches** — streams\n  large `executeBatch` / `tx.executeBatch` calls in bounded chunks\n  (`<= 512` rows / `<= 2,048` params) inside one SQLite transaction while\n  reusing the 64 KiB param buffer and direct-encoding UTF-8/ASCII params:\n  **−76.8%** narrow-10k RSS delta (**−52.8% / −38 MB** peak RSS), **−79%** in\n  the release 10k batch memory suite (`5.02 → 1.05 MB`), and **−5.7% to −6.8%**\n  faster 1k–10k batch inserts\n  ([#339](https://github.com/danReynolds/resqlite/pull/339),\n  [exp 308](https://github.com/danReynolds/resqlite/blob/main/experiments/308-chunked-batch-memory.md)).\n- **Lazy `json_buf` allocation on reader connections** — defers each reader's\n  16 KiB `json_buf` until its first `select().bytes()` call: **−100%** idle\n  `json_buf` (`64 KiB → 0 B`), **−75%** single-reader `select().bytes()`, and\n  **−11.9%** faster 10× open-select-close\n  ([#338](https://github.com/danReynolds/resqlite/pull/338),\n  [exp 307](https://github.com/danReynolds/resqlite/blob/main/experiments/307-lazy-json-buf.md)).\n- **Lazy Dart reader-pool growth & parallel Reader-0 / Writer spawn** — spawns\n  only Reader 0 in parallel with Writer at open and grows additional reader\n  isolates on demand up to pool capacity\n  ([#334](https://github.com/danReynolds/resqlite/pull/334),\n  [exp 304](https://github.com/danReynolds/resqlite/blob/main/experiments/304-lazy-reader-pool.md)).\n- **One-pass changed stream rerun & atomic `write_gen` freshness guard** —\n  eliminates the redundant second query pass when reactive stream results\n  change and skips re-checks when no WAL commit occurred\n  ([#331](https://github.com/danReynolds/resqlite/pull/331),\n  [exp 300](https://github.com/danReynolds/resqlite/blob/main/experiments/300-one-pass-rerun-write-gen.md)).\n- **Fused ASCII scan & FNV-1a hash in `resqlite_step_row_hash`** — computes\n  ASCII classification and canonical stream hashes in a single pass over text\n  bytes ([#333](https://github.com/danReynolds/resqlite/pull/333),\n  [exp 303](https://github.com/danReynolds/resqlite/blob/main/experiments/303-fuse-text-hash-ascii.md)).\n- **Lazy `RowSchema` index map** — defers allocating the `HashMap` on\n  `RowSchema` until string-keyed lookup is actually used\n  ([#329](https://github.com/danReynolds/resqlite/pull/329)).\n- **Mobile & desktop native binary size and symbol isolation** — adds Mach-O\n  `exported_symbols_list` + `-Wl,-dead_strip` + `-Wl,-x` on macOS/iOS and\n  shares Linux's ELF `--version-script` + `-Bsymbolic` + `--gc-sections` with\n  Android: **−13.3%** (`−241 KiB`) smaller `libresqlite.dylib`, **−75.0%**\n  smaller `__LINKEDIT`, and **−82.6%** fewer exported symbols (`413 → 72`)\n  ([#345](https://github.com/danReynolds/resqlite/pull/345),\n  [exp 314](https://github.com/danReynolds/resqlite/blob/main/experiments/314-binary-size-link-hygiene.md)).\n\n### Packaging & CI\n\n- **~77% smaller `pub.dev` package archive** — excluded sibling workspace\n  `packages/` prebuilt binaries and unused `third_party/sqlite3/` amalgamation\n  via `.pubignore`.\n- **Cross-platform CI** — full `dart analyze --fatal-infos` and `dart test`\n  matrix now runs on macOS arm64, Ubuntu x86_64, and Windows x86_64 MSVC\n  ([#330](https://github.com/danReynolds/resqlite/pull/330)).",
+      "experiments": [],
       "deltas": []
     },
     {
