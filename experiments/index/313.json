@@ -1,0 +1,7 @@
+{
+  "file": "313-native-sanitizer-concurrency.md",
+  "title": "Fix diagnostics NOMUTEX TOCTOU and json_buf.cap data races (ASan/UBSan/TSan)",
+  "impact": "Hardens native/resqlite.c under ASan + UBSan + TSan: replaces the non-exclusive worker_busy check in resqlite_db_status_total with a 3-state lock-free CAS (0=idle, 1=reader, 2=diagnostics) to eliminate a reproduced SQLITE_OPEN_NOMUTEX TOCTOU race with sqlite3_step, mirrors json_buf.cap into an atomic_int for resqlite_reader_json_buf_total, and removes unused stmt_cache_lookup. 0 ASan/UBSan/TSan issues and 0 -Wall -Wextra warnings; 6-pass AOT hot-path guardrail is neutral/faster (-3.3% to -4.3%).",
+  "status": "accepted",
+  "link": ""
+}
