@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-08T00:27:35.149971",
+  "generated": "2026-12-08T04:03:34.278663",
   "runs": [
     {
       "id": "baseline-before-authorizer-hooks",
@@ -31182,6 +31182,19 @@
       "approach": "- Prototyped setting `PRAGMA cache_size = -2048` for `read_only` plaintext\n  connections in `open_connection`.\n- Measured SQLite diagnostics (`sqlitePageCacheBytes`, `sqliteTotalBytes`,\n  `walBytes`) and read latency across two 6-pass order-flipped AOT sweeps:\n  1. 50k-row (~24 MB) DB + 4k WAL updates + 4-way random PK reads and category scans.\n  2. 4-way concurrent full-table scan over a 16 MB uncheckpointed WAL.",
       "results": "- Workload 1 (50k-row DB + 16 MB WAL):\n  - `page_cache_kib`: `8,462.5 → 8,462.5 KiB` (**+0.0%**, 0/6)\n  - `sqlite_total_kib`: `8,503.5 → 8,503.5 KiB` (**+0.0%**, 0/6)\n- Workload 2 (4-way concurrent 16 MB WAL scan):\n  - `page_cache_kib`: `8,479.5 → 8,479.5 KiB` (**+0.0%**, 0/6)\n  - `cold_ms`: `28.69 → 31.99 ms` (**+11.5% slower**, 1/6)\n  - `warm_ms`: `13.12 → 13.80 ms` (**+5.2% slower**, 2/6)\n\nThe premise was refuted: with `PRAGMA mmap_size = 256 MB` active, plaintext\nreaders barely populate their per-connection `pcache` (~67 KiB each even across\na 16 MB WAL scan). Virtually all of the ~8.4 MB `page_cache_kib` belongs to\nthe single writer connection, so lowering reader `cache_size` to `-2048` saves\n0 KiB while slightly regressing 4-way WAL scans (+5.2% to +11.5%).",
       "reasoning": "Rejected and discarded without merging. Do not lower plaintext reader\n`PRAGMA cache_size` expecting memory savings while `mmap_size = 256 MB` is\nenabled; the ~8 MB page-cache footprint lives on the writer connection, not\nthe readers."
+    },
+    {
+      "id": "310",
+      "title": "Fix exact-1 MiB json_buf shrink-on-settle boundary",
+      "date": "2026-12-07",
+      "status": "accepted",
+      "summary": "Fixes an off-by-one (`<=` -> `<`) on RESQLITE_JSON_BUF_SHRINK_TRIGGER_CAP (1 << 20) in resqlite_reader_maybe_shrink_json_buf so power-of-two 512 KiB..1 MiB selectBytes() buffers (such as 10k-row queries) actually reclaim back to 16 KiB on settle. Across 6-pass order-flipped AOT A/B: settled 4-reader json_buf drops -98.4% (4,096 -> 64 KiB, 6/6) with neutral small (-0.3%) and consecutive large (+0.4%) selectBytes() latency.",
+      "commit": null,
+      "problem": "[Experiment 183](183-json-buf-retention-audit.md) added `resqlite_reader_maybe_shrink_json_buf`\nin [`native/resqlite.c`](../native/resqlite.c) with a documented `>= 1 MB`\n(`RESQLITE_JSON_BUF_SHRINK_TRIGGER_CAP = 1 << 20`) trigger to shrink oversized\nreader JSON buffers back to 16 KiB once a small query runs. However, the guard\nchecked `reader->json_buf.cap <= RESQLITE_JSON_BUF_SHRINK_TRIGGER_CAP` instead\nof `<`.\n\nBecause `buf_ensure` grows by doubling from 16 KiB (`16 -> 32 -> 64 -> 128 ->\n256 -> 512 -> 1024 KiB`), every `select().bytes()` result between 512 KiB and\n1 MiB (including the standard 10k-row ~580 KiB query) landed on exact `1 << 20`\nand skipped the shrink check forever — retaining 4 MiB across 4 readers even\nafter small queries ran.",
+      "hypothesis": "Changing `<=` to `<` in `resqlite_reader_maybe_shrink_json_buf` aligns the code\nwith the `>= 1 MB` contract and reclaims exact-1 MiB reader buffers back to\n16 KiB on settle (`4,096 -> 64 KiB` across 4 readers, −98.4%) with zero\nregression on small or consecutive large `select().bytes()` calls.",
+      "approach": "- [`native/resqlite.c`](../native/resqlite.c): changed `<=` to `<` on\n  `RESQLITE_JSON_BUF_SHRINK_TRIGGER_CAP` in `resqlite_reader_maybe_shrink_json_buf`.\n- [`test/diagnostics_test.dart`](../test/diagnostics_test.dart): added a\n  deterministic regression test asserting that an exact-1 MiB `json_buf`\n  shrinks back to 16 KiB after a small `select().bytes()` query.",
+      "results": "6-pass order-flipped AOT A/B (`b3468ad0` vs candidate):\n\n- `peak_kib` (4-way concurrent 10k-row `selectBytes()`): `4,096.0 → 4,096.0 KiB` (+0.0%)\n- `settled_kib` (after 16 small `selectBytes()`): `4,096.0 → 64.0 KiB` (**−98.4%**, **6/6 wins**)\n- `small_100x_ms` (100× 20-row `selectBytes()`): `0.878 → 0.875 ms` (−0.3%, neutral)\n- `large_4x_ms` (4× consecutive 10k-row `selectBytes()`): `9.038 → 9.077 ms` (+0.4%, neutral)",
+      "reasoning": "Accepted. A 1-character off-by-one fix that reclaims up to 4 MiB of pinned\nnative JSON buffers across the 4-reader pool with zero latency regression."
     }
   ],
   "tracked": [

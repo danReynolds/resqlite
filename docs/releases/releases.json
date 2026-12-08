@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-08T00:27:39.949997",
+  "generated": "2026-12-08T04:03:37.462887",
   "metricGroups": [
     "Reads",
     "Writes",
@@ -12,6 +12,14 @@
       "sinceVersion": "1.0.0",
       "bodyMarkdown": "",
       "experiments": [
+        {
+          "id": "310",
+          "title": "Fix exact-1 MiB json_buf shrink-on-settle boundary",
+          "date": "2026-12-07",
+          "status": "accepted",
+          "summary": "Fixes an off-by-one (`<=` -> `<`) on RESQLITE_JSON_BUF_SHRINK_TRIGGER_CAP (1 << 20) in resqlite_reader_maybe_shrink_json_buf so power-of-two 512 KiB..1 MiB selectBytes() buffers (such as 10k-row queries) actually reclaim back to 16 KiB on settle. Across 6-pass order-flipped AOT A/B: settled 4-reader json_buf drops -98.4% (4,096 -> 64 KiB, 6/6) with neutral small (-0.3%) and consecutive large (+0.4%) selectBytes() latency.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/310-json-buf-shrink-boundary.md"
+        },
         {
           "id": "309",
           "title": "Cap plaintext reader PRAGMA cache_size at 2 MB (-2048)",
@@ -2335,7 +2343,7 @@
           "date": "2026-04-09",
           "status": "accepted",
           "summary": "Keeps the fast transport shape intact while materially improving main-isolate `Map` operations",
-          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/032-row-map-facade.md"
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/032-completer-sync.md"
         },
         {
           "id": "031",
