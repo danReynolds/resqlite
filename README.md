@@ -59,7 +59,7 @@ Visit the [project site](https://danreynolds.github.io/resqlite/) to browse inte
 
 ```yaml
 dependencies:
-  resqlite: ^1.0.0
+  resqlite: ^1.1.0
 ```
 
 Or via the CLI:
@@ -244,7 +244,7 @@ each extension on the writer and reader connections in that database pool.
 
 ```yaml
 dependencies:
-  resqlite: ^1.0.0
+  resqlite: ^1.1.0
   resqlite_vector: ^0.1.4
   resqlite_js: ^0.1.4
 ```

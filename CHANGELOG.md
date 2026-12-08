@@ -1,3 +1,128 @@
+## 1.1.0
+
+Memory, startup, binary-size, and native concurrency-hardening release. No
+breaking API changes — safe drop-in upgrade from `1.0.0` (companion packages
+pinning `^1.0.0` remain compatible without re-release).
+
+**Wins at a glance:** **−63.6%** warm SQLite memory (`3,189 → 1,161 KiB`),
+**−97.3%** post-bulk writer page cache (`2,250 → 61.5 KiB`), **−79%** 10k
+batch-insert RSS delta (`5.02 → 1.05 MB`), **−58.7%** encrypted cold
+`Database.open()` (`128.8 → 53.2 ms`), **−13.3%** smaller native library
+(`−241 KiB`), and **0 ASan/UBSan/TSan data races** across the C layer.
+
+### Behavior Changes
+
+- **`SqlQuery` parameter equality now distinguishes `int` from `double`** —
+  Dart treats `1 == 1.0` as equal, but SQLite binds them as `INTEGER` vs
+  `REAL`. `SqlQuery` equality, hashing, and stream deduplication now keep them
+  distinct ([#329](https://github.com/danReynolds/resqlite/pull/329)).
+- **Bounded `PRAGMA optimize=0x10002` on `Database.close()`** — writable
+  autocommit connections now run SQLite's incremental statistics pass capped by
+  `PRAGMA analysis_limit = 400` on close so multi-index queries keep optimal
+  query plans without manual `ANALYZE`
+  ([#335](https://github.com/danReynolds/resqlite/pull/335),
+  [exp 305](https://github.com/danReynolds/resqlite/blob/main/experiments/305-pragma-optimize.md)).
+- **Unused exotic/legacy `sqlite3mc` ciphers pruned from native build** —
+  `AEGIS`, `ASCON128`, and `RC4` are omitted to shrink mobile binaries; the
+  default ChaCha20 cipher plus AES-128-CBC, AES-256-CBC, and SQLCipher remain
+  enabled
+  ([#345](https://github.com/danReynolds/resqlite/pull/345),
+  [exp 314](https://github.com/danReynolds/resqlite/blob/main/experiments/314-binary-size-link-hygiene.md)).
+
+### Fixed
+
+- **Native C-heap leak on worker exit and `Isolate.exit` sacrifice** — disposed
+  isolate-local `calloc` scratch buffers (`request_cache`, `query_decoder`,
+  `resqlite_bindings`) on worker shutdown and before sacrificing a worker,
+  flattening 400-cycle sacrifice soak RSS at **34.8 MB** vs **76.6 MB** linear
+  growth (**−54.5%**) and cutting 200-cycle open/close soak RSS delta by
+  **−67.3%**
+  ([#337](https://github.com/danReynolds/resqlite/pull/337),
+  [exp 306](https://github.com/danReynolds/resqlite/blob/main/experiments/306-isolate-native-buffer-leak.md)).
+- **Exact-1 MiB `json_buf` shrink-on-settle boundary off-by-one** — fixed
+  `<=` → `<` on `RESQLITE_JSON_BUF_SHRINK_TRIGGER_CAP` (`1 << 20`) so
+  512 KiB..1 MiB `select().bytes()` buffers reclaim back to 16 KiB on settle,
+  cutting settled 4-reader `json_buf` memory by **−98.4%** (`4,096 → 64 KiB`)
+  ([#341](https://github.com/danReynolds/resqlite/pull/341),
+  [exp 310](https://github.com/danReynolds/resqlite/blob/main/experiments/310-json-buf-shrink-boundary.md)).
+- **Diagnostics `SQLITE_OPEN_NOMUTEX` TOCTOU & `json_buf.cap` data races** —
+  upgraded `readers[i].worker_busy` to a 3-state lock-free CAS (`0 = idle`,
+  `1 = reader`, `2 = diagnostics`) and mirrored `json_buf.cap` into an
+  `atomic_int`, eliminating both ThreadSanitizer-reproduced races under tight
+  concurrent `Database.diagnostics()` polling with **0 ASan/UBSan/TSan issues**
+  and zero hot-path latency regression
+  ([#344](https://github.com/danReynolds/resqlite/pull/344),
+  [exp 313](https://github.com/danReynolds/resqlite/blob/main/experiments/313-native-sanitizer-concurrency.md)).
+
+### Performance & Memory
+
+- **Lazy native reader connections (`1..N-1`) & streamlined open PRAGMAs** —
+  opens only Reader 0 eagerly when no extensions are registered, opening
+  readers `1..N-1` lazily in parallel on their dedicated worker isolates, and
+  switches `open_connection` to direct C APIs + single-batch PRAGMAs:
+  **−58.7%** (`−75.6 ms`) on encrypted cold `Database.open()` (`128.8 → 53.2 ms`),
+  **−38.4%** (`−49.7 ms`) on encrypted open + 4-way concurrent burst,
+  **−8.2%** on plaintext open + first query, and **−50%** idle schema /
+  **−37.6%** idle statement memory on single-reader workloads
+  ([#346](https://github.com/danReynolds/resqlite/pull/346),
+  [exp 315](https://github.com/danReynolds/resqlite/blob/main/experiments/315-lazy-native-readers-open-pragmas.md)).
+- **Automatic writer page-cache release after passive WAL checkpoints** —
+  calls `sqlite3_db_release_memory(db)` in `writer_wal_hook` once a passive
+  checkpoint (`>= 500` WAL pages) finishes draining the WAL
+  (`rc == SQLITE_OK && n_log > 0 && n_ckpt == n_log`): **−99.5%** post-bulk
+  writer page cache (`8,462.5 → 43.3 KiB`) and **−63.8% to −97.3%** lower SQLite
+  page cache in the release diagnostics suite with flat bulk-write throughput
+  ([#342](https://github.com/danReynolds/resqlite/pull/342),
+  [exp 311](https://github.com/danReynolds/resqlite/blob/main/experiments/311-writer-post-checkpoint-shrink.md)).
+- **Chunked large `executeBatch` & direct-encoded narrow batches** — streams
+  large `executeBatch` / `tx.executeBatch` calls in bounded chunks
+  (`<= 512` rows / `<= 2,048` params) inside one SQLite transaction while
+  reusing the 64 KiB param buffer and direct-encoding UTF-8/ASCII params:
+  **−76.8%** narrow-10k RSS delta (**−52.8% / −38 MB** peak RSS), **−79%** in
+  the release 10k batch memory suite (`5.02 → 1.05 MB`), and **−5.7% to −6.8%**
+  faster 1k–10k batch inserts
+  ([#339](https://github.com/danReynolds/resqlite/pull/339),
+  [exp 308](https://github.com/danReynolds/resqlite/blob/main/experiments/308-chunked-batch-memory.md)).
+- **Lazy `json_buf` allocation on reader connections** — defers each reader's
+  16 KiB `json_buf` until its first `select().bytes()` call: **−100%** idle
+  `json_buf` (`64 KiB → 0 B`), **−75%** single-reader `select().bytes()`, and
+  **−11.9%** faster 10× open-select-close
+  ([#338](https://github.com/danReynolds/resqlite/pull/338),
+  [exp 307](https://github.com/danReynolds/resqlite/blob/main/experiments/307-lazy-json-buf.md)).
+- **Lazy Dart reader-pool growth & parallel Reader-0 / Writer spawn** — spawns
+  only Reader 0 in parallel with Writer at open and grows additional reader
+  isolates on demand up to pool capacity
+  ([#334](https://github.com/danReynolds/resqlite/pull/334),
+  [exp 304](https://github.com/danReynolds/resqlite/blob/main/experiments/304-lazy-reader-pool.md)).
+- **One-pass changed stream rerun & atomic `write_gen` freshness guard** —
+  eliminates the redundant second query pass when reactive stream results
+  change and skips re-checks when no WAL commit occurred
+  ([#331](https://github.com/danReynolds/resqlite/pull/331),
+  [exp 300](https://github.com/danReynolds/resqlite/blob/main/experiments/300-one-pass-rerun-write-gen.md)).
+- **Fused ASCII scan & FNV-1a hash in `resqlite_step_row_hash`** — computes
+  ASCII classification and canonical stream hashes in a single pass over text
+  bytes ([#333](https://github.com/danReynolds/resqlite/pull/333),
+  [exp 303](https://github.com/danReynolds/resqlite/blob/main/experiments/303-fuse-text-hash-ascii.md)).
+- **Lazy `RowSchema` index map** — defers allocating the `HashMap` on
+  `RowSchema` until string-keyed lookup is actually used
+  ([#329](https://github.com/danReynolds/resqlite/pull/329)).
+- **Mobile & desktop native binary size and symbol isolation** — adds Mach-O
+  `exported_symbols_list` + `-Wl,-dead_strip` + `-Wl,-x` on macOS/iOS and
+  shares Linux's ELF `--version-script` + `-Bsymbolic` + `--gc-sections` with
+  Android: **−13.3%** (`−241 KiB`) smaller `libresqlite.dylib`, **−75.0%**
+  smaller `__LINKEDIT`, and **−82.6%** fewer exported symbols (`413 → 72`)
+  ([#345](https://github.com/danReynolds/resqlite/pull/345),
+  [exp 314](https://github.com/danReynolds/resqlite/blob/main/experiments/314-binary-size-link-hygiene.md)).
+
+### Packaging & CI
+
+- **~77% smaller `pub.dev` package archive** — excluded sibling workspace
+  `packages/` prebuilt binaries and unused `third_party/sqlite3/` amalgamation
+  via `.pubignore`.
+- **Cross-platform CI** — full `dart analyze --fatal-infos` and `dart test`
+  matrix now runs on macOS arm64, Ubuntu x86_64, and Windows x86_64 MSVC
+  ([#330](https://github.com/danReynolds/resqlite/pull/330)).
+
 ## 1.0.0
 
 First stable release introducing the unified `Query<T>` API for reusable,
