@@ -17,6 +17,7 @@ Community-submitted benchmark results across different hardware.
 
 | Device | CPU | OS | Dart | Date | By | Result File |
 |---|---|---|---|---|---|---|
+| MacBook Pro 14" | M1 Pro 10c | macOS 27.2 | 3.14 | 2026-12-07 | @danReynolds | 2026-12-07T19-07-23-MacBook Pro 14in.md |
 | MacBook Pro 14" | M1 Pro 10c | macOS 27.2 | 3.14 | 2026-12-07 | @danReynolds | 2026-12-07T17-25-43-MacBook Pro 14in.md |
 | MacBook Pro 14" | M1 Pro 10c | macOS 27.2 | 3.14 | 2026-12-06 | @danReynolds | 2026-12-06T15-02-29-1.0.0.md |
 | MacBook Pro 14" | M1 Pro 10c | macOS 26.2 | 3.11 | 2026-04-30 | @danReynolds | 2026-04-30T14-17-01-MacBook Pro 14in.md |
