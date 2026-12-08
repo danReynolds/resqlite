@@ -414,6 +414,9 @@ struct resqlite_db {
 
     char setup_error[512];
     char* path;
+    // Copied encryption key hex (NULL when unencrypted) so lazy native reader
+    // connections 1..N-1 can open on demand; securely wiped in resqlite_close.
+    char* encryption_key_hex;
 };
 
 #define RESQLITE_WRITER_PASSIVE_CHECKPOINT_PAGES 500
@@ -610,19 +613,23 @@ static sqlite3* open_connection(const char* path, int read_only,
             return NULL;
         }
 
-        // Probe to force page decryption and verify the key is correct.
-        rc = sqlite3_exec(db, "SELECT count(*) FROM sqlite_master", NULL, NULL, NULL);
-        if (rc != SQLITE_OK) {
-            sqlite3_close_v2(db);
-            return NULL;
+        // Probe on the writer to force page decryption and fail fast on a
+        // wrong key. Read-only readers open right after with the same verified
+        // key and derive their key on first schema/page read.
+        if (!read_only) {
+            rc = sqlite3_exec(db, "SELECT count(*) FROM sqlite_master", NULL, NULL, NULL);
+            if (rc != SQLITE_OK) {
+                sqlite3_close_v2(db);
+                return NULL;
+            }
         }
     }
 
     // WAL mode is required — the entire reader/writer architecture depends
-    // on it for concurrent reads during writes. sqlite3_exec returns
-    // SQLITE_OK even if the mode wasn't changed (the current mode is
-    // returned as a result row), so we must verify the actual value.
-    {
+    // on it for concurrent reads during writes. Verify once on the writer;
+    // read-only readers open the same file immediately after and observe WAL
+    // automatically without re-running PRAGMA journal_mode = WAL.
+    if (!read_only) {
         int wal_ok = 0;
         rc = sqlite3_exec(db, "PRAGMA journal_mode = WAL", _wal_check_cb, &wal_ok, NULL);
         if (rc != SQLITE_OK || !wal_ok) {
@@ -630,36 +637,81 @@ static sqlite3* open_connection(const char* path, int read_only,
             return NULL;
         }
     }
-    sqlite3_exec(db, "PRAGMA busy_timeout = 5000", NULL, NULL, NULL);
-    sqlite3_exec(db, "PRAGMA mmap_size = 268435456", NULL, NULL, NULL);  // 256 MB
-    sqlite3_exec(db, "PRAGMA cache_size = -8192", NULL, NULL, NULL);    // 8 MB
-    sqlite3_exec(db, "PRAGMA temp_store = MEMORY", NULL, NULL, NULL);
-    // FKs default off in SQLite. Turn on for every connection so cascades
-    // and constraints behave as users coming from other ORMs expect. Users
-    // who need it off (e.g. mid-migration) can run
-    // `PRAGMA foreign_keys = OFF` on the writer.
-    sqlite3_exec(db, "PRAGMA foreign_keys = ON", NULL, NULL, NULL);
+
+    // Direct C APIs avoid SQLite parser overhead for busy_timeout and
+    // wal_autocheckpoint. temp_store=MEMORY (SQLITE_TEMP_STORE=2) and
+    // synchronous=NORMAL (SQLITE_DEFAULT_WAL_SYNCHRONOUS=1) are already
+    // compiled-in defaults. Remaining PRAGMAs execute in a single batch.
+    sqlite3_busy_timeout(db, 5000);
     if (read_only) {
-        // Readers should never trigger auto-checkpoints.
-        sqlite3_exec(db, "PRAGMA wal_autocheckpoint = 0", NULL, NULL, NULL);
+        sqlite3_exec(
+            db,
+            "PRAGMA mmap_size=268435456;"
+            "PRAGMA cache_size=-8192;"
+            "PRAGMA foreign_keys=ON",
+            NULL, NULL, NULL
+        );
     } else {
-        // Writer: resqlite installs its own passive checkpoint scheduler via
-        // sqlite3_wal_hook() in resqlite_open(), so disable SQLite's built-in
-        // autocheckpoint to avoid two independent schedulers fighting.
-        sqlite3_exec(db, "PRAGMA wal_autocheckpoint = 0", NULL, NULL, NULL);
-        sqlite3_exec(db, "PRAGMA journal_size_limit = 67108864", NULL, NULL, NULL);  // 64 MB
-        // Bound PRAGMA optimize / ANALYZE scans so planner stats stay cheap
-        // even on large production tables.
-        sqlite3_exec(db, "PRAGMA analysis_limit = 400", NULL, NULL, NULL);
+        // Writer: disable SQLite's built-in autocheckpoint so our passive
+        // checkpoint hook (writer_wal_hook) is the sole scheduler.
+        sqlite3_wal_autocheckpoint(db, 0);
+        sqlite3_exec(
+            db,
+            "PRAGMA mmap_size=268435456;"
+            "PRAGMA cache_size=-8192;"
+            "PRAGMA foreign_keys=ON;"
+            "PRAGMA journal_size_limit=67108864;"
+            "PRAGMA analysis_limit=400",
+            NULL, NULL, NULL
+        );
     }
-    // synchronous=NORMAL is set automatically by SQLITE_DEFAULT_WAL_SYNCHRONOUS=1
-    // for all connections in WAL mode — no PRAGMA needed.
 
     return db;
 }
 
+static void resqlite_secure_wipe(char* s) {
+    if (!s) return;
+    volatile unsigned char* p = (volatile unsigned char*)s;
+    while (*p) *p++ = 0;
+}
+
+// Open and initialize a single reader slot (`db->readers[idx]`). Safe to call
+// eagerly at open time or lazily on first use from that reader's dedicated
+// worker isolate (which already holds `worker_busy == 1`).
+static int open_reader_slot(resqlite_db* db, int idx) {
+    resqlite_reader* reader = &db->readers[idx];
+    if (reader->db) return 1;
+
+    sqlite3* rdb = open_connection(db->path, 1, db->encryption_key_hex);
+    if (!rdb) return 0;
+
+    sqlite3_set_authorizer(rdb, authorizer_callback, &reader->authz_ctx);
+
+    if (sqlite3_prepare_v3(rdb, "BEGIN DEFERRED", -1,
+                           SQLITE_PREPARE_PERSISTENT,
+                           &reader->tx_begin_stmt, NULL) != SQLITE_OK ||
+        sqlite3_prepare_v3(rdb, "ROLLBACK", -1,
+                           SQLITE_PREPARE_PERSISTENT,
+                           &reader->tx_rollback_stmt, NULL) != SQLITE_OK) {
+        if (reader->tx_begin_stmt) {
+            sqlite3_finalize(reader->tx_begin_stmt);
+            reader->tx_begin_stmt = NULL;
+        }
+        if (reader->tx_rollback_stmt) {
+            sqlite3_finalize(reader->tx_rollback_stmt);
+            reader->tx_rollback_stmt = NULL;
+        }
+        sqlite3_close_v2(rdb);
+        return 0;
+    }
+
+    reader->db = rdb;
+    return 1;
+}
+
 static resqlite_db* resqlite_open_impl(const char* path, int max_readers,
-                                       const char* encryption_key_hex) {
+                                       const char* encryption_key_hex,
+                                       int eager_readers) {
     // Required when compiled with SQLITE_OMIT_AUTOINIT — call once before
     // any other SQLite API. Subsequent calls are harmless no-ops.
     sqlite3_initialize();
@@ -676,6 +728,9 @@ static resqlite_db* resqlite_open_impl(const char* path, int max_readers,
     atomic_init(&db->write_gen, 0);
     db->writer = writer;
     db->path = resqlite_strdup(path);
+    if (encryption_key_hex != NULL && encryption_key_hex[0] != '\0') {
+        db->encryption_key_hex = resqlite_strdup(encryption_key_hex);
+    }
     stmt_cache_init(&db->writer_cache);
     resqlite_dirty_set_init(&db->dirty_tables);
     resqlite_column_set_init(&db->dirty_columns);
@@ -702,74 +757,43 @@ static resqlite_db* resqlite_open_impl(const char* path, int max_readers,
 
     // [EXP-106](../experiments/106-column-level-deps.md): install authorizer on
     // the writer to capture which columns each prepared DML stmt could modify.
-    // The authorizer fires inside `sqlite3_prepare_v3`; we drain
-    // `writer_authz_scratch` into the cached stmt entry as soon as prepare
-    // returns. With `track_writes` set on the writer, SQLITE_READ events are
-    // ignored; read dependencies are captured by the reader authorizers below.
     db->writer_authz_ctx.tables = NULL;
     db->writer_authz_ctx.columns = &db->writer_authz_scratch;
     db->writer_authz_ctx.track_writes = 1;
     sqlite3_set_authorizer(writer, authorizer_callback, &db->writer_authz_ctx);
 
-    // Open reader connections with authorizer hooks for dependency tracking.
-    // Use reader_count as the insertion index so successful readers are
-    // packed contiguously — no gaps if an earlier open/init fails.
-    db->reader_count = 0;
+    // Initialize metadata for all reader slots. Open Reader 0 eagerly so the
+    // warm initial reader isolate (exp 304) has a ready handle; readers
+    // 1..max_readers-1 open lazily on first use unless extensions require
+    // eager registration while sqlite3_auto_extension is active.
     for (int i = 0; i < max_readers; i++) {
-        sqlite3* rdb = open_connection(path, 1, encryption_key_hex);
-        if (!rdb) continue;
+        stmt_cache_init(&db->readers[i].cache);
+        resqlite_read_set_init(&db->readers[i].read_tables);
+        resqlite_column_set_init(&db->readers[i].read_columns);
+        db->readers[i].last_entry = NULL;
+        db->readers[i].in_use = 0;
+        atomic_init(&db->readers[i].json_buf_cap, 0);
+        atomic_init(&db->readers[i].worker_busy, 0);
+        db->readers[i].authz_ctx.tables = &db->readers[i].read_tables;
+        db->readers[i].authz_ctx.columns = &db->readers[i].read_columns;
+        db->readers[i].authz_ctx.track_writes = 0;
+    }
 
-        int idx = db->reader_count;
-        db->readers[idx].db = rdb;
-        stmt_cache_init(&db->readers[idx].cache);
-        resqlite_read_set_init(&db->readers[idx].read_tables);
-        resqlite_column_set_init(&db->readers[idx].read_columns);
-        db->readers[idx].last_entry = NULL;
-        // [EXP-307] Leave json_buf unallocated (NULL/0/0 from calloc) until
-        // the first resqlite_query_bytes() call on this reader so databases
-        // that never use selectBytes() retain 0 bytes of JSON buffer memory.
-        db->readers[idx].in_use = 0;
-        atomic_init(&db->readers[idx].json_buf_cap, 0);
-        atomic_init(&db->readers[idx].worker_busy, 0);
-
-        // Install authorizer to capture read dependencies (table + column).
-        // The context lives inline on the reader so its address is stable
-        // across the connection's lifetime — sqlite3_set_authorizer stores
-        // the pointer for the duration of the connection.
-        db->readers[idx].authz_ctx.tables = &db->readers[idx].read_tables;
-        db->readers[idx].authz_ctx.columns = &db->readers[idx].read_columns;
-        db->readers[idx].authz_ctx.track_writes = 0;
-        sqlite3_set_authorizer(rdb, authorizer_callback,
-                               &db->readers[idx].authz_ctx);
-
-        if (sqlite3_prepare_v3(rdb, "BEGIN DEFERRED", -1,
-                               SQLITE_PREPARE_PERSISTENT,
-                               &db->readers[idx].tx_begin_stmt, NULL) !=
-                SQLITE_OK ||
-            sqlite3_prepare_v3(rdb, "ROLLBACK", -1,
-                               SQLITE_PREPARE_PERSISTENT,
-                               &db->readers[idx].tx_rollback_stmt, NULL) !=
-                SQLITE_OK) {
-            if (db->readers[idx].tx_begin_stmt) {
-                sqlite3_finalize(db->readers[idx].tx_begin_stmt);
-                db->readers[idx].tx_begin_stmt = NULL;
+    if (eager_readers) {
+        db->reader_count = 0;
+        for (int i = 0; i < max_readers; i++) {
+            if (open_reader_slot(db, db->reader_count)) {
+                db->reader_count++;
             }
-            if (db->readers[idx].tx_rollback_stmt) {
-                sqlite3_finalize(db->readers[idx].tx_rollback_stmt);
-                db->readers[idx].tx_rollback_stmt = NULL;
-            }
-            if (db->readers[idx].json_buf.data) {
-                free(db->readers[idx].json_buf.data);
-                db->readers[idx].json_buf.data = NULL;
-                db->readers[idx].json_buf.cap = 0;
-                db->readers[idx].json_buf.len = 0;
-            }
-            sqlite3_close_v2(rdb);
-            db->readers[idx].db = NULL;
-            continue;
         }
-
-        db->reader_count++;
+    } else {
+        // Open Reader 0 eagerly; slots 1..max_readers-1 stay NULL until their
+        // dedicated reader isolate executes its first query.
+        if (open_reader_slot(db, 0)) {
+            db->reader_count = max_readers;
+        } else {
+            db->reader_count = 0;
+        }
     }
 
     return db;
@@ -790,7 +814,7 @@ resqlite_db* resqlite_open_with_extensions(
 ) {
     if (extension_count < 0) return NULL;
     if (extension_count == 0) {
-        return resqlite_open_impl(path, max_readers, encryption_key_hex);
+        return resqlite_open_impl(path, max_readers, encryption_key_hex, 0);
     }
     if (!extension_entrypoints) return NULL;
 
@@ -835,7 +859,7 @@ resqlite_db* resqlite_open_with_extensions(
 
     resqlite_db* db = NULL;
     if (rc == SQLITE_OK) {
-        db = resqlite_open_impl(path, max_readers, encryption_key_hex);
+        db = resqlite_open_impl(path, max_readers, encryption_key_hex, 1);
     }
 
     for (int i = 0; i < unique_count; i++) {
@@ -868,7 +892,7 @@ void resqlite_close(resqlite_db* db) {
         resqlite_read_set_free(&db->readers[i].read_tables);
         resqlite_column_set_free(&db->readers[i].read_columns);
         if (db->readers[i].json_buf.data) free(db->readers[i].json_buf.data);
-        sqlite3_close_v2(db->readers[i].db);
+        if (db->readers[i].db) sqlite3_close_v2(db->readers[i].db);
     }
 
     // Close writer.
@@ -897,6 +921,10 @@ void resqlite_close(resqlite_db* db) {
     sqlite3_mutex_free(db->writer_mutex);
     sqlite3_mutex_free(db->pool_mutex);
     free(db->path);
+    if (db->encryption_key_hex) {
+        resqlite_secure_wipe(db->encryption_key_hex);
+        free(db->encryption_key_hex);
+    }
     free(db);
 }
 
@@ -1011,6 +1039,11 @@ int resqlite_run_connection_setup(
     if (scope == RESQLITE_SETUP_SCOPE_ALL ||
         scope == RESQLITE_SETUP_SCOPE_READERS) {
         for (int i = 0; i < db->reader_count; i++) {
+            if (!db->readers[i].db && !open_reader_slot(db, i)) {
+                set_setup_error_message(
+                    db, "reader", i, "failed to open reader connection");
+                return SQLITE_CANTOPEN;
+            }
             rc = run_setup_sql(db->readers[i].db, sql, params, param_count);
             if (rc != SQLITE_OK) {
                 if (rc == SQLITE_MISUSE) {
@@ -1080,6 +1113,10 @@ int resqlite_reader_tx_begin(resqlite_db* db, int reader_id) {
     if (reader_id < 0 || reader_id >= db->reader_count) {
         return SQLITE_MISUSE;
     }
+    if (RESQLITE_UNLIKELY(!db->readers[reader_id].db) &&
+        !open_reader_slot(db, reader_id)) {
+        return SQLITE_CANTOPEN;
+    }
     return run_cached_tx_stmt(db->readers[reader_id].tx_begin_stmt);
 }
 
@@ -1088,6 +1125,9 @@ int resqlite_reader_tx_rollback(resqlite_db* db, int reader_id) {
         return SQLITE_MISUSE;
     }
     if (reader_id < 0 || reader_id >= db->reader_count) {
+        return SQLITE_MISUSE;
+    }
+    if (!db->readers[reader_id].db) {
         return SQLITE_MISUSE;
     }
     return run_cached_tx_stmt(db->readers[reader_id].tx_rollback_stmt);
@@ -1586,6 +1626,11 @@ int resqlite_db_status_total(
             if (rc == SQLITE_OK) rc = SQLITE_BUSY;
             continue;
         }
+        if (!db->readers[i].db) {
+            atomic_store_explicit(&db->readers[i].worker_busy, 0,
+                                  memory_order_release);
+            continue;
+        }
 
         current = 0;
         highwater = 0;
@@ -1815,6 +1860,11 @@ sqlite3_stmt* resqlite_stmt_acquire(
         return NULL;
     }
     resqlite_reader* reader = &db->readers[reader_idx];
+    if (RESQLITE_UNLIKELY(!reader->db) && !open_reader_slot(db, reader_idx)) {
+        release_reader(db, reader_idx);
+        *out_reader = -1;
+        return NULL;
+    }
 
     int rc;
     resqlite_cached_stmt* entry =
@@ -1857,6 +1907,9 @@ sqlite3_stmt* resqlite_stmt_acquire_on(
     if (!db || atomic_load_explicit(&db->closed, memory_order_acquire)) return NULL;
     if (reader_id < 0 || reader_id >= db->reader_count) return NULL;
     resqlite_reader* reader = &db->readers[reader_id];
+    if (RESQLITE_UNLIKELY(!reader->db) && !open_reader_slot(db, reader_id)) {
+        return NULL;
+    }
 
     int rc;
     resqlite_cached_stmt* entry =
@@ -2165,6 +2218,12 @@ int resqlite_query_bytes(
         return SQLITE_BUSY;
     }
     resqlite_reader* reader = &db->readers[reader_id];
+    if (RESQLITE_UNLIKELY(!reader->db) && !open_reader_slot(db, reader_id)) {
+        *out_buf = NULL;
+        *out_len = 0;
+        *out_row_count = 0;
+        return SQLITE_CANTOPEN;
+    }
 
     int rc;
     resqlite_cached_stmt* entry =

@@ -256,32 +256,30 @@ void main() {
 
       final closeFuture = pool.close();
 
-      await Future.wait(parkedReadExpectations)
-          .timeout(const Duration(seconds: 5));
+      await Future.wait(
+        parkedReadExpectations,
+      ).timeout(const Duration(seconds: 5));
 
       expect(await inFlight, hasLength(1));
       await closeFuture;
     });
 
-    test(
-      'select works correctly after stream setup (selectWithDeps)',
-      () async {
-        await _seed(db, 100);
+    test('select works correctly after stream setup (selectWithDeps)', () async {
+      await _seed(db, 100);
 
-        // Stream setup uses selectWithDeps internally.
-        final stream = db.select('SELECT * FROM items WHERE category = ?', [
-          'cat_0',
-        ]).stream();
-        final first = await stream.first;
-        expect(first, hasLength(10));
+      // Stream setup uses selectWithDeps internally.
+      final stream = db.select('SELECT * FROM items WHERE category = ?', [
+        'cat_0',
+      ]).stream();
+      final first = await stream.first;
+      expect(first, hasLength(10));
 
-        // Regular selects should still work after selectWithDeps exercised the pool.
-        final rows = await db.select('SELECT * FROM items WHERE category = ?', [
-          'cat_1',
-        ]).get();
-        expect(rows, hasLength(10));
-      },
-    );
+      // Regular selects should still work after selectWithDeps exercised the pool.
+      final rows = await db.select('SELECT * FROM items WHERE category = ?', [
+        'cat_1',
+      ]).get();
+      expect(rows, hasLength(10));
+    });
 
     // -----------------------------------------------------------------
     // Correctness under write pressure
@@ -671,6 +669,46 @@ void main() {
           }
         },
       );
+
+      test('lazily opened native readers inherit expected PRAGMAs and handle '
+          'concurrent encrypted bursts', () async {
+        await _seed(db, 20);
+        // Fan out across all reader slots to open lazy native readers 1..N-1.
+        final cacheSizes = await Future.wait([
+          for (var i = 0; i < 8; i++) db.select('PRAGMA cache_size').get(),
+        ]);
+        for (final rows in cacheSizes) {
+          expect(rows.single['cache_size'], -8192);
+        }
+        final fks = await Future.wait([
+          for (var i = 0; i < 8; i++) db.select('PRAGMA foreign_keys').get(),
+        ]);
+        for (final rows in fks) {
+          expect(rows.single['foreign_keys'], 1);
+        }
+
+        // Also verify encrypted DB opens lazily and handles 4-way concurrent
+        // bursts across readers 1..3 cleanly.
+        const key = '0123456789abcdef0123456789abcdef';
+        final encPath = '${tempDir.path}/lazy_enc.db';
+        final encDb = await Database.open(encPath, encryptionKey: key);
+        addTearDown(encDb.close);
+        await encDb.execute(
+          'CREATE TABLE enc_items(id INTEGER PRIMARY KEY, v TEXT)',
+        );
+        await encDb.executeBatch('INSERT INTO enc_items(v) VALUES (?)', [
+          for (var i = 0; i < 20; i++) ['val_$i'],
+        ]);
+        final burst = await Future.wait([
+          for (var i = 0; i < 8; i++)
+            encDb.select('SELECT id, v FROM enc_items WHERE id = ?', [
+              i + 1,
+            ]).get(),
+        ]);
+        for (var i = 0; i < 8; i++) {
+          expect(burst[i].single['v'], 'val_$i');
+        }
+      });
     });
   });
 }

@@ -1,0 +1,7 @@
+{
+  "file": "315-lazy-native-readers-open-pragmas.md",
+  "title": "Lazy native reader connections (1..N-1) and streamlined open_connection PRAGMAs",
+  "impact": "Defers opening native SQLite reader connections 1..N-1 until first use on their dedicated worker isolate (keeping Reader 0 eager and all readers eager when extensions are registered) and streamlines open_connection PRAGMAs via C APIs + single-batch exec. Across 6 fresh-process AOT passes: encrypted Database.open() drops -58.7% (128.8 -> 53.2 ms, 6/6), encrypted open+first-query drops -58.5% (-75.6 ms, 6/6), encrypted open+4-way-burst drops -38.4% (-49.7 ms, 6/6 via parallel lazy open), and plaintext open+first-query drops -8.2%, with 0 ASan/UBSan/TSan issues and neutral warm guardrails.",
+  "status": "accepted",
+  "link": ""
+}
