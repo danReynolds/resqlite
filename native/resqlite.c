@@ -532,13 +532,23 @@ static int writer_wal_hook(
     }
 
     sdb->writer_checkpoint_running = 1;
+    int n_log = 0;
+    int n_ckpt = 0;
     int rc = sqlite3_wal_checkpoint_v2(
         db,
         db_name,
         SQLITE_CHECKPOINT_PASSIVE,
-        NULL,
-        NULL
+        &n_log,
+        &n_ckpt
     );
+    // [EXP-311] Release clean writer page-cache pages once a passive
+    // checkpoint drains the WAL (>= 500 WAL pages) so up to 8 MB of writer
+    // pcache does not stay pinned indefinitely after a bulk sync or migration.
+    // Gated on `n_ckpt == n_log` so a reader pinning the WAL cannot cause
+    // repeated cache eviction on every subsequent commit.
+    if (rc == SQLITE_OK && n_log > 0 && n_ckpt == n_log) {
+        sqlite3_db_release_memory(db);
+    }
     sdb->writer_checkpoint_running = 0;
 
     // PASSIVE checkpoints can legitimately report BUSY if readers pin the WAL.
