@@ -831,8 +831,8 @@
       "beliefs": {
         "note": "Generated from entries[].claims — record new claims in your own signals/entries/NNN.json; never edit this block.",
         "coverage": {
-          "entriesWithClaims": 6,
-          "entriesInDirection": 6
+          "entriesWithClaims": 7,
+          "entriesInDirection": 7
         },
         "live": [
           {
@@ -882,6 +882,12 @@
             "source": "305",
             "text": "Setting PRAGMA analysis_limit = 400 on writer open and running PRAGMA optimize=0x10002 in resqlite_close (after unhooking preupdate, authorizer, and wal hooks) populates sqlite_stat1 automatically, switching a skewed 2-index 20k-row query from idx_active to idx_user for a -99.2% (119.9x, 45.377 -> 0.379 ms, 6/6) speedup on reopen while keeping first close neutral (2.868 -> 2.838 ms), warm close at +16 us (0.225 -> 0.241 ms), and empty DB walBytes at 0.",
             "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · 6 order-flipped passes (B/C/B/C/B/C) vs `main` `5343d955` · PR #335 (`0039ec9a`) · 2026-12"
+          },
+          {
+            "id": "309.1",
+            "source": "309",
+            "text": "Lowering plaintext reader PRAGMA cache_size from -8192 to -2048 saves 0.0% sqlitePageCacheBytes across both a 50k-row 24 MB DB (8,462.5 -> 8,462.5 KiB, 0/6) and a 4-way concurrent 16 MB WAL scan (8,479.5 -> 8,479.5 KiB, 0/6) while regressing 4-way WAL scan latency by +11.5% cold (28.69 -> 31.99 ms, 1/6) and +5.2% warm (13.12 -> 13.80 ms, 2/6).",
+            "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · two 6-pass order-flipped sweeps (B/C/B/C/B/C) vs `main` `92f49c03` · 2026-12"
           }
         ]
       }
@@ -6882,6 +6888,27 @@
       ],
       "nextSignals": [
         "Batch parameter encoding now stays within the 64 KiB reusable native buffer regardless of row count; remaining executeBatch RSS comes from Dart SendPort copying the caller's List<List<Object?>> envelope to the writer isolate."
+      ]
+    },
+    "309": {
+      "directions": [
+        "sqlite-version-and-build-config"
+      ],
+      "outcomeClass": "rejected",
+      "outcomeReason": "premise_refuted",
+      "changedBeliefs": [
+        "With PRAGMA mmap_size = 256 MB active, plaintext reader connections do NOT accumulate 4 x 8 MB = 32 MB of duplicate SQLite page caches even during 4-way concurrent scans over a 16 MB uncheckpointed WAL (~67 KiB per reader). Virtually all of the ~8.4 MB sqlitePageCacheBytes lives on the single writer connection, so lowering reader cache_size from -8192 to -2048 saves 0 KiB while regressing 4-way WAL scans by +5.2% to +11.5%."
+      ],
+      "claims": [
+        {
+          "id": "309.1",
+          "text": "Lowering plaintext reader PRAGMA cache_size from -8192 to -2048 saves 0.0% sqlitePageCacheBytes across both a 50k-row 24 MB DB (8,462.5 -> 8,462.5 KiB, 0/6) and a 4-way concurrent 16 MB WAL scan (8,479.5 -> 8,479.5 KiB, 0/6) while regressing 4-way WAL scan latency by +11.5% cold (28.69 -> 31.99 ms, 1/6) and +5.2% warm (13.12 -> 13.80 ms, 2/6).",
+          "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · two 6-pass order-flipped sweeps (B/C/B/C/B/C) vs `main` `92f49c03` · 2026-12",
+          "edges": []
+        }
+      ],
+      "nextSignals": [
+        "Any future SQLite page-cache memory reduction must target the writer connection (or encrypted connections where mmap is disabled), not plaintext reader cache_size."
       ]
     }
   }

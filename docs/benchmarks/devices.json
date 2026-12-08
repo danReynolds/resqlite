@@ -1,6 +1,2998 @@
 {
-  "generated": "2026-12-07T23:53:57.686069",
+  "generated": "2026-12-08T00:27:38.120774",
   "devices": [
+    {
+      "name": "MacBook Pro 14\"",
+      "cpu": "M1 Pro 10c",
+      "os": "macOS 27.2",
+      "dart": "3.14",
+      "date": "2026-12-07",
+      "by": "@danReynolds",
+      "environment": {
+        "cwd": "/Users/dan/Coding/resqlite-v1-query-api",
+        "hostname": "macbookpro.lan",
+        "os": "macos",
+        "osVersion": "Version 27.2.1 (Build 26B131)",
+        "dartVersion": "3.14.0",
+        "runtime": "dart-vm",
+        "executable": "/Users/dan/Coding/flutter_arm64/bin/cache/dart-sdk/bin/dart",
+        "resolvedExecutable": "/Users/dan/Coding/flutter_arm64/bin/cache/dart-sdk/bin/dart",
+        "script": "file:///Users/dan/Coding/resqlite-v1-query-api/benchmark/run_release.dart",
+        "processors": 10,
+        "ci": false,
+        "githubActions": false,
+        "gitSha": "9975972402c9d58fdb25d5866f4db43dc2fadd42",
+        "gitBranch": "docs/exp309-and-memory-benchmarks",
+        "gitDirty": false,
+        "peerVersions": {
+          "drift": "2.35.4",
+          "sqlite3": "3.9.3",
+          "sqlite_async": "0.14.8"
+        },
+        "benchmarkMode": "release",
+        "includeSlow": false,
+        "skipMemory": false
+      },
+      "benchmarks": [
+        {
+          "key": "Select → Maps / 10 rows",
+          "title": "Select → Maps",
+          "subtitle": "10 rows",
+          "entries": [
+            {
+              "library": "resqlite select()",
+              "values": [
+                0.013,
+                0.023,
+                0.002,
+                0.005
+              ]
+            },
+            {
+              "library": "sqlite3 select()",
+              "values": [
+                0.012,
+                0.013,
+                0.012,
+                0.013
+              ]
+            },
+            {
+              "library": "sqlite_async select()",
+              "values": [
+                0.032,
+                0.046,
+                0.002,
+                0.003
+              ]
+            },
+            {
+              "library": "drift select()",
+              "values": [
+                0.034,
+                0.054,
+                0.002,
+                0.003
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Select → Maps / 100 rows",
+          "title": "Select → Maps",
+          "subtitle": "100 rows",
+          "entries": [
+            {
+              "library": "resqlite select()",
+              "values": [
+                0.035,
+                0.055,
+                0.007,
+                0.011
+              ]
+            },
+            {
+              "library": "sqlite3 select()",
+              "values": [
+                0.082,
+                0.084,
+                0.082,
+                0.084
+              ]
+            },
+            {
+              "library": "sqlite_async select()",
+              "values": [
+                0.087,
+                0.149,
+                0.015,
+                0.018
+              ]
+            },
+            {
+              "library": "drift select()",
+              "values": [
+                0.122,
+                0.151,
+                0.013,
+                0.014
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Select → Maps / 1000 rows",
+          "title": "Select → Maps",
+          "subtitle": "1000 rows",
+          "entries": [
+            {
+              "library": "resqlite select()",
+              "values": [
+                0.28,
+                0.33,
+                0.057,
+                0.064
+              ]
+            },
+            {
+              "library": "sqlite3 select()",
+              "values": [
+                0.776,
+                0.845,
+                0.776,
+                0.845
+              ]
+            },
+            {
+              "library": "sqlite_async select()",
+              "values": [
+                0.669,
+                0.798,
+                0.145,
+                0.163
+              ]
+            },
+            {
+              "library": "drift select()",
+              "values": [
+                0.993,
+                1.133,
+                0.121,
+                0.128
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Select → Maps / 10000 rows",
+          "title": "Select → Maps",
+          "subtitle": "10000 rows",
+          "entries": [
+            {
+              "library": "resqlite select()",
+              "values": [
+                3.374,
+                11.776,
+                0.582,
+                1.24
+              ]
+            },
+            {
+              "library": "sqlite3 select()",
+              "values": [
+                8.265,
+                11.901,
+                8.265,
+                11.901
+              ]
+            },
+            {
+              "library": "sqlite_async select()",
+              "values": [
+                15.58,
+                21.621,
+                2.865,
+                4.58
+              ]
+            },
+            {
+              "library": "drift select()",
+              "values": [
+                18.646,
+                31.346,
+                1.603,
+                3.335
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Select → JSON Bytes / 10 rows",
+          "title": "Select → JSON Bytes",
+          "subtitle": "10 rows",
+          "entries": [
+            {
+              "library": "resqlite + jsonEncode",
+              "values": [
+                0.025,
+                0.029,
+                0.018,
+                0.021
+              ]
+            },
+            {
+              "library": "sqlite3 + jsonEncode",
+              "values": [
+                0.038,
+                0.179,
+                0.038,
+                0.179
+              ]
+            },
+            {
+              "library": "sqlite_async + jsonEncode",
+              "values": [
+                0.072,
+                0.264,
+                0.022,
+                0.117
+              ]
+            },
+            {
+              "library": "drift + jsonEncode",
+              "values": [
+                0.049,
+                0.109,
+                0.019,
+                0.031
+              ]
+            },
+            {
+              "library": "resqlite selectBytes()",
+              "values": [
+                0.008,
+                0.012,
+                0.0,
+                0.001
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Select → JSON Bytes / 100 rows",
+          "title": "Select → JSON Bytes",
+          "subtitle": "100 rows",
+          "entries": [
+            {
+              "library": "resqlite + jsonEncode",
+              "values": [
+                0.226,
+                0.32,
+                0.186,
+                0.286
+              ]
+            },
+            {
+              "library": "sqlite3 + jsonEncode",
+              "values": [
+                0.251,
+                0.258,
+                0.251,
+                0.258
+              ]
+            },
+            {
+              "library": "sqlite_async + jsonEncode",
+              "values": [
+                0.275,
+                0.533,
+                0.188,
+                0.39
+              ]
+            },
+            {
+              "library": "drift + jsonEncode",
+              "values": [
+                0.442,
+                0.953,
+                0.209,
+                0.539
+              ]
+            },
+            {
+              "library": "resqlite selectBytes()",
+              "values": [
+                0.043,
+                0.06,
+                0.001,
+                0.002
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Select → JSON Bytes / 1000 rows",
+          "title": "Select → JSON Bytes",
+          "subtitle": "1000 rows",
+          "entries": [
+            {
+              "library": "resqlite + jsonEncode",
+              "values": [
+                3.076,
+                4.225,
+                2.662,
+                3.627
+              ]
+            },
+            {
+              "library": "sqlite3 + jsonEncode",
+              "values": [
+                4.76,
+                5.874,
+                4.76,
+                5.874
+              ]
+            },
+            {
+              "library": "sqlite_async + jsonEncode",
+              "values": [
+                4.613,
+                6.932,
+                3.137,
+                4.535
+              ]
+            },
+            {
+              "library": "drift + jsonEncode",
+              "values": [
+                7.038,
+                13.449,
+                4.651,
+                8.354
+              ]
+            },
+            {
+              "library": "resqlite selectBytes()",
+              "values": [
+                0.571,
+                1.296,
+                0.007,
+                0.042
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Select → JSON Bytes / 10000 rows",
+          "title": "Select → JSON Bytes",
+          "subtitle": "10000 rows",
+          "entries": [
+            {
+              "library": "resqlite + jsonEncode",
+              "values": [
+                42.715,
+                53.222,
+                28.0,
+                42.291
+              ]
+            },
+            {
+              "library": "sqlite3 + jsonEncode",
+              "values": [
+                45.484,
+                76.68,
+                45.484,
+                76.68
+              ]
+            },
+            {
+              "library": "sqlite_async + jsonEncode",
+              "values": [
+                51.313,
+                65.038,
+                33.019,
+                42.963
+              ]
+            },
+            {
+              "library": "drift + jsonEncode",
+              "values": [
+                51.851,
+                78.401,
+                30.806,
+                43.411
+              ]
+            },
+            {
+              "library": "resqlite selectBytes()",
+              "values": [
+                6.202,
+                8.566,
+                0.019,
+                0.119
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Select → JSON Bytes / Large payload (~650KB)",
+          "title": "Select → JSON Bytes",
+          "subtitle": "Large payload (~650KB)",
+          "entries": [
+            {
+              "library": "resqlite selectBytes()",
+              "values": [
+                0.47,
+                1.054,
+                0.003,
+                0.021
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Schema Shapes (1000 rows) / Narrow (2 cols: id + int)",
+          "title": "Schema Shapes (1000 rows)",
+          "subtitle": "Narrow (2 cols: id + int)",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                0.116,
+                0.404,
+                0.029,
+                0.125
+              ]
+            },
+            {
+              "library": "sqlite3",
+              "values": [
+                0.371,
+                0.668,
+                0.371,
+                0.668
+              ]
+            },
+            {
+              "library": "sqlite_async",
+              "values": [
+                0.368,
+                0.722,
+                0.096,
+                0.419
+              ]
+            },
+            {
+              "library": "drift",
+              "values": [
+                0.671,
+                1.21,
+                0.057,
+                0.202
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Schema Shapes (1000 rows) / Wide (20 cols: mixed types)",
+          "title": "Schema Shapes (1000 rows)",
+          "subtitle": "Wide (20 cols: mixed types)",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                1.169,
+                1.968,
+                0.315,
+                0.598
+              ]
+            },
+            {
+              "library": "sqlite3",
+              "values": [
+                1.979,
+                5.078,
+                1.979,
+                5.078
+              ]
+            },
+            {
+              "library": "sqlite_async",
+              "values": [
+                1.698,
+                3.61,
+                0.445,
+                1.006
+              ]
+            },
+            {
+              "library": "drift",
+              "values": [
+                2.234,
+                4.146,
+                0.334,
+                0.517
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Schema Shapes (1000 rows) / Text-heavy (4 long TEXT cols)",
+          "title": "Schema Shapes (1000 rows)",
+          "subtitle": "Text-heavy (4 long TEXT cols)",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                0.557,
+                1.144,
+                0.076,
+                0.221
+              ]
+            },
+            {
+              "library": "sqlite3",
+              "values": [
+                1.181,
+                2.003,
+                1.181,
+                2.003
+              ]
+            },
+            {
+              "library": "sqlite_async",
+              "values": [
+                1.077,
+                2.69,
+                0.176,
+                0.488
+              ]
+            },
+            {
+              "library": "drift",
+              "values": [
+                2.366,
+                3.63,
+                0.135,
+                0.412
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Schema Shapes (1000 rows) / Numeric-heavy (5 numeric cols)",
+          "title": "Schema Shapes (1000 rows)",
+          "subtitle": "Numeric-heavy (5 numeric cols)",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                0.299,
+                0.491,
+                0.073,
+                0.116
+              ]
+            },
+            {
+              "library": "sqlite3",
+              "values": [
+                0.761,
+                1.452,
+                0.761,
+                1.452
+              ]
+            },
+            {
+              "library": "sqlite_async",
+              "values": [
+                0.711,
+                1.105,
+                0.18,
+                0.268
+              ]
+            },
+            {
+              "library": "drift",
+              "values": [
+                1.384,
+                2.276,
+                0.137,
+                0.469
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Schema Shapes (1000 rows) / Nullable (50% NULLs)",
+          "title": "Schema Shapes (1000 rows)",
+          "subtitle": "Nullable (50% NULLs)",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                0.751,
+                1.479,
+                0.194,
+                0.318
+              ]
+            },
+            {
+              "library": "sqlite3",
+              "values": [
+                1.319,
+                2.235,
+                1.319,
+                2.235
+              ]
+            },
+            {
+              "library": "sqlite_async",
+              "values": [
+                1.217,
+                2.647,
+                0.235,
+                0.606
+              ]
+            },
+            {
+              "library": "drift",
+              "values": [
+                1.711,
+                2.406,
+                0.178,
+                0.508
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Scaling (10 → 20,000 rows) / 10 rows",
+          "title": "Scaling (10 → 20,000 rows)",
+          "subtitle": "10 rows",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                0.026,
+                0.045,
+                0.004,
+                0.01
+              ]
+            },
+            {
+              "library": "sqlite3",
+              "values": [
+                0.012,
+                0.013,
+                0.012,
+                0.013
+              ]
+            },
+            {
+              "library": "sqlite_async",
+              "values": [
+                0.051,
+                0.229,
+                0.003,
+                0.013
+              ]
+            },
+            {
+              "library": "drift",
+              "values": [
+                0.046,
+                0.264,
+                0.002,
+                0.008
+              ]
+            },
+            {
+              "library": "resqlite + jsonEncode",
+              "values": [
+                0.032,
+                0.056,
+                0.032,
+                0.056
+              ]
+            },
+            {
+              "library": "sqlite3 + jsonEncode",
+              "values": [
+                0.03,
+                0.03,
+                0.03,
+                0.03
+              ]
+            },
+            {
+              "library": "sqlite_async + jsonEncode",
+              "values": [
+                0.048,
+                0.05,
+                0.048,
+                0.05
+              ]
+            },
+            {
+              "library": "drift + jsonEncode",
+              "values": [
+                0.071,
+                0.157,
+                0.071,
+                0.157
+              ]
+            },
+            {
+              "library": "resqlite selectBytes()",
+              "values": [
+                0.015,
+                0.049,
+                0.015,
+                0.049
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Scaling (10 → 20,000 rows) / 50 rows",
+          "title": "Scaling (10 → 20,000 rows)",
+          "subtitle": "50 rows",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                0.019,
+                0.023,
+                0.003,
+                0.004
+              ]
+            },
+            {
+              "library": "sqlite3",
+              "values": [
+                0.043,
+                0.155,
+                0.043,
+                0.155
+              ]
+            },
+            {
+              "library": "sqlite_async",
+              "values": [
+                0.093,
+                0.33,
+                0.008,
+                0.046
+              ]
+            },
+            {
+              "library": "drift",
+              "values": [
+                0.211,
+                0.582,
+                0.011,
+                0.027
+              ]
+            },
+            {
+              "library": "resqlite + jsonEncode",
+              "values": [
+                0.108,
+                0.133,
+                0.108,
+                0.133
+              ]
+            },
+            {
+              "library": "sqlite3 + jsonEncode",
+              "values": [
+                0.126,
+                0.127,
+                0.126,
+                0.127
+              ]
+            },
+            {
+              "library": "sqlite_async + jsonEncode",
+              "values": [
+                0.142,
+                0.194,
+                0.142,
+                0.194
+              ]
+            },
+            {
+              "library": "drift + jsonEncode",
+              "values": [
+                0.165,
+                0.214,
+                0.165,
+                0.214
+              ]
+            },
+            {
+              "library": "resqlite selectBytes()",
+              "values": [
+                0.028,
+                0.04,
+                0.028,
+                0.04
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Scaling (10 → 20,000 rows) / 100 rows",
+          "title": "Scaling (10 → 20,000 rows)",
+          "subtitle": "100 rows",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                0.038,
+                0.136,
+                0.009,
+                0.026
+              ]
+            },
+            {
+              "library": "sqlite3",
+              "values": [
+                0.081,
+                0.082,
+                0.081,
+                0.082
+              ]
+            },
+            {
+              "library": "sqlite_async",
+              "values": [
+                0.084,
+                0.087,
+                0.013,
+                0.013
+              ]
+            },
+            {
+              "library": "drift",
+              "values": [
+                0.109,
+                0.114,
+                0.01,
+                0.01
+              ]
+            },
+            {
+              "library": "resqlite + jsonEncode",
+              "values": [
+                0.202,
+                0.245,
+                0.202,
+                0.245
+              ]
+            },
+            {
+              "library": "sqlite3 + jsonEncode",
+              "values": [
+                0.25,
+                0.257,
+                0.25,
+                0.257
+              ]
+            },
+            {
+              "library": "sqlite_async + jsonEncode",
+              "values": [
+                0.259,
+                0.335,
+                0.259,
+                0.335
+              ]
+            },
+            {
+              "library": "drift + jsonEncode",
+              "values": [
+                0.296,
+                0.341,
+                0.296,
+                0.341
+              ]
+            },
+            {
+              "library": "resqlite selectBytes()",
+              "values": [
+                0.042,
+                0.071,
+                0.042,
+                0.071
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Scaling (10 → 20,000 rows) / 500 rows",
+          "title": "Scaling (10 → 20,000 rows)",
+          "subtitle": "500 rows",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                0.147,
+                0.153,
+                0.029,
+                0.032
+              ]
+            },
+            {
+              "library": "sqlite3",
+              "values": [
+                0.385,
+                0.567,
+                0.385,
+                0.567
+              ]
+            },
+            {
+              "library": "sqlite_async",
+              "values": [
+                0.342,
+                0.761,
+                0.063,
+                0.143
+              ]
+            },
+            {
+              "library": "drift",
+              "values": [
+                0.468,
+                0.889,
+                0.047,
+                0.078
+              ]
+            },
+            {
+              "library": "resqlite + jsonEncode",
+              "values": [
+                0.969,
+                1.92,
+                0.969,
+                1.92
+              ]
+            },
+            {
+              "library": "sqlite3 + jsonEncode",
+              "values": [
+                1.276,
+                2.232,
+                1.276,
+                2.232
+              ]
+            },
+            {
+              "library": "sqlite_async + jsonEncode",
+              "values": [
+                1.251,
+                3.581,
+                1.251,
+                3.581
+              ]
+            },
+            {
+              "library": "drift + jsonEncode",
+              "values": [
+                1.404,
+                2.676,
+                1.404,
+                2.676
+              ]
+            },
+            {
+              "library": "resqlite selectBytes()",
+              "values": [
+                0.145,
+                0.199,
+                0.145,
+                0.199
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Scaling (10 → 20,000 rows) / 1000 rows",
+          "title": "Scaling (10 → 20,000 rows)",
+          "subtitle": "1000 rows",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                0.345,
+                0.59,
+                0.062,
+                0.146
+              ]
+            },
+            {
+              "library": "sqlite3",
+              "values": [
+                1.353,
+                2.357,
+                1.353,
+                2.357
+              ]
+            },
+            {
+              "library": "sqlite_async",
+              "values": [
+                1.734,
+                2.521,
+                0.173,
+                0.454
+              ]
+            },
+            {
+              "library": "drift",
+              "values": [
+                1.865,
+                3.578,
+                0.103,
+                0.384
+              ]
+            },
+            {
+              "library": "resqlite + jsonEncode",
+              "values": [
+                1.966,
+                6.297,
+                1.966,
+                6.297
+              ]
+            },
+            {
+              "library": "sqlite3 + jsonEncode",
+              "values": [
+                3.544,
+                7.926,
+                3.544,
+                7.926
+              ]
+            },
+            {
+              "library": "sqlite_async + jsonEncode",
+              "values": [
+                2.805,
+                7.692,
+                2.805,
+                7.692
+              ]
+            },
+            {
+              "library": "drift + jsonEncode",
+              "values": [
+                3.341,
+                8.956,
+                3.341,
+                8.956
+              ]
+            },
+            {
+              "library": "resqlite selectBytes()",
+              "values": [
+                0.285,
+                0.741,
+                0.285,
+                0.741
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Scaling (10 → 20,000 rows) / 2000 rows",
+          "title": "Scaling (10 → 20,000 rows)",
+          "subtitle": "2000 rows",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                0.574,
+                1.39,
+                0.12,
+                0.367
+              ]
+            },
+            {
+              "library": "sqlite3",
+              "values": [
+                2.413,
+                4.532,
+                2.413,
+                4.532
+              ]
+            },
+            {
+              "library": "sqlite_async",
+              "values": [
+                1.884,
+                3.78,
+                0.272,
+                0.943
+              ]
+            },
+            {
+              "library": "drift",
+              "values": [
+                2.6,
+                5.745,
+                0.208,
+                0.694
+              ]
+            },
+            {
+              "library": "resqlite + jsonEncode",
+              "values": [
+                5.155,
+                10.375,
+                5.155,
+                10.375
+              ]
+            },
+            {
+              "library": "sqlite3 + jsonEncode",
+              "values": [
+                7.003,
+                14.88,
+                7.003,
+                14.88
+              ]
+            },
+            {
+              "library": "sqlite_async + jsonEncode",
+              "values": [
+                6.011,
+                15.315,
+                6.011,
+                15.315
+              ]
+            },
+            {
+              "library": "drift + jsonEncode",
+              "values": [
+                7.688,
+                16.615,
+                7.688,
+                16.615
+              ]
+            },
+            {
+              "library": "resqlite selectBytes()",
+              "values": [
+                0.62,
+                1.421,
+                0.62,
+                1.421
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Scaling (10 → 20,000 rows) / 5000 rows",
+          "title": "Scaling (10 → 20,000 rows)",
+          "subtitle": "5000 rows",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                2.45,
+                12.062,
+                0.312,
+                1.277
+              ]
+            },
+            {
+              "library": "sqlite3",
+              "values": [
+                5.555,
+                8.591,
+                5.555,
+                8.591
+              ]
+            },
+            {
+              "library": "sqlite_async",
+              "values": [
+                6.43,
+                9.766,
+                1.092,
+                2.085
+              ]
+            },
+            {
+              "library": "drift",
+              "values": [
+                6.302,
+                9.919,
+                0.497,
+                2.35
+              ]
+            },
+            {
+              "library": "resqlite + jsonEncode",
+              "values": [
+                14.081,
+                24.132,
+                14.081,
+                24.132
+              ]
+            },
+            {
+              "library": "sqlite3 + jsonEncode",
+              "values": [
+                15.773,
+                29.602,
+                15.773,
+                29.602
+              ]
+            },
+            {
+              "library": "sqlite_async + jsonEncode",
+              "values": [
+                17.974,
+                33.835,
+                17.974,
+                33.835
+              ]
+            },
+            {
+              "library": "drift + jsonEncode",
+              "values": [
+                18.934,
+                35.542,
+                18.934,
+                35.542
+              ]
+            },
+            {
+              "library": "resqlite selectBytes()",
+              "values": [
+                1.532,
+                2.6,
+                1.532,
+                2.6
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Scaling (10 → 20,000 rows) / 10000 rows",
+          "title": "Scaling (10 → 20,000 rows)",
+          "subtitle": "10000 rows",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                5.661,
+                20.536,
+                0.642,
+                2.163
+              ]
+            },
+            {
+              "library": "sqlite3",
+              "values": [
+                11.525,
+                17.048,
+                11.525,
+                17.048
+              ]
+            },
+            {
+              "library": "sqlite_async",
+              "values": [
+                10.171,
+                14.992,
+                1.399,
+                4.491
+              ]
+            },
+            {
+              "library": "drift",
+              "values": [
+                16.484,
+                22.487,
+                1.036,
+                3.422
+              ]
+            },
+            {
+              "library": "resqlite + jsonEncode",
+              "values": [
+                31.737,
+                46.652,
+                31.737,
+                46.652
+              ]
+            },
+            {
+              "library": "sqlite3 + jsonEncode",
+              "values": [
+                39.336,
+                54.736,
+                39.336,
+                54.736
+              ]
+            },
+            {
+              "library": "sqlite_async + jsonEncode",
+              "values": [
+                28.113,
+                42.944,
+                28.113,
+                42.944
+              ]
+            },
+            {
+              "library": "drift + jsonEncode",
+              "values": [
+                40.134,
+                58.233,
+                40.134,
+                58.233
+              ]
+            },
+            {
+              "library": "resqlite selectBytes()",
+              "values": [
+                3.079,
+                4.099,
+                3.079,
+                4.099
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Scaling (10 → 20,000 rows) / 20000 rows",
+          "title": "Scaling (10 → 20,000 rows)",
+          "subtitle": "20000 rows",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                11.51,
+                24.836,
+                1.326,
+                4.816
+              ]
+            },
+            {
+              "library": "sqlite3",
+              "values": [
+                27.011,
+                38.869,
+                27.011,
+                38.869
+              ]
+            },
+            {
+              "library": "sqlite_async",
+              "values": [
+                31.487,
+                38.166,
+                2.861,
+                12.167
+              ]
+            },
+            {
+              "library": "drift",
+              "values": [
+                35.005,
+                47.578,
+                1.99,
+                7.987
+              ]
+            },
+            {
+              "library": "resqlite + jsonEncode",
+              "values": [
+                61.106,
+                71.144,
+                61.106,
+                71.144
+              ]
+            },
+            {
+              "library": "sqlite3 + jsonEncode",
+              "values": [
+                82.676,
+                109.993,
+                82.676,
+                109.993
+              ]
+            },
+            {
+              "library": "sqlite_async + jsonEncode",
+              "values": [
+                91.459,
+                116.723,
+                91.459,
+                116.723
+              ]
+            },
+            {
+              "library": "drift + jsonEncode",
+              "values": [
+                103.139,
+                135.782,
+                103.139,
+                135.782
+              ]
+            },
+            {
+              "library": "resqlite selectBytes()",
+              "values": [
+                9.81,
+                18.248,
+                9.81,
+                18.248
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Concurrent Reads (1000 rows per query) / 1× concurrency",
+          "title": "Concurrent Reads (1000 rows per query)",
+          "subtitle": "1× concurrency",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                0.25,
+                0.74,
+                0.25
+              ]
+            },
+            {
+              "library": "sqlite_async",
+              "values": [
+                0.6,
+                1.93,
+                0.6
+              ]
+            },
+            {
+              "library": "drift",
+              "values": [
+                1.52,
+                3.64,
+                1.52
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Concurrent Reads (1000 rows per query) / 2× concurrency",
+          "title": "Concurrent Reads (1000 rows per query)",
+          "subtitle": "2× concurrency",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                0.65,
+                2.31,
+                0.32
+              ]
+            },
+            {
+              "library": "sqlite_async",
+              "values": [
+                2.24,
+                3.52,
+                1.12
+              ]
+            },
+            {
+              "library": "drift",
+              "values": [
+                2.17,
+                4.49,
+                1.09
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Concurrent Reads (1000 rows per query) / 4× concurrency",
+          "title": "Concurrent Reads (1000 rows per query)",
+          "subtitle": "4× concurrency",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                1.34,
+                2.65,
+                0.34
+              ]
+            },
+            {
+              "library": "sqlite_async",
+              "values": [
+                2.92,
+                4.56,
+                0.73
+              ]
+            },
+            {
+              "library": "drift",
+              "values": [
+                9.01,
+                12.67,
+                2.25
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Concurrent Reads (1000 rows per query) / 8× concurrency",
+          "title": "Concurrent Reads (1000 rows per query)",
+          "subtitle": "8× concurrency",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                2.68,
+                5.44,
+                0.34
+              ]
+            },
+            {
+              "library": "sqlite_async",
+              "values": [
+                7.06,
+                10.62,
+                0.88
+              ]
+            },
+            {
+              "library": "drift",
+              "values": [
+                11.59,
+                17.16,
+                1.45
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Point Query Throughput",
+          "title": "Point Query Throughput",
+          "subtitle": null,
+          "entries": [
+            {
+              "library": "Metric",
+              "values": [
+                null
+              ]
+            },
+            {
+              "library": "resqlite qps",
+              "values": [
+                94675.0
+              ]
+            },
+            {
+              "library": "resqlite per query",
+              "values": [
+                null
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Point Query Throughput / QPS + MDE",
+          "title": "Point Query Throughput",
+          "subtitle": "QPS + MDE",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                94675.0,
+                null,
+                18.4,
+                58.3
+              ]
+            },
+            {
+              "library": "sqlite3",
+              "values": [
+                85330.0,
+                null,
+                22.8,
+                37.9
+              ]
+            },
+            {
+              "library": "sqlite_async",
+              "values": [
+                21681.0,
+                null,
+                25.8,
+                76.2
+              ]
+            },
+            {
+              "library": "drift",
+              "values": [
+                22304.0,
+                null,
+                16.1,
+                49.1
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Parameterized Queries / 100 queries × ~500 rows each",
+          "title": "Parameterized Queries",
+          "subtitle": "100 queries × ~500 rows each",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                21.604,
+                23.955,
+                21.604,
+                23.955
+              ]
+            },
+            {
+              "library": "sqlite_async",
+              "values": [
+                48.338,
+                67.245,
+                48.338,
+                67.245
+              ]
+            },
+            {
+              "library": "drift",
+              "values": [
+                47.449,
+                60.889,
+                47.449,
+                60.889
+              ]
+            },
+            {
+              "library": "sqlite3 (no cache)",
+              "values": [
+                31.477,
+                39.492,
+                31.477,
+                39.492
+              ]
+            },
+            {
+              "library": "sqlite3 (cached stmt)",
+              "values": [
+                27.727,
+                28.381,
+                27.727,
+                28.381
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Write Performance / Single Inserts (100 sequential)",
+          "title": "Write Performance",
+          "subtitle": "Single Inserts (100 sequential)",
+          "entries": [
+            {
+              "library": "resqlite execute()",
+              "values": [
+                2.326,
+                3.007,
+                2.326,
+                3.007
+              ]
+            },
+            {
+              "library": "sqlite3 execute()",
+              "values": [
+                1.553,
+                2.297,
+                1.553,
+                2.297
+              ]
+            },
+            {
+              "library": "sqlite_async execute()",
+              "values": [
+                3.711,
+                4.548,
+                3.711,
+                4.548
+              ]
+            },
+            {
+              "library": "drift execute()",
+              "values": [
+                3.631,
+                5.405,
+                3.631,
+                5.405
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Write Performance / Concurrent Single Inserts (100 concurrent)",
+          "title": "Write Performance",
+          "subtitle": "Concurrent Single Inserts (100 concurrent)",
+          "entries": [
+            {
+              "library": "resqlite concurrent execute()",
+              "values": [
+                1.105,
+                1.523,
+                1.105,
+                1.523
+              ]
+            },
+            {
+              "library": "sqlite3 concurrent execute()",
+              "values": [
+                1.229,
+                1.975,
+                1.229,
+                1.975
+              ]
+            },
+            {
+              "library": "sqlite_async concurrent execute()",
+              "values": [
+                3.453,
+                4.193,
+                3.453,
+                4.193
+              ]
+            },
+            {
+              "library": "drift concurrent execute()",
+              "values": [
+                2.351,
+                2.837,
+                2.351,
+                2.837
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Write Performance / Batch Insert (100 rows)",
+          "title": "Write Performance",
+          "subtitle": "Batch Insert (100 rows)",
+          "entries": [
+            {
+              "library": "resqlite executeBatch()",
+              "values": [
+                0.052,
+                0.053,
+                0.052,
+                0.053
+              ]
+            },
+            {
+              "library": "sqlite3 executeBatch()",
+              "values": [
+                0.052,
+                0.057,
+                0.052,
+                0.057
+              ]
+            },
+            {
+              "library": "sqlite_async executeBatch()",
+              "values": [
+                0.098,
+                0.113,
+                0.098,
+                0.113
+              ]
+            },
+            {
+              "library": "drift executeBatch()",
+              "values": [
+                0.124,
+                0.143,
+                0.124,
+                0.143
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Write Performance / Batch Insert (1000 rows)",
+          "title": "Write Performance",
+          "subtitle": "Batch Insert (1000 rows)",
+          "entries": [
+            {
+              "library": "resqlite executeBatch()",
+              "values": [
+                0.427,
+                0.538,
+                0.427,
+                0.538
+              ]
+            },
+            {
+              "library": "sqlite3 executeBatch()",
+              "values": [
+                0.48,
+                0.563,
+                0.48,
+                0.563
+              ]
+            },
+            {
+              "library": "sqlite_async executeBatch()",
+              "values": [
+                0.568,
+                0.651,
+                0.568,
+                0.651
+              ]
+            },
+            {
+              "library": "drift executeBatch()",
+              "values": [
+                0.709,
+                0.833,
+                0.709,
+                0.833
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Write Performance / Batch Insert (10000 rows)",
+          "title": "Write Performance",
+          "subtitle": "Batch Insert (10000 rows)",
+          "entries": [
+            {
+              "library": "resqlite executeBatch()",
+              "values": [
+                3.864,
+                4.799,
+                3.864,
+                4.799
+              ]
+            },
+            {
+              "library": "sqlite3 executeBatch()",
+              "values": [
+                4.357,
+                12.95,
+                4.357,
+                12.95
+              ]
+            },
+            {
+              "library": "sqlite_async executeBatch()",
+              "values": [
+                5.094,
+                5.625,
+                5.094,
+                5.625
+              ]
+            },
+            {
+              "library": "drift executeBatch()",
+              "values": [
+                6.507,
+                7.076,
+                6.507,
+                7.076
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Write Performance / Wide Batch Insert (10000 rows x 20 params)",
+          "title": "Write Performance",
+          "subtitle": "Wide Batch Insert (10000 rows x 20 params)",
+          "entries": [
+            {
+              "library": "resqlite executeBatch()",
+              "values": [
+                14.328,
+                24.48,
+                14.328,
+                24.48
+              ]
+            },
+            {
+              "library": "sqlite3 executeBatch()",
+              "values": [
+                18.622,
+                21.19,
+                18.622,
+                21.19
+              ]
+            },
+            {
+              "library": "sqlite_async executeBatch()",
+              "values": [
+                21.844,
+                24.386,
+                21.844,
+                24.386
+              ]
+            },
+            {
+              "library": "drift executeBatch()",
+              "values": [
+                25.321,
+                29.717,
+                25.321,
+                29.717
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Write Performance / Interactive Transaction (insert + select + conditional delete)",
+          "title": "Write Performance",
+          "subtitle": "Interactive Transaction (insert + select + conditional delete)",
+          "entries": [
+            {
+              "library": "resqlite transaction()",
+              "values": [
+                0.051,
+                0.064,
+                0.051,
+                0.064
+              ]
+            },
+            {
+              "library": "sqlite_async writeTransaction()",
+              "values": [
+                0.09,
+                0.104,
+                0.09,
+                0.104
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Write Performance / Batched Write Inside Transaction (100 rows)",
+          "title": "Write Performance",
+          "subtitle": "Batched Write Inside Transaction (100 rows)",
+          "entries": [
+            {
+              "library": "resqlite tx.executeBatch()",
+              "values": [
+                0.062,
+                0.085,
+                0.062,
+                0.085
+              ]
+            },
+            {
+              "library": "sqlite_async tx.executeBatch()",
+              "values": [
+                0.1,
+                0.113,
+                0.1,
+                0.113
+              ]
+            },
+            {
+              "library": "resqlite tx.execute() loop",
+              "values": [
+                0.511,
+                0.64,
+                0.511,
+                0.64
+              ]
+            },
+            {
+              "library": "sqlite_async tx.execute() loop",
+              "values": [
+                1.249,
+                1.421,
+                1.249,
+                1.421
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Write Performance / Batched Write Inside Transaction (1000 rows)",
+          "title": "Write Performance",
+          "subtitle": "Batched Write Inside Transaction (1000 rows)",
+          "entries": [
+            {
+              "library": "resqlite tx.executeBatch()",
+              "values": [
+                0.406,
+                0.513,
+                0.406,
+                0.513
+              ]
+            },
+            {
+              "library": "sqlite_async tx.executeBatch()",
+              "values": [
+                0.542,
+                0.576,
+                0.542,
+                0.576
+              ]
+            },
+            {
+              "library": "resqlite tx.execute() loop",
+              "values": [
+                4.799,
+                5.03,
+                4.799,
+                5.03
+              ]
+            },
+            {
+              "library": "sqlite_async tx.execute() loop",
+              "values": [
+                12.202,
+                13.142,
+                12.202,
+                13.142
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Write Performance / Transaction Read (500 rows)",
+          "title": "Write Performance",
+          "subtitle": "Transaction Read (500 rows)",
+          "entries": [
+            {
+              "library": "resqlite tx.select()",
+              "values": [
+                0.091,
+                0.095,
+                0.091,
+                0.095
+              ]
+            },
+            {
+              "library": "sqlite_async tx.getAll()",
+              "values": [
+                0.226,
+                0.256,
+                0.226,
+                0.256
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Write Performance / Transaction Read (1000 rows)",
+          "title": "Write Performance",
+          "subtitle": "Transaction Read (1000 rows)",
+          "entries": [
+            {
+              "library": "resqlite tx.select()",
+              "values": [
+                0.162,
+                0.171,
+                0.162,
+                0.171
+              ]
+            },
+            {
+              "library": "sqlite_async tx.getAll()",
+              "values": [
+                0.402,
+                0.481,
+                0.402,
+                0.481
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Write Performance / Nested Transactions (savepoints)",
+          "title": "Write Performance",
+          "subtitle": "Nested Transactions (savepoints)",
+          "entries": [
+            {
+              "library": "resqlite nested transaction() x50",
+              "values": [
+                0.702,
+                0.732,
+                0.702,
+                0.732
+              ]
+            },
+            {
+              "library": "resqlite nested transaction() depth=5",
+              "values": [
+                0.061,
+                0.07,
+                0.061,
+                0.07
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Streaming / Initial Emission",
+          "title": "Streaming",
+          "subtitle": "Initial Emission",
+          "entries": [
+            {
+              "library": "resqlite stream()",
+              "values": [
+                0.029,
+                0.048,
+                0.029,
+                0.048
+              ]
+            },
+            {
+              "library": "sqlite_async watch()",
+              "values": [
+                0.122,
+                0.142,
+                0.122,
+                0.142
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Streaming / Invalidation Latency",
+          "title": "Streaming",
+          "subtitle": "Invalidation Latency",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                0.054,
+                0.097,
+                0.054,
+                0.097
+              ]
+            },
+            {
+              "library": "sqlite_async",
+              "values": [
+                0.084,
+                0.165,
+                0.084,
+                0.165
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Streaming / Unchanged Fanout Throughput (1 canary + 10 unchanged streams)",
+          "title": "Streaming",
+          "subtitle": "Unchanged Fanout Throughput (1 canary + 10 unchanged streams)",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                0.184,
+                0.24,
+                0.184,
+                0.24
+              ]
+            },
+            {
+              "library": "sqlite_async",
+              "values": [
+                0.622,
+                1.134,
+                0.622,
+                1.134
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Streaming / Long-Text Unchanged Fanout (8 unchanged streams, 256 rows x 4KB TEXT)",
+          "title": "Streaming",
+          "subtitle": "Long-Text Unchanged Fanout (8 unchanged streams, 256 rows x 4KB TEXT)",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                2.179,
+                2.418,
+                2.179,
+                2.418
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Streaming / Long-Payload Unchanged Fanout (8 streams, 64 rows x 32KB TEXT + 32KB BLOB)",
+          "title": "Streaming",
+          "subtitle": "Long-Payload Unchanged Fanout (8 streams, 64 rows x 32KB TEXT + 32KB BLOB)",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                2.558,
+                4.179,
+                2.558,
+                4.179
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Streaming / Long-Text 32KB Unchanged Fanout (8 unchanged streams, 64 rows x 32KB TEXT)",
+          "title": "Streaming",
+          "subtitle": "Long-Text 32KB Unchanged Fanout (8 unchanged streams, 64 rows x 32KB TEXT)",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                2.602,
+                4.483,
+                2.602,
+                4.483
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Streaming / Fan-out (10 streams)",
+          "title": "Streaming",
+          "subtitle": "Fan-out (10 streams)",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                0.178,
+                0.228,
+                0.178,
+                0.228
+              ]
+            },
+            {
+              "library": "sqlite_async",
+              "values": [
+                0.243,
+                0.291,
+                0.243,
+                0.291
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Streaming / Stream Churn (100 cycles)",
+          "title": "Streaming",
+          "subtitle": "Stream Churn (100 cycles)",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                1.649,
+                1.649,
+                1.649,
+                1.649
+              ]
+            },
+            {
+              "library": "sqlite_async",
+              "values": [
+                8.857,
+                8.857,
+                8.857,
+                8.857
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Streaming / No-Streams Write Throughput (200 inserts, no active streams)",
+          "title": "Streaming",
+          "subtitle": "No-Streams Write Throughput (200 inserts, no active streams)",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                4.154,
+                4.852,
+                4.154,
+                4.852
+              ]
+            },
+            {
+              "library": "sqlite_async",
+              "values": [
+                7.079,
+                7.924,
+                7.079,
+                7.924
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Streaming / Growing-Stream Invalidation (batch-insert 100 into watched stream)",
+          "title": "Streaming",
+          "subtitle": "Growing-Stream Invalidation (batch-insert 100 into watched stream)",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                0.352,
+                0.52,
+                0.352,
+                0.52
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Streaming / Stream Subscription Rate (500 subscribe+cancel cycles)",
+          "title": "Streaming",
+          "subtitle": "Stream Subscription Rate (500 subscribe+cancel cycles)",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                6.14,
+                7.248,
+                6.14,
+                7.248
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Streaming (Column Granularity) / Disjoint column writes (SET c = ?)",
+          "title": "Streaming (Column Granularity)",
+          "subtitle": "Disjoint column writes (SET c = ?)",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                0.0,
+                20.0,
+                0.0
+              ]
+            },
+            {
+              "library": "sqlite_async",
+              "values": [
+                459.0,
+                66.8,
+                0.848
+              ]
+            },
+            {
+              "library": "drift",
+              "values": [
+                5000.0,
+                379.2,
+                1.0
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Streaming (Column Granularity) / Overlapping column writes (SET a = ?)",
+          "title": "Streaming (Column Granularity)",
+          "subtitle": "Overlapping column writes (SET a = ?)",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                10.0,
+                35.7,
+                0.0
+              ]
+            },
+            {
+              "library": "sqlite_async",
+              "values": [
+                541.0,
+                61.0,
+                0.848
+              ]
+            },
+            {
+              "library": "drift",
+              "values": [
+                5000.0,
+                363.9,
+                1.0
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Keyed PK Subscriptions (v1) / 50 streams × 200 random-PK writes",
+          "title": "Keyed PK Subscriptions (v1)",
+          "subtitle": "50 streams × 200 random-PK writes",
+          "entries": [
+            {
+              "library": "resqlite stream()",
+              "values": [
+                12.49,
+                14.89,
+                0.0,
+                0.0,
+                0.0,
+                3.0
+              ]
+            },
+            {
+              "library": "sqlite_async stream()",
+              "values": [
+                28.14,
+                28.82,
+                0.0,
+                0.0,
+                1136.0,
+                3.0
+              ]
+            },
+            {
+              "library": "drift stream()",
+              "values": [
+                141.15,
+                141.49,
+                0.02,
+                0.02,
+                10000.0,
+                3.0
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Chat Sim (v1) / Insert message",
+          "title": "Chat Sim (v1)",
+          "subtitle": "Insert message",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                0.028,
+                0.043,
+                0.0,
+                0.0
+              ]
+            },
+            {
+              "library": "sqlite3",
+              "values": [
+                0.025,
+                0.036,
+                0.025,
+                0.036
+              ]
+            },
+            {
+              "library": "sqlite_async",
+              "values": [
+                0.048,
+                0.068,
+                0.0,
+                0.0
+              ]
+            },
+            {
+              "library": "drift",
+              "values": [
+                0.055,
+                0.094,
+                0.0,
+                0.0
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Chat Sim (v1) / Update conversation",
+          "title": "Chat Sim (v1)",
+          "subtitle": "Update conversation",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                0.02,
+                0.028,
+                0.0,
+                0.0
+              ]
+            },
+            {
+              "library": "sqlite3",
+              "values": [
+                0.016,
+                0.02,
+                0.016,
+                0.02
+              ]
+            },
+            {
+              "library": "sqlite_async",
+              "values": [
+                0.038,
+                0.048,
+                0.0,
+                0.0
+              ]
+            },
+            {
+              "library": "drift",
+              "values": [
+                0.044,
+                0.074,
+                0.0,
+                0.0
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Chat Sim (v1) / Fetch last-20 messages (JOIN users)",
+          "title": "Chat Sim (v1)",
+          "subtitle": "Fetch last-20 messages (JOIN users)",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                0.02,
+                0.031,
+                0.0,
+                0.0
+              ]
+            },
+            {
+              "library": "sqlite3",
+              "values": [
+                0.025,
+                0.027,
+                0.025,
+                0.027
+              ]
+            },
+            {
+              "library": "sqlite_async",
+              "values": [
+                0.053,
+                0.063,
+                0.001,
+                0.001
+              ]
+            },
+            {
+              "library": "drift",
+              "values": [
+                0.047,
+                0.067,
+                0.002,
+                0.003
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Chat Sim (v1) / Fetch user by PK",
+          "title": "Chat Sim (v1)",
+          "subtitle": "Fetch user by PK",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                0.008,
+                0.015,
+                0.0,
+                0.0
+              ]
+            },
+            {
+              "library": "sqlite3",
+              "values": [
+                0.005,
+                0.007,
+                0.005,
+                0.007
+              ]
+            },
+            {
+              "library": "sqlite_async",
+              "values": [
+                0.025,
+                0.029,
+                0.0,
+                0.0
+              ]
+            },
+            {
+              "library": "drift",
+              "values": [
+                0.021,
+                0.033,
+                0.0,
+                0.0
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Feed Paging (v1) / Keyset pagination (20 pages × 50 rows)",
+          "title": "Feed Paging (v1)",
+          "subtitle": "Keyset pagination (20 pages × 50 rows)",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                0.039,
+                0.04,
+                0.001,
+                0.001
+              ]
+            },
+            {
+              "library": "sqlite3",
+              "values": [
+                0.049,
+                0.052,
+                0.049,
+                0.052
+              ]
+            },
+            {
+              "library": "sqlite_async",
+              "values": [
+                0.062,
+                0.069,
+                0.003,
+                0.003
+              ]
+            },
+            {
+              "library": "drift",
+              "values": [
+                0.066,
+                0.088,
+                0.006,
+                0.007
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Feed Paging (v1) / Reactive feed with 100 concurrent writes",
+          "title": "Feed Paging (v1)",
+          "subtitle": "Reactive feed with 100 concurrent writes",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                2.85,
+                4.214,
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            {
+              "library": "sqlite_async",
+              "values": [
+                8.152,
+                8.189,
+                0.0,
+                0.001,
+                48.0
+              ]
+            },
+            {
+              "library": "drift",
+              "values": [
+                8.56,
+                9.71,
+                0.0,
+                0.0,
+                100.0
+              ]
+            }
+          ]
+        },
+        {
+          "key": "High-Cardinality Stream Fan-out (v1) / 100 streams × 200 writes",
+          "title": "High-Cardinality Stream Fan-out (v1)",
+          "subtitle": "100 streams × 200 writes",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                29.05,
+                29.05,
+                0.0,
+                0.0,
+                11.87,
+                17.18,
+                2.0
+              ]
+            },
+            {
+              "library": "sqlite_async",
+              "values": [
+                70.06,
+                70.06,
+                0.0,
+                0.0,
+                23.49,
+                46.57,
+                1157.0
+              ]
+            },
+            {
+              "library": "drift",
+              "values": [
+                1071.54,
+                1071.54,
+                0.09,
+                0.09,
+                14.6,
+                1059.65,
+                20000.0
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Memory / Select 10k rows → Maps",
+          "title": "Memory",
+          "subtitle": "Select 10k rows → Maps",
+          "entries": [
+            {
+              "library": "resqlite select()",
+              "values": [
+                3.16,
+                12.84,
+                null,
+                null
+              ]
+            },
+            {
+              "library": "sqlite3 select()",
+              "values": [
+                0.0,
+                0.0,
+                null,
+                null
+              ]
+            },
+            {
+              "library": "sqlite_async select()",
+              "values": [
+                2.5,
+                3.0,
+                null,
+                null
+              ]
+            },
+            {
+              "library": "drift select()",
+              "values": [
+                7.52,
+                10.02,
+                null,
+                null
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Memory / Select 10k rows → JSON Bytes",
+          "title": "Memory",
+          "subtitle": "Select 10k rows → JSON Bytes",
+          "entries": [
+            {
+              "library": "resqlite selectBytes()",
+              "values": [
+                0.0,
+                20.08,
+                null,
+                null
+              ]
+            },
+            {
+              "library": "resqlite + jsonEncode",
+              "values": [
+                1.31,
+                9.56,
+                null,
+                null
+              ]
+            },
+            {
+              "library": "sqlite3 + jsonEncode",
+              "values": [
+                0.0,
+                7.56,
+                null,
+                null
+              ]
+            },
+            {
+              "library": "sqlite_async + jsonEncode",
+              "values": [
+                1.53,
+                21.16,
+                null,
+                null
+              ]
+            },
+            {
+              "library": "drift + jsonEncode",
+              "values": [
+                1.0,
+                9.06,
+                null,
+                null
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Memory / Batch insert 10k rows",
+          "title": "Memory",
+          "subtitle": "Batch insert 10k rows",
+          "entries": [
+            {
+              "library": "resqlite executeBatch()",
+              "values": [
+                0.5,
+                3.91,
+                null,
+                null
+              ]
+            },
+            {
+              "library": "sqlite3 executeBatch()",
+              "values": [
+                0.0,
+                0.02,
+                null,
+                null
+              ]
+            },
+            {
+              "library": "sqlite_async executeBatch()",
+              "values": [
+                0.0,
+                2.44,
+                null,
+                null
+              ]
+            },
+            {
+              "library": "drift batch()",
+              "values": [
+                0.0,
+                4.0,
+                null,
+                null
+              ]
+            }
+          ]
+        },
+        {
+          "key": "Memory / Streaming fan-out (10 streams × 100 writes)",
+          "title": "Memory",
+          "subtitle": "Streaming fan-out (10 streams × 100 writes)",
+          "entries": [
+            {
+              "library": "resqlite stream()",
+              "values": [
+                0.03,
+                0.06,
+                null,
+                null
+              ]
+            },
+            {
+              "library": "sqlite_async watch()",
+              "values": [
+                0.06,
+                0.59,
+                null,
+                null
+              ]
+            }
+          ]
+        },
+        {
+          "key": "SQLite Diagnostics / Warm read working set (20000 rows + 2000 point lookups)",
+          "title": "SQLite Diagnostics",
+          "subtitle": "Warm read working set (20000 rows + 2000 point lookups)",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                3189.3,
+                3164.0,
+                4.2,
+                21.0,
+                2048.0,
+                0.0,
+                0.0
+              ]
+            }
+          ]
+        },
+        {
+          "key": "SQLite Diagnostics / Statement cache footprint (48 distinct SELECT texts)",
+          "title": "SQLite Diagnostics",
+          "subtitle": "Statement cache footprint (48 distinct SELECT texts)",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                3282.3,
+                3164.0,
+                4.2,
+                114.0,
+                2048.0,
+                0.0,
+                0.0
+              ]
+            }
+          ]
+        },
+        {
+          "key": "SQLite Diagnostics / WAL after write burst (1000 inserted rows)",
+          "title": "SQLite Diagnostics",
+          "subtitle": "WAL after write burst (1000 inserted rows)",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                239.8,
+                214.5,
+                4.2,
+                21.0,
+                161.0,
+                0.0,
+                0.0
+              ]
+            }
+          ]
+        },
+        {
+          "key": "SQLite Diagnostics / JSON buffer reclaim (8 large selectBytes + 64 small settles)",
+          "title": "SQLite Diagnostics",
+          "subtitle": "JSON buffer reclaim (8 large selectBytes + 64 small settles)",
+          "entries": [
+            {
+              "library": "resqlite",
+              "values": [
+                2290.8,
+                2250.3,
+                5.9,
+                34.6,
+                2088.2,
+                64.0,
+                0.0
+              ]
+            }
+          ]
+        }
+      ]
+    },
     {
       "name": "MacBook Pro 14\"",
       "cpu": "M1 Pro 10c",

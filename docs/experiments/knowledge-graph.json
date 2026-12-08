@@ -10,8 +10,8 @@
     "measurement-system"
   ],
   "coverage": {
-    "entriesWithClaims": 97,
-    "totalEntries": 176
+    "entriesWithClaims": 98,
+    "totalEntries": 177
   },
   "experiments": [
     {
@@ -2571,6 +2571,17 @@
         "parameter-encoding-and-binding"
       ],
       "outcomeClass": "accepted"
+    },
+    {
+      "id": "309",
+      "title": "Cap plaintext reader PRAGMA cache_size at 2 MB (-2048)",
+      "file": "309-reader-cache-size.md",
+      "date": "2026-12-07",
+      "status": "rejected",
+      "directions": [
+        "sqlite-version-and-build-config"
+      ],
+      "outcomeClass": "rejected"
     }
   ],
   "claims": [
@@ -5276,6 +5287,17 @@
       ],
       "text": "Chunking executeBatch/tx.executeBatch into <= 2,048-param (<= 512-row) slices inside a single SQLite transaction and using direct ASCII/UTF-8 packed writes across all column widths cuts narrow-10k (4-col) RSS delta by -76.8% (36.13 -> 8.40 MB, 6/6) and peak RSS by -52.8% (71.97 -> 33.95 MB, 6/6), cuts wide-10k (20-col) peak RSS by -8.2% (73.44 -> 67.41 MB, 6/6) and latency by -4.1%, speeds up narrow-1k by -16.4% (0.77 -> 0.64 ms, 5/6) and narrow-100 by -6.1%, and keeps narrow-10k latency neutral (+1.9% med, 4/6 passes faster).",
       "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · 6 order-flipped passes (B/C/B/C/B/C) vs `main` `92f49c03` · 2026-12",
+      "edges": [],
+      "state": "live"
+    },
+    {
+      "id": "309.1",
+      "source": "309",
+      "directions": [
+        "sqlite-version-and-build-config"
+      ],
+      "text": "Lowering plaintext reader PRAGMA cache_size from -8192 to -2048 saves 0.0% sqlitePageCacheBytes across both a 50k-row 24 MB DB (8,462.5 -> 8,462.5 KiB, 0/6) and a 4-way concurrent 16 MB WAL scan (8,479.5 -> 8,479.5 KiB, 0/6) while regressing 4-way WAL scan latency by +11.5% cold (28.69 -> 31.99 ms, 1/6) and +5.2% warm (13.12 -> 13.80 ms, 2/6).",
+      "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · two 6-pass order-flipped sweeps (B/C/B/C/B/C) vs `main` `92f49c03` · 2026-12",
       "edges": [],
       "state": "live"
     }

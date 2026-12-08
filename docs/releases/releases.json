@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-07T23:53:59.757458",
+  "generated": "2026-12-08T00:27:39.949997",
   "metricGroups": [
     "Reads",
     "Writes",
@@ -12,6 +12,14 @@
       "sinceVersion": "1.0.0",
       "bodyMarkdown": "",
       "experiments": [
+        {
+          "id": "309",
+          "title": "Cap plaintext reader PRAGMA cache_size at 2 MB (-2048)",
+          "date": "2026-12-07",
+          "status": "rejected",
+          "summary": "Rejected (premise refuted): lowering plaintext reader PRAGMA cache_size from -8192 to -2048 saved 0.0% page_cache_kib (8,462.5 -> 8,462.5 KiB on a 50k-row DB and 8,479.5 -> 8,479.5 KiB on a 4-way 16 MB WAL scan) while slowing 4-way WAL scans by +5.2% to +11.5%. With mmap_size = 256 MB, plaintext readers already retain ~67 KiB each; nearly all ~8.4 MB page cache is on the writer.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/309-reader-cache-size.md"
+        },
         {
           "id": "308",
           "title": "Chunked executeBatch and direct UTF-8 encoding for narrow batches",
