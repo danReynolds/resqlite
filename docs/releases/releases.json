@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-08T04:08:23.101193",
+  "generated": "2026-12-08T04:24:07.255080",
   "metricGroups": [
     "Reads",
     "Writes",
@@ -12,6 +12,14 @@
       "sinceVersion": "1.0.0",
       "bodyMarkdown": "",
       "experiments": [
+        {
+          "id": "312",
+          "title": "Cap encrypted reader PRAGMA cache_size at 4 MB (-4096) or 2 MB (-2048)",
+          "date": "2026-12-07",
+          "status": "rejected",
+          "summary": "Rejected (tradeoff): lowering encrypted reader PRAGMA cache_size from -8192 (8 MB) to -4096 (4 MB) or -2048 (2 MB) cut 4-reader encrypted page cache by -50.0% / -75.0% (33.7 -> 16.9 / 8.4 MiB) and peak RSS by -23.5% / -33.1%, with flat/faster scans (-3.9% / -6.2%) and 3 MB hot lookups (-7.0% / -4.5%), but regressed 15 MB random encrypted point lookups by +26.9% (4 MB) and +34.5% (2 MB) due to extra page decryption misses with mmap disabled.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/312-encrypted-reader-cache-size.md"
+        },
         {
           "id": "311",
           "title": "Release writer page cache after completed passive WAL checkpoint",

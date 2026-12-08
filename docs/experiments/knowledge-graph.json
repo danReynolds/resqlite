@@ -10,8 +10,8 @@
     "measurement-system"
   ],
   "coverage": {
-    "entriesWithClaims": 100,
-    "totalEntries": 179
+    "entriesWithClaims": 101,
+    "totalEntries": 180
   },
   "experiments": [
     {
@@ -2604,6 +2604,17 @@
         "sqlite-version-and-build-config"
       ],
       "outcomeClass": "accepted"
+    },
+    {
+      "id": "312",
+      "title": "Cap encrypted reader PRAGMA cache_size at 4 MB (-4096) or 2 MB (-2048)",
+      "file": "312-encrypted-reader-cache-size.md",
+      "date": "2026-12-07",
+      "status": "rejected",
+      "directions": [
+        "sqlite-version-and-build-config"
+      ],
+      "outcomeClass": "rejected"
     }
   ],
   "claims": [
@@ -5342,6 +5353,17 @@
       ],
       "text": "Calling sqlite3_db_release_memory(db) inside writer_wal_hook when a passive WAL checkpoint drains the WAL (`rc == SQLITE_OK && n_log > 0 && n_ckpt == n_log`) cuts post-bulk sqlitePageCacheBytes from 8,462.5 to 43.3 KiB (-99.5%, 6/6) and end-of-run sqlitePageCacheBytes after 200 reads + 200 updates by -88.7% plaintext (8,462.5 -> 957.0 KiB) and -80.1% encrypted (9,372.0 -> 1,866.5 KiB), while keeping 50k-row bulk write latency flat (+1.7% plaintext, -0.1% encrypted) and post-bulk reads faster (-1.8% plaintext, -3.1% encrypted).",
       "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · two 6-pass order-flipped sweeps (B/C/B/C/B/C, plaintext and encrypted) vs `main` `b3468ad0` · 2026-12",
+      "edges": [],
+      "state": "live"
+    },
+    {
+      "id": "312.1",
+      "source": "312",
+      "directions": [
+        "sqlite-version-and-build-config"
+      ],
+      "text": "Lowering encrypted reader PRAGMA cache_size from -8192 (8 MB) to -4096 (4 MB) or -2048 (2 MB) cuts 4-reader sqlitePageCacheBytes by -50.0% (33,703.3 -> 16,856.3 KiB) and -75.0% (8,424.3 KiB) and max RSS by -23.5% / -33.1% (84.58 -> 64.66 / 56.60 MB), with faster scans (-3.9% / -6.2%) and 3 MB hot lookups (-7.0% / -4.5%), but regresses 15 MB random encrypted point lookups by +26.9% (8.48 -> 10.75 ms) and +34.5% (8.48 -> 11.40 ms).",
+      "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · 6 all-permutation passes (8M/4M/2M) on 15 MB sqlite3mc encrypted DB vs `main` `b3468ad0` · 2026-12",
       "edges": [],
       "state": "live"
     }
