@@ -1,0 +1,21 @@
+{
+  "directions": [
+    "sqlite-version-and-build-config"
+  ],
+  "outcomeClass": "rejected",
+  "outcomeReason": "tradeoff",
+  "changedBeliefs": [
+    "Unlike plaintext readers (exp 309), sqlite3mc encrypted readers disable mmap and do retain up to 4 x 8 MB = 33.7 MiB of private decrypted page caches; however, lowering their default PRAGMA cache_size from -8192 to -4096 or -2048 is a space/time tradeoff rather than a free win, regressing 15 MB random encrypted point lookups by +26.9% (4 MB) to +34.5% (2 MB) because each cache miss must re-decrypt a 4 KiB page."
+  ],
+  "claims": [
+    {
+      "id": "312.1",
+      "text": "Lowering encrypted reader PRAGMA cache_size from -8192 (8 MB) to -4096 (4 MB) or -2048 (2 MB) cuts 4-reader sqlitePageCacheBytes by -50.0% (33,703.3 -> 16,856.3 KiB) and -75.0% (8,424.3 KiB) and max RSS by -23.5% / -33.1% (84.58 -> 64.66 / 56.60 MB), with faster scans (-3.9% / -6.2%) and 3 MB hot lookups (-7.0% / -4.5%), but regresses 15 MB random encrypted point lookups by +26.9% (8.48 -> 10.75 ms) and +34.5% (8.48 -> 11.40 ms).",
+      "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · 6 all-permutation passes (8M/4M/2M) on 15 MB sqlite3mc encrypted DB vs `main` `b3468ad0` · 2026-12",
+      "edges": []
+    }
+  ],
+  "nextSignals": [
+    "Keep PRAGMA cache_size = -8192 by default on encrypted readers; if low-memory encrypted deployments need tighter reader caps in the future, expose it as an opt-in configuration rather than lowering the default."
+  ]
+}
