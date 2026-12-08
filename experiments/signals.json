@@ -1907,8 +1907,8 @@
       "beliefs": {
         "note": "Generated from entries[].claims — record new claims in your own signals/entries/NNN.json; never edit this block.",
         "coverage": {
-          "entriesWithClaims": 19,
-          "entriesInDirection": 36
+          "entriesWithClaims": 20,
+          "entriesInDirection": 37
         },
         "live": [
           {
@@ -2168,6 +2168,12 @@
             "source": "284",
             "text": "A floor lane -- the same operation through a hand-rolled version of the library's own architecture, stripped of everything the library adds -- is the instrument that separates a library's overhead from the architecture it provides. Subtracting an inline reference from resqlite charges resqlite for the isolate hop it exists to provide, which is how a 6.28 us hop reads as 6.28 us of collectible overhead; subtracting inline from the floor prices the hop on its own and leaves 0.98 us. It cost about forty lines and it settled in one run what nine experiments over eight months could not. Build the floor before proposing a mechanism for a gap against a peer with a different architecture.",
             "conditions": "Methodological; instantiated by `benchmark/experiments/write_hop_decomposition.dart --part=floor`. 2026-09"
+          },
+          {
+            "id": "313.1",
+            "source": "313",
+            "text": "Using a 3-state lock-free CAS on readers[i].worker_busy (0=idle, 1=reader, 2=diagnostics) and an atomic_int json_buf_cap shadow eliminates both ThreadSanitizer-reproduced data races in resqlite_db_status_total and resqlite_reader_json_buf_total (0 ASan/UBSan/TSan errors under -Wall -Wextra -Werror) with neutral/faster hot-path read latency across 6 order-flipped AOT passes (pk_200_ms 1.126 -> 1.078 ms, bytes_200_ms 1.232 -> 1.191 ms, conc4x50_ms 1.706 -> 1.649 ms).",
+            "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · ASan+UBSan+TSan C stress harness & 6-pass order-flipped AOT CLI bundles vs `main` `598ee601` · 2026-12"
           }
         ],
         "superseded": [
@@ -6990,6 +6996,27 @@
       ],
       "nextSignals": [
         "Keep PRAGMA cache_size = -8192 by default on encrypted readers; if low-memory encrypted deployments need tighter reader caps in the future, expose it as an opt-in configuration rather than lowering the default."
+      ]
+    },
+    "313": {
+      "directions": [
+        "measurement-system"
+      ],
+      "outcomeClass": "accepted",
+      "outcomeReason": "correctness",
+      "changedBeliefs": [
+        "Checking atomic_load(worker_busy) == 0 before calling sqlite3_db_status() on a SQLITE_OPEN_NOMUTEX reader handle leaves a live TOCTOU race against concurrent sqlite3_step(); upgrading worker_busy to a 3-state lock-free CAS (0=idle, 1=reader, 2=diagnostics) and mirroring json_buf.cap into an atomic_int eliminates all ThreadSanitizer data races with zero hot-path latency penalty."
+      ],
+      "claims": [
+        {
+          "id": "313.1",
+          "text": "Using a 3-state lock-free CAS on readers[i].worker_busy (0=idle, 1=reader, 2=diagnostics) and an atomic_int json_buf_cap shadow eliminates both ThreadSanitizer-reproduced data races in resqlite_db_status_total and resqlite_reader_json_buf_total (0 ASan/UBSan/TSan errors under -Wall -Wextra -Werror) with neutral/faster hot-path read latency across 6 order-flipped AOT passes (pk_200_ms 1.126 -> 1.078 ms, bytes_200_ms 1.232 -> 1.191 ms, conc4x50_ms 1.706 -> 1.649 ms).",
+          "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · ASan+UBSan+TSan C stress harness & 6-pass order-flipped AOT CLI bundles vs `main` `598ee601` · 2026-12",
+          "edges": []
+        }
+      ],
+      "nextSignals": [
+        "Keep periodic ASan/UBSan/TSan C-harness runs in the verification toolkit whenever native/resqlite*.c concurrency or buffer-lifecycle code changes."
       ]
     }
   }

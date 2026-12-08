@@ -10,8 +10,8 @@
     "measurement-system"
   ],
   "coverage": {
-    "entriesWithClaims": 101,
-    "totalEntries": 180
+    "entriesWithClaims": 102,
+    "totalEntries": 181
   },
   "experiments": [
     {
@@ -2615,6 +2615,17 @@
         "sqlite-version-and-build-config"
       ],
       "outcomeClass": "rejected"
+    },
+    {
+      "id": "313",
+      "title": "Fix diagnostics NOMUTEX TOCTOU and json_buf.cap data races (ASan/UBSan/TSan)",
+      "file": "313-native-sanitizer-concurrency.md",
+      "date": "2026-12-08",
+      "status": "accepted",
+      "directions": [
+        "measurement-system"
+      ],
+      "outcomeClass": "accepted"
     }
   ],
   "claims": [
@@ -5364,6 +5375,17 @@
       ],
       "text": "Lowering encrypted reader PRAGMA cache_size from -8192 (8 MB) to -4096 (4 MB) or -2048 (2 MB) cuts 4-reader sqlitePageCacheBytes by -50.0% (33,703.3 -> 16,856.3 KiB) and -75.0% (8,424.3 KiB) and max RSS by -23.5% / -33.1% (84.58 -> 64.66 / 56.60 MB), with faster scans (-3.9% / -6.2%) and 3 MB hot lookups (-7.0% / -4.5%), but regresses 15 MB random encrypted point lookups by +26.9% (8.48 -> 10.75 ms) and +34.5% (8.48 -> 11.40 ms).",
       "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · 6 all-permutation passes (8M/4M/2M) on 15 MB sqlite3mc encrypted DB vs `main` `b3468ad0` · 2026-12",
+      "edges": [],
+      "state": "live"
+    },
+    {
+      "id": "313.1",
+      "source": "313",
+      "directions": [
+        "measurement-system"
+      ],
+      "text": "Using a 3-state lock-free CAS on readers[i].worker_busy (0=idle, 1=reader, 2=diagnostics) and an atomic_int json_buf_cap shadow eliminates both ThreadSanitizer-reproduced data races in resqlite_db_status_total and resqlite_reader_json_buf_total (0 ASan/UBSan/TSan errors under -Wall -Wextra -Werror) with neutral/faster hot-path read latency across 6 order-flipped AOT passes (pk_200_ms 1.126 -> 1.078 ms, bytes_200_ms 1.232 -> 1.191 ms, conc4x50_ms 1.706 -> 1.649 ms).",
+      "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · ASan+UBSan+TSan C stress harness & 6-pass order-flipped AOT CLI bundles vs `main` `598ee601` · 2026-12",
       "edges": [],
       "state": "live"
     }
