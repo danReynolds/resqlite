@@ -831,8 +831,8 @@
       "beliefs": {
         "note": "Generated from entries[].claims — record new claims in your own signals/entries/NNN.json; never edit this block.",
         "coverage": {
-          "entriesWithClaims": 9,
-          "entriesInDirection": 9
+          "entriesWithClaims": 11,
+          "entriesInDirection": 11
         },
         "live": [
           {
@@ -900,6 +900,18 @@
             "source": "312",
             "text": "Lowering encrypted reader PRAGMA cache_size from -8192 (8 MB) to -4096 (4 MB) or -2048 (2 MB) cuts 4-reader sqlitePageCacheBytes by -50.0% (33,703.3 -> 16,856.3 KiB) and -75.0% (8,424.3 KiB) and max RSS by -23.5% / -33.1% (84.58 -> 64.66 / 56.60 MB), with faster scans (-3.9% / -6.2%) and 3 MB hot lookups (-7.0% / -4.5%), but regresses 15 MB random encrypted point lookups by +26.9% (8.48 -> 10.75 ms) and +34.5% (8.48 -> 11.40 ms).",
             "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · 6 all-permutation passes (8M/4M/2M) on 15 MB sqlite3mc encrypted DB vs `main` `b3468ad0` · 2026-12"
+          },
+          {
+            "id": "314.1",
+            "source": "314",
+            "text": "Adding Mach-O exported_symbols_list + -Wl,-dead_strip + -Wl,-x (macOS/iOS), sharing ELF version-script + --gc-sections + -Bsymbolic with Android, and disabling WXSQLITE3_HAVE_CIPHER_AEGIS/ASCON128/RC4 reduces arm64 macOS libresqlite.dylib from 1,862,288 B to 1,615,376 B (-13.3%, -241.1 KiB; AOT bundle 1,851,584 -> 1,606,112 B, -239.7 KiB), cuts __LINKEDIT by -75.0% (131 -> 32 KiB), reduces exported symbols from 413 to 72 (-82.6%), and keeps AOT point-read guardrails neutral (pk_200_ms -0.1%, conc4x50_ms -2.1%).",
+            "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · build-hook & AOT CLI bundles (`dart build cli`) · 6 order-flipped passes (B/C/B/C/B/C) vs `main` `598ee601` · 2026-12"
+          },
+          {
+            "id": "315.1",
+            "source": "315",
+            "text": "Opening native SQLite reader connections 1..N-1 lazily on first use (keeping Reader 0 eager and extensions eager) and streamlining open_connection PRAGMAs cuts fresh-process encrypted Database.open() by -58.7% (128.83 -> 53.21 ms, 6/6), encrypted open+first-query by -58.5% (129.24 -> 53.63 ms, 6/6), encrypted open+4-way-burst by -38.4% (129.50 -> 79.82 ms, 6/6), and plaintext open+first-query by -8.2% (2.83 -> 2.60 ms, 4/6) with neutral warm point-read guardrails and 0 ASan/UBSan/TSan issues.",
+            "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · 6 order-flipped fresh-process passes (B/C/B/C/B/C) vs `main` `b178f4a5` · 2026-12"
           }
         ]
       }
@@ -7017,6 +7029,48 @@
       ],
       "nextSignals": [
         "Keep periodic ASan/UBSan/TSan C-harness runs in the verification toolkit whenever native/resqlite*.c concurrency or buffer-lifecycle code changes."
+      ]
+    },
+    "314": {
+      "directions": [
+        "sqlite-version-and-build-config"
+      ],
+      "outcomeClass": "accepted",
+      "outcomeReason": "performance",
+      "changedBeliefs": [
+        "Applying Mach-O exported_symbols_list + -Wl,-dead_strip + -Wl,-x on macOS/iOS (and ELF --version-script + --gc-sections + -Bsymbolic on Android) together with disabling unused AEGIS/ASCON128/RC4 ciphers in sqlite3mc shrinks libresqlite.dylib by -13.3% (-241.1 KiB) and cuts exported symbols from 413 to 72 (-82.6%) with zero runtime latency penalty and full ChaCha20/AES/SQLCipher compatibility."
+      ],
+      "claims": [
+        {
+          "id": "314.1",
+          "text": "Adding Mach-O exported_symbols_list + -Wl,-dead_strip + -Wl,-x (macOS/iOS), sharing ELF version-script + --gc-sections + -Bsymbolic with Android, and disabling WXSQLITE3_HAVE_CIPHER_AEGIS/ASCON128/RC4 reduces arm64 macOS libresqlite.dylib from 1,862,288 B to 1,615,376 B (-13.3%, -241.1 KiB; AOT bundle 1,851,584 -> 1,606,112 B, -239.7 KiB), cuts __LINKEDIT by -75.0% (131 -> 32 KiB), reduces exported symbols from 413 to 72 (-82.6%), and keeps AOT point-read guardrails neutral (pk_200_ms -0.1%, conc4x50_ms -2.1%).",
+          "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · build-hook & AOT CLI bundles (`dart build cli`) · 6 order-flipped passes (B/C/B/C/B/C) vs `main` `598ee601` · 2026-12",
+          "edges": []
+        }
+      ],
+      "nextSignals": [
+        "Keep exported symbol sets derived automatically from _resolveFfiSymbols across Linux, Android, macOS, iOS, and Windows so newly bound native functions never drift out of sync."
+      ]
+    },
+    "315": {
+      "directions": [
+        "sqlite-version-and-build-config"
+      ],
+      "outcomeClass": "accepted",
+      "outcomeReason": "performance",
+      "changedBeliefs": [
+        "Eagerly opening all 4 native SQLite reader connections serially inside resqlite_open_impl dominated encrypted cold startup (128.8 ms for 5 serial sqlite3mc PBKDF2 key derivations); opening Reader 0 eagerly and opening native readers 1..N-1 lazily on demand alongside batched open_connection PRAGMAs cuts encrypted open and time-to-first-query by -58.5% (-75.6 ms), speeds up even 4-way encrypted burst startup by -38.4% via parallel lazy open, and trims plaintext open+first-query by -8.2% with zero warm-read penalty."
+      ],
+      "claims": [
+        {
+          "id": "315.1",
+          "text": "Opening native SQLite reader connections 1..N-1 lazily on first use (keeping Reader 0 eager and extensions eager) and streamlining open_connection PRAGMAs cuts fresh-process encrypted Database.open() by -58.7% (128.83 -> 53.21 ms, 6/6), encrypted open+first-query by -58.5% (129.24 -> 53.63 ms, 6/6), encrypted open+4-way-burst by -38.4% (129.50 -> 79.82 ms, 6/6), and plaintext open+first-query by -8.2% (2.83 -> 2.60 ms, 4/6) with neutral warm point-read guardrails and 0 ASan/UBSan/TSan issues.",
+          "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · 6 order-flipped fresh-process passes (B/C/B/C/B/C) vs `main` `b178f4a5` · 2026-12",
+          "edges": []
+        }
+      ],
+      "nextSignals": [
+        "Pair lazy native readers (exp 315) with lazy Dart reader isolates (exp 304) and lazy json_buf (exp 307) so single-reader apps only pay for 1 reader connection, 1 reader isolate, and 0 B idle json_buf."
       ]
     }
   }

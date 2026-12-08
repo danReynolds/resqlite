@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-08T05:15:46.226689",
+  "generated": "2026-12-08T05:37:01.055660",
   "metricGroups": [
     "Reads",
     "Writes",
@@ -12,6 +12,22 @@
       "sinceVersion": "1.0.0",
       "bodyMarkdown": "",
       "experiments": [
+        {
+          "id": "315",
+          "title": "Lazy native reader connections (1..N-1) and streamlined open_connection PRAGMAs",
+          "date": "2026-12-08",
+          "status": "accepted",
+          "summary": "Defers opening native SQLite reader connections 1..N-1 until first use on their dedicated worker isolate (keeping Reader 0 eager and all readers eager when extensions are registered) and streamlines open_connection PRAGMAs via C APIs + single-batch exec. Across 6 fresh-process AOT passes: encrypted Database.open() drops -58.7% (128.8 -> 53.2 ms, 6/6), encrypted open+first-query drops -58.5% (-75.6 ms, 6/6), encrypted open+4-way-burst drops -38.4% (-49.7 ms, 6/6 via parallel lazy open), and plaintext open+first-query drops -8.2%, with 0 ASan/UBSan/TSan issues and neutral warm guardrails.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/315-lazy-native-readers-open-pragmas.md"
+        },
+        {
+          "id": "314",
+          "title": "Shrink native library via Apple/Android dead-stripping, symbol hiding, and cipher pruning",
+          "date": "2026-12-08",
+          "status": "accepted",
+          "summary": "Extends ELF version-script + section GC + -Bsymbolic to Android, adds Mach-O exported_symbols_list + -Wl,-dead_strip + -Wl,-x on macOS/iOS, and omits unused AEGIS/ASCON128/RC4 ciphers from sqlite3mc (retaining ChaCha20, AES-128/256-CBC, and SQLCipher). Shrinks arm64 macOS libresqlite.dylib by -13.3% (-241.1 KiB build-hook / -239.7 KiB AOT bundle), cuts __LINKEDIT -75.0%, and drops exported symbols from 413 to 72 (-82.6%) with neutral AOT perf guardrails.",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/314-binary-size-link-hygiene.md"
+        },
         {
           "id": "313",
           "title": "Fix diagnostics NOMUTEX TOCTOU and json_buf.cap data races (ASan/UBSan/TSan)",

@@ -10,8 +10,8 @@
     "measurement-system"
   ],
   "coverage": {
-    "entriesWithClaims": 102,
-    "totalEntries": 181
+    "entriesWithClaims": 104,
+    "totalEntries": 183
   },
   "experiments": [
     {
@@ -2624,6 +2624,28 @@
       "status": "accepted",
       "directions": [
         "measurement-system"
+      ],
+      "outcomeClass": "accepted"
+    },
+    {
+      "id": "314",
+      "title": "Shrink native library via Apple/Android dead-stripping, symbol hiding, and cipher pruning",
+      "file": "314-binary-size-link-hygiene.md",
+      "date": "2026-12-08",
+      "status": "accepted",
+      "directions": [
+        "sqlite-version-and-build-config"
+      ],
+      "outcomeClass": "accepted"
+    },
+    {
+      "id": "315",
+      "title": "Lazy native reader connections (1..N-1) and streamlined open_connection PRAGMAs",
+      "file": "315-lazy-native-readers-open-pragmas.md",
+      "date": "2026-12-08",
+      "status": "accepted",
+      "directions": [
+        "sqlite-version-and-build-config"
       ],
       "outcomeClass": "accepted"
     }
@@ -5386,6 +5408,28 @@
       ],
       "text": "Using a 3-state lock-free CAS on readers[i].worker_busy (0=idle, 1=reader, 2=diagnostics) and an atomic_int json_buf_cap shadow eliminates both ThreadSanitizer-reproduced data races in resqlite_db_status_total and resqlite_reader_json_buf_total (0 ASan/UBSan/TSan errors under -Wall -Wextra -Werror) with neutral/faster hot-path read latency across 6 order-flipped AOT passes (pk_200_ms 1.126 -> 1.078 ms, bytes_200_ms 1.232 -> 1.191 ms, conc4x50_ms 1.706 -> 1.649 ms).",
       "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · ASan+UBSan+TSan C stress harness & 6-pass order-flipped AOT CLI bundles vs `main` `598ee601` · 2026-12",
+      "edges": [],
+      "state": "live"
+    },
+    {
+      "id": "314.1",
+      "source": "314",
+      "directions": [
+        "sqlite-version-and-build-config"
+      ],
+      "text": "Adding Mach-O exported_symbols_list + -Wl,-dead_strip + -Wl,-x (macOS/iOS), sharing ELF version-script + --gc-sections + -Bsymbolic with Android, and disabling WXSQLITE3_HAVE_CIPHER_AEGIS/ASCON128/RC4 reduces arm64 macOS libresqlite.dylib from 1,862,288 B to 1,615,376 B (-13.3%, -241.1 KiB; AOT bundle 1,851,584 -> 1,606,112 B, -239.7 KiB), cuts __LINKEDIT by -75.0% (131 -> 32 KiB), reduces exported symbols from 413 to 72 (-82.6%), and keeps AOT point-read guardrails neutral (pk_200_ms -0.1%, conc4x50_ms -2.1%).",
+      "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · build-hook & AOT CLI bundles (`dart build cli`) · 6 order-flipped passes (B/C/B/C/B/C) vs `main` `598ee601` · 2026-12",
+      "edges": [],
+      "state": "live"
+    },
+    {
+      "id": "315.1",
+      "source": "315",
+      "directions": [
+        "sqlite-version-and-build-config"
+      ],
+      "text": "Opening native SQLite reader connections 1..N-1 lazily on first use (keeping Reader 0 eager and extensions eager) and streamlining open_connection PRAGMAs cuts fresh-process encrypted Database.open() by -58.7% (128.83 -> 53.21 ms, 6/6), encrypted open+first-query by -58.5% (129.24 -> 53.63 ms, 6/6), encrypted open+4-way-burst by -38.4% (129.50 -> 79.82 ms, 6/6), and plaintext open+first-query by -8.2% (2.83 -> 2.60 ms, 4/6) with neutral warm point-read guardrails and 0 ASan/UBSan/TSan issues.",
+      "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · 6 order-flipped fresh-process passes (B/C/B/C/B/C) vs `main` `b178f4a5` · 2026-12",
       "edges": [],
       "state": "live"
     }
