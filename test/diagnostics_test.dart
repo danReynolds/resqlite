@@ -159,5 +159,32 @@ void main() {
         expect(settled.readerJsonBufHighWaterBytes, equals(16 * 1024));
       },
     );
+
+    test(
+      'writer page cache shrinks after a bulk-write passive checkpoint',
+      () async {
+        await db.execute(
+          'CREATE TABLE docs(id INTEGER PRIMARY KEY, cat INTEGER, body TEXT)',
+        );
+        await db.execute('CREATE INDEX docs_cat ON docs(cat)');
+        final pad = 'x' * 500;
+        // Write > 500 WAL pages (~5 MB) in two batches so writer_wal_hook
+        // completes a passive checkpoint and releases clean writer pcache.
+        for (var b = 0; b < 2; b++) {
+          await db.executeBatch('INSERT INTO docs(cat, body) VALUES (?, ?)', [
+            for (var i = 0; i < 4000; i++) [i % 50, 'd-$b-$i-$pad'],
+          ]);
+        }
+
+        final after = await db.diagnostics();
+        expect(
+          after.sqlitePageCacheBytes,
+          lessThan(1024 * 1024),
+          reason:
+              'Writer page cache should shrink well below 1 MiB once passive '
+              'checkpoint drains the WAL',
+        );
+      },
+    );
   });
 }

@@ -1,0 +1,21 @@
+{
+  "directions": [
+    "sqlite-version-and-build-config"
+  ],
+  "outcomeClass": "accepted",
+  "outcomeReason": "performance",
+  "changedBeliefs": [
+    "Releasing clean writer page-cache pages via sqlite3_db_release_memory(db) inside writer_wal_hook strictly after a completed passive WAL checkpoint (`rc == SQLITE_OK && n_log > 0 && n_ckpt == n_log`) reclaims -99.5% of post-bulk writer page cache (8,462.5 -> 43.3 KiB) with zero hot-path cost on normal commits, flat bulk-write throughput (+1.7% plaintext / -0.1% encrypted), and faster post-bulk reads (-1.8% plaintext / -3.1% encrypted)."
+  ],
+  "claims": [
+    {
+      "id": "311.1",
+      "text": "Calling sqlite3_db_release_memory(db) inside writer_wal_hook when a passive WAL checkpoint drains the WAL (`rc == SQLITE_OK && n_log > 0 && n_ckpt == n_log`) cuts post-bulk sqlitePageCacheBytes from 8,462.5 to 43.3 KiB (-99.5%, 6/6) and end-of-run sqlitePageCacheBytes after 200 reads + 200 updates by -88.7% plaintext (8,462.5 -> 957.0 KiB) and -80.1% encrypted (9,372.0 -> 1,866.5 KiB), while keeping 50k-row bulk write latency flat (+1.7% plaintext, -0.1% encrypted) and post-bulk reads faster (-1.8% plaintext, -3.1% encrypted).",
+      "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · two 6-pass order-flipped sweeps (B/C/B/C/B/C, plaintext and encrypted) vs `main` `b3468ad0` · 2026-12",
+      "edges": []
+    }
+  ],
+  "nextSignals": [
+    "Keep the writer at PRAGMA cache_size = -8192 for bulk-write performance and rely on post-checkpoint sqlite3_db_release_memory(db) to reclaim the 8 MiB working set once the WAL drains."
+  ]
+}
