@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-08T04:03:34.278663",
+  "generated": "2026-12-08T04:08:19.495183",
   "runs": [
     {
       "id": "baseline-before-authorizer-hooks",
@@ -31195,6 +31195,19 @@
       "approach": "- [`native/resqlite.c`](../native/resqlite.c): changed `<=` to `<` on\n  `RESQLITE_JSON_BUF_SHRINK_TRIGGER_CAP` in `resqlite_reader_maybe_shrink_json_buf`.\n- [`test/diagnostics_test.dart`](../test/diagnostics_test.dart): added a\n  deterministic regression test asserting that an exact-1 MiB `json_buf`\n  shrinks back to 16 KiB after a small `select().bytes()` query.",
       "results": "6-pass order-flipped AOT A/B (`b3468ad0` vs candidate):\n\n- `peak_kib` (4-way concurrent 10k-row `selectBytes()`): `4,096.0 → 4,096.0 KiB` (+0.0%)\n- `settled_kib` (after 16 small `selectBytes()`): `4,096.0 → 64.0 KiB` (**−98.4%**, **6/6 wins**)\n- `small_100x_ms` (100× 20-row `selectBytes()`): `0.878 → 0.875 ms` (−0.3%, neutral)\n- `large_4x_ms` (4× consecutive 10k-row `selectBytes()`): `9.038 → 9.077 ms` (+0.4%, neutral)",
       "reasoning": "Accepted. A 1-character off-by-one fix that reclaims up to 4 MiB of pinned\nnative JSON buffers across the 4-reader pool with zero latency regression."
+    },
+    {
+      "id": "311",
+      "title": "Release writer page cache after completed passive WAL checkpoint",
+      "date": "2026-12-07",
+      "status": "accepted",
+      "summary": "Calls sqlite3_db_release_memory(db) inside writer_wal_hook once a passive WAL checkpoint (>= 500 pages) finishes draining the WAL (`rc == SQLITE_OK && n_log > 0 && n_ckpt == n_log`). Across 6-pass order-flipped AOT A/B: post-bulk writer sqlitePageCacheBytes drops -99.5% (8,462.5 -> 43.3 KiB, 6/6) and post-read/update page cache drops -88.7% plaintext (8,462.5 -> 957.0 KiB) / -80.1% encrypted (9,372.0 -> 1,866.5 KiB), with flat bulk-write latency (+1.7% plain / -0.1% enc) and faster reads (-1.8% plain / -3.1% enc).",
+      "commit": null,
+      "problem": "[Experiment 309](309-reader-cache-size.md) proved that with `PRAGMA mmap_size =\n256 MB`, plaintext readers only retain ~67 KiB of SQLite page cache each, while\nalmost the entire ~8.4 MiB `sqlitePageCacheBytes` footprint lives on the single\nwriter connection (`PRAGMA cache_size = -8192`). After a bulk sync, import, or\nmigration fills the writer's 8 MiB page cache and completes a passive WAL\ncheckpoint, SQLite holds onto all ~8.4 MiB of clean pages indefinitely for the\nlifetime of the `Database` even if the app returns to light reads and small\nwrites.",
+      "hypothesis": "Calling `sqlite3_db_release_memory(db)` inside `writer_wal_hook` right after a\npassive WAL checkpoint (`pages_in_wal >= 500`) finishes draining the WAL\n(`rc == SQLITE_OK && n_log > 0 && n_ckpt == n_log`) should free ~8.2 MiB of\nclean writer page-cache memory after bulk writes without adding overhead to\nnormal commits or hurting bulk write / read throughput. Gating on\n`n_ckpt == n_log` ensures that if a long-lived reader pins the WAL while\n`pages_in_wal >= 500`, subsequent small commits do not repeatedly evict the\nwriter cache.",
+      "approach": "- [`native/resqlite.c`](../native/resqlite.c): passed `&n_log, &n_ckpt` to\n  `sqlite3_wal_checkpoint_v2` in `writer_wal_hook` and called\n  `sqlite3_db_release_memory(db)` when `rc == SQLITE_OK && n_log > 0 && n_ckpt == n_log`.\n- [`test/diagnostics_test.dart`](../test/diagnostics_test.dart): added a\n  regression test asserting `sqlitePageCacheBytes < 1 MiB` after a bulk insert\n  exceeding the 500-page passive checkpoint threshold.",
+      "results": "6-pass order-flipped AOT A/B (`b3468ad0` vs candidate):\n\n- **Plaintext** (10 × 5,000-row bulk insert ≈ 25 MB, then 200 reads + 200 updates):\n  - `bulk_pcache_kib`: `8,462.5 → 43.3 KiB` (**−99.5%**, **6/6 wins**)\n  - `end_pcache_kib`: `8,462.5 → 957.0 KiB` (**−88.7%**, **6/6 wins**)\n  - `bulk_ms`: `188.54 → 191.72 ms` (+1.7%, neutral; overlapping ranges)\n  - `reads_200_ms`: `2.22 → 2.18 ms` (−1.8%)\n  - `updates_200_ms`: `4.51 → 4.36 ms` (−3.4%)\n- **Encrypted (`sqlite3mc`)** (same workload):\n  - `bulk_pcache_kib`: `8,462.5 → 43.3 KiB` (**−99.5%**, **6/6 wins**)\n  - `end_pcache_kib`: `9,372.0 → 1,866.5 KiB` (**−80.1%**, **6/6 wins**)\n  - `bulk_ms`: `399.61 → 399.12 ms` (−0.1%, neutral)\n  - `reads_200_ms`: `4.88 → 4.73 ms` (−3.1%)\n  - `updates_200_ms`: `8.51 → 8.96 ms` (+5.4%, +0.45 ms one-...",
+      "reasoning": "Accepted. Reclaims **8.2 MiB (−99.5%)** of writer page cache automatically\nafter every completed passive bulk-write checkpoint with neutral bulk-write\nlatency and slightly faster post-bulk reads on both plaintext and encrypted\ndatabases."
     }
   ],
   "tracked": [

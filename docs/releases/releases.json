@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-08T04:03:37.462887",
+  "generated": "2026-12-08T04:08:23.101193",
   "metricGroups": [
     "Reads",
     "Writes",
@@ -12,6 +12,14 @@
       "sinceVersion": "1.0.0",
       "bodyMarkdown": "",
       "experiments": [
+        {
+          "id": "311",
+          "title": "Release writer page cache after completed passive WAL checkpoint",
+          "date": "2026-12-07",
+          "status": "accepted",
+          "summary": "Calls sqlite3_db_release_memory(db) inside writer_wal_hook once a passive WAL checkpoint (>= 500 pages) finishes draining the WAL (`rc == SQLITE_OK && n_log > 0 && n_ckpt == n_log`). Across 6-pass order-flipped AOT A/B: post-bulk writer sqlitePageCacheBytes drops -99.5% (8,462.5 -> 43.3 KiB, 6/6) and post-read/update page cache drops -88.7% plaintext (8,462.5 -> 957.0 KiB) / -80.1% encrypted (9,372.0 -> 1,866.5 KiB), with flat bulk-write latency (+1.7% plain / -0.1% enc) and faster reads (-1.8% plain / -3.1% enc).",
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/311-writer-post-checkpoint-shrink.md"
+        },
         {
           "id": "310",
           "title": "Fix exact-1 MiB json_buf shrink-on-settle boundary",
@@ -2343,7 +2351,7 @@
           "date": "2026-04-09",
           "status": "accepted",
           "summary": "Keeps the fast transport shape intact while materially improving main-isolate `Map` operations",
-          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/032-completer-sync.md"
+          "url": "https://github.com/danReynolds/resqlite/blob/main/experiments/032-row-map-facade.md"
         },
         {
           "id": "031",
