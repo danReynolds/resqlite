@@ -16,6 +16,7 @@
 /// counters as informational rather than load-bearing.
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:resqlite/resqlite.dart';
@@ -199,10 +200,14 @@ void main() {
       ]);
 
       var streamEmissions = 0;
-      final sub = db
-          .select('SELECT COUNT(*) AS c FROM chaos')
-          .stream()
-          .listen((_) => streamEmissions++);
+      final firstEmission = Completer<void>();
+      final sub = db.select('SELECT COUNT(*) AS c FROM chaos').stream().listen((
+        _,
+      ) {
+        streamEmissions++;
+        if (!firstEmission.isCompleted) firstEmission.complete();
+      });
+      await firstEmission.future;
 
       var done = false;
       final writerFuture = () async {
