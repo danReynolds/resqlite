@@ -1,0 +1,21 @@
+{
+  "directions": [
+    "measurement-system"
+  ],
+  "outcomeClass": "accepted",
+  "outcomeReason": "correctness",
+  "changedBeliefs": [
+    "Checking atomic_load(worker_busy) == 0 before calling sqlite3_db_status() on a SQLITE_OPEN_NOMUTEX reader handle leaves a live TOCTOU race against concurrent sqlite3_step(); upgrading worker_busy to a 3-state lock-free CAS (0=idle, 1=reader, 2=diagnostics) and mirroring json_buf.cap into an atomic_int eliminates all ThreadSanitizer data races with zero hot-path latency penalty."
+  ],
+  "claims": [
+    {
+      "id": "313.1",
+      "text": "Using a 3-state lock-free CAS on readers[i].worker_busy (0=idle, 1=reader, 2=diagnostics) and an atomic_int json_buf_cap shadow eliminates both ThreadSanitizer-reproduced data races in resqlite_db_status_total and resqlite_reader_json_buf_total (0 ASan/UBSan/TSan errors under -Wall -Wextra -Werror) with neutral/faster hot-path read latency across 6 order-flipped AOT passes (pk_200_ms 1.126 -> 1.078 ms, bytes_200_ms 1.232 -> 1.191 ms, conc4x50_ms 1.706 -> 1.649 ms).",
+      "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · ASan+UBSan+TSan C stress harness & 6-pass order-flipped AOT CLI bundles vs `main` `598ee601` · 2026-12",
+      "edges": []
+    }
+  ],
+  "nextSignals": [
+    "Keep periodic ASan/UBSan/TSan C-harness runs in the verification toolkit whenever native/resqlite*.c concurrency or buffer-lifecycle code changes."
+  ]
+}

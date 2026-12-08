@@ -186,5 +186,71 @@ void main() {
         );
       },
     );
+
+    test('concurrent diagnostics polling stays safe under active reads, '
+        'selectBytes, streams, and bulk writes', () async {
+      await db.execute(
+        'CREATE TABLE chaos(id INTEGER PRIMARY KEY, cat INTEGER, body TEXT)',
+      );
+      await db.execute('CREATE INDEX chaos_cat ON chaos(cat)');
+      final pad = 'c' * 300;
+      await db.executeBatch('INSERT INTO chaos(cat, body) VALUES (?, ?)', [
+        for (var i = 0; i < 400; i++) [i % 10, 'seed-$i-$pad'],
+      ]);
+
+      var streamEmissions = 0;
+      final sub = db
+          .select('SELECT COUNT(*) AS c FROM chaos')
+          .stream()
+          .listen((_) => streamEmissions++);
+
+      var done = false;
+      final writerFuture = () async {
+        for (var i = 0; i < 40; i++) {
+          await db.execute('INSERT INTO chaos(cat, body) VALUES (?, ?)', [
+            i % 10,
+            'w-$i-$pad',
+          ]);
+        }
+        done = true;
+      }();
+
+      final readersFuture = () async {
+        while (!done) {
+          await Future.wait([
+            for (var k = 0; k < 4; k++)
+              k.isEven
+                  ? db.select(
+                      'SELECT id, body FROM chaos WHERE cat = ? LIMIT 25',
+                      [k],
+                    ).get()
+                  : db.select(
+                      'SELECT id, body FROM chaos WHERE cat = ? LIMIT 25',
+                      [k],
+                    ).bytes(),
+          ]);
+        }
+      }();
+
+      var diagSnapshots = 0;
+      final diagFuture = () async {
+        while (!done) {
+          final snap = await db.diagnostics();
+          expect(snap.sqlitePageCacheBytes, greaterThanOrEqualTo(0));
+          expect(snap.sqliteSchemaBytes, greaterThanOrEqualTo(0));
+          expect(snap.sqliteStmtBytes, greaterThanOrEqualTo(0));
+          expect(snap.readerJsonBufHighWaterBytes, greaterThanOrEqualTo(0));
+          diagSnapshots++;
+        }
+      }();
+
+      await Future.wait([writerFuture, readersFuture, diagFuture]);
+      await sub.cancel();
+
+      expect(diagSnapshots, greaterThan(0));
+      expect(streamEmissions, greaterThan(0));
+      final settled = await db.diagnostics();
+      expect(settled.readersBusyAtSnapshot, isFalse);
+    });
   });
 }

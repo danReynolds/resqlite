@@ -5,6 +5,14 @@
 #include <stdio.h>
 #include <stdatomic.h>
 #include <math.h>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <sched.h>
+#endif
 
 // resqlite_buf + RESQLITE_HOT/LIKELY macros (resqlite_buf.h), and the JSON
 // value encoders (base64, string escape, number formatters) live in their own
@@ -198,12 +206,6 @@ static resqlite_cached_stmt* stmt_cache_lookup_entry(resqlite_stmt_cache* c,
     return NULL;
 }
 
-static sqlite3_stmt* stmt_cache_lookup(resqlite_stmt_cache* c,
-                                        const char* sql, int sql_len) {
-    resqlite_cached_stmt* entry = stmt_cache_lookup_entry(c, sql, sql_len);
-    return entry ? entry->stmt : NULL;
-}
-
 static resqlite_cached_stmt* stmt_cache_insert(resqlite_stmt_cache* c,
                                               const char* sql,
                                               int sql_len,
@@ -329,15 +331,21 @@ typedef struct {
     uint64_t next_prepare_seq;
     resqlite_authz_ctx authz_ctx;
     resqlite_buf json_buf;  // persistent buffer for resqlite_query_bytes
+    // Atomic mirror of json_buf.cap for lock-free diagnostic reads
+    // (resqlite_reader_json_buf_total) without racing against buf_ensure.
+    atomic_int json_buf_cap;
     // Pre-prepared BEGIN DEFERRED / ROLLBACK statements for read-only
     // snapshots on this dedicated reader connection.
     sqlite3_stmt* tx_begin_stmt;
     sqlite3_stmt* tx_rollback_stmt;
     int in_use;
-    // Set by the reader's worker isolate around each request
-    // (resqlite_reader_set_busy) so resqlite_db_status_total never reads
-    // this NOMUTEX connection while the worker is using it. The legacy
-    // acquire-path `in_use` is dead under dedicated assignment (exp 030).
+    // Three-state lock-free ownership protocol between the dedicated reader
+    // worker isolate and resqlite_db_status_total() (diagnostics):
+    //   0 = idle
+    //   1 = reader worker actively using this NOMUTEX connection
+    //   2 = diagnostics inspecting sqlite3_db_status() on this connection
+    // Prevents a TOCTOU race where diagnostics calls sqlite3_db_status()
+    // concurrently with sqlite3_step() on a SQLITE_OPEN_NOMUTEX handle.
     atomic_int worker_busy;
 } resqlite_reader;
 
@@ -721,6 +729,7 @@ static resqlite_db* resqlite_open_impl(const char* path, int max_readers,
         // the first resqlite_query_bytes() call on this reader so databases
         // that never use selectBytes() retain 0 bytes of JSON buffer memory.
         db->readers[idx].in_use = 0;
+        atomic_init(&db->readers[idx].json_buf_cap, 0);
         atomic_init(&db->readers[idx].worker_busy, 0);
 
         // Install authorizer to capture read dependencies (table + column).
@@ -1355,24 +1364,40 @@ int resqlite_get_dirty_tables(
 
 void resqlite_reader_set_busy(resqlite_db* db, int reader_id, int busy) {
     if (!db || reader_id < 0 || reader_id >= db->reader_count) return;
-    atomic_store_explicit(&db->readers[reader_id].worker_busy, busy,
-                          memory_order_release);
+    atomic_int* slot = &db->readers[reader_id].worker_busy;
+    if (!busy) {
+        atomic_store_explicit(slot, 0, memory_order_release);
+        return;
+    }
+    // Claim exclusive ownership (0 -> 1). In normal operation diagnostics() is
+    // not active and the first CAS succeeds uncontended. If diagnostics() is
+    // mid-snapshot (state 2, ~2 us), yield briefly until it releases to 0.
+    for (;;) {
+        int expected = 0;
+        if (atomic_compare_exchange_weak_explicit(
+                slot, &expected, 1,
+                memory_order_acquire, memory_order_relaxed)) {
+            return;
+        }
+        if (expected == 1) return;
+#ifdef _WIN32
+        SwitchToThread();
+#else
+        sched_yield();
+#endif
+    }
 }
 
 // [EXP-183] Total bytes currently retained by every reader's persistent
-// `json_buf`. The buffer grows via `buf_ensure` (realloc-doubling, exp 022)
-// to fit the largest result, and never shrinks under the current policy.
-// Exposing the high-water lets `Database.diagnostics()` quantify the bounded
-// RSS cost exp 174 left as a known trade-off (`selectBytes` view transfer
-// stops sacrificing readers, so `json_buf` plateaus at the largest result's
-// size per reader). A diagnostic-only read; safe to call concurrently with
-// reader activity because `cap` is an `int` and tearing only widens an
-// already-bounded summary number.
+// `json_buf`. Reads the atomic `json_buf_cap` shadow field so concurrent
+// `Database.diagnostics()` calls never data-race with `buf_ensure` on a
+// reader worker isolate.
 long long resqlite_reader_json_buf_total(resqlite_db* db) {
     if (!db || atomic_load_explicit(&db->closed, memory_order_acquire)) return 0;
     long long total = 0;
     for (int i = 0; i < db->reader_count; i++) {
-        total += (long long)db->readers[i].json_buf.cap;
+        total += (long long)atomic_load_explicit(
+            &db->readers[i].json_buf_cap, memory_order_relaxed);
     }
     return total;
 }
@@ -1420,6 +1445,8 @@ int resqlite_reader_maybe_shrink_json_buf(
     reader->json_buf.data = p;
     reader->json_buf.cap = RESQLITE_JSON_BUF_SHRINK_TARGET_CAP;
     reader->json_buf.len = 0;
+    atomic_store_explicit(&reader->json_buf_cap, reader->json_buf.cap,
+                          memory_order_relaxed);
     return reader->json_buf.cap;
 }
 
@@ -1551,9 +1578,11 @@ int resqlite_db_status_total(
 
     sqlite3_mutex_enter(db->pool_mutex);
     for (int i = 0; i < db->reader_count; i++) {
+        int expected = 0;
         if (db->readers[i].in_use ||
-            atomic_load_explicit(&db->readers[i].worker_busy,
-                                 memory_order_acquire)) {
+            !atomic_compare_exchange_strong_explicit(
+                &db->readers[i].worker_busy, &expected, 2,
+                memory_order_acquire, memory_order_relaxed)) {
             if (rc == SQLITE_OK) rc = SQLITE_BUSY;
             continue;
         }
@@ -1562,6 +1591,8 @@ int resqlite_db_status_total(
         highwater = 0;
         int reader_rc = sqlite3_db_status(
             db->readers[i].db, op, &current, &highwater, reset);
+        atomic_store_explicit(&db->readers[i].worker_busy, 0,
+                              memory_order_release);
         if (reader_rc != SQLITE_OK) {
             if (rc == SQLITE_OK) rc = reader_rc;
             continue;
@@ -2168,6 +2199,8 @@ int resqlite_query_bytes(
     reader->json_buf.len = 0;
 
     rc = write_json_to_buf(stmt, entry, &reader->json_buf, out_row_count);
+    atomic_store_explicit(&reader->json_buf_cap, reader->json_buf.cap,
+                          memory_order_relaxed);
 
     if (rc != SQLITE_OK) {
         *out_buf = NULL;
