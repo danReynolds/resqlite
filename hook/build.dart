@@ -83,9 +83,11 @@ ${sorted.map((s) => '    $s;').join('\n')}
     // macOS / iOS: generate a Mach-O exported-symbols list so ld64 can strip
     // unreachable code with -dead_strip, hide internal SQLite/cipher symbols,
     // and shrink __LINKEDIT without colliding with system libsqlite3.dylib.
+    // Skipped in `trace_sqlite=true` dev builds so `tracelite_runtime.c`
+    // (`tlt_*`) symbols remain visible to `dlsym(RTLD_DEFAULT, ...)`.
     // -----------------------------------------------------------------------
     String? appleExportList;
-    if (targetOS == OS.macOS || targetOS == OS.iOS) {
+    if ((targetOS == OS.macOS || targetOS == OS.iOS) && !traceSqlite) {
       final exported = _resolveFfiSymbols(packageRoot, traceSqlite)
         ..remove('strlen');
       final sorted = exported.toList()..sort();
@@ -253,9 +255,11 @@ ${sorted.map((s) => '    $s;').join('\n')}
           '-headerpad_max_install_names',
           '-install_name',
           '@rpath/libresqlite.dylib',
-          '-Wl,-exported_symbols_list,$appleExportList',
-          '-Wl,-dead_strip',
-          '-Wl,-x',
+          if (appleExportList != null) ...[
+            '-Wl,-exported_symbols_list,$appleExportList',
+            '-Wl,-dead_strip',
+            '-Wl,-x',
+          ],
         ],
       ],
       std: targetOS == OS.windows ? 'c11' : 'gnu11',
