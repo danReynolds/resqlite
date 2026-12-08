@@ -1,0 +1,21 @@
+{
+  "directions": [
+    "sqlite-version-and-build-config"
+  ],
+  "outcomeClass": "accepted",
+  "outcomeReason": "performance",
+  "changedBeliefs": [
+    "Eagerly opening all 4 native SQLite reader connections serially inside resqlite_open_impl dominated encrypted cold startup (128.8 ms for 5 serial sqlite3mc PBKDF2 key derivations); opening Reader 0 eagerly and opening native readers 1..N-1 lazily on demand alongside batched open_connection PRAGMAs cuts encrypted open and time-to-first-query by -58.5% (-75.6 ms), speeds up even 4-way encrypted burst startup by -38.4% via parallel lazy open, and trims plaintext open+first-query by -8.2% with zero warm-read penalty."
+  ],
+  "claims": [
+    {
+      "id": "315.1",
+      "text": "Opening native SQLite reader connections 1..N-1 lazily on first use (keeping Reader 0 eager and extensions eager) and streamlining open_connection PRAGMAs cuts fresh-process encrypted Database.open() by -58.7% (128.83 -> 53.21 ms, 6/6), encrypted open+first-query by -58.5% (129.24 -> 53.63 ms, 6/6), encrypted open+4-way-burst by -38.4% (129.50 -> 79.82 ms, 6/6), and plaintext open+first-query by -8.2% (2.83 -> 2.60 ms, 4/6) with neutral warm point-read guardrails and 0 ASan/UBSan/TSan issues.",
+      "conditions": "arm64 macOS 27.2.1 (Apple M1 Pro) · Dart 3.14.0 · AOT CLI bundles (`dart build cli`) · 6 order-flipped fresh-process passes (B/C/B/C/B/C) vs `main` `b178f4a5` · 2026-12",
+      "edges": []
+    }
+  ],
+  "nextSignals": [
+    "Pair lazy native readers (exp 315) with lazy Dart reader isolates (exp 304) and lazy json_buf (exp 307) so single-reader apps only pay for 1 reader connection, 1 reader isolate, and 0 B idle json_buf."
+  ]
+}
